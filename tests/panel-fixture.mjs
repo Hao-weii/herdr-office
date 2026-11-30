@@ -6,24 +6,25 @@ import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 
 let props = {}, checking = true, now = 10000, historySource = null, liveAgents = [], liveTerminals = [];
 const notifications = [];
+const assetPaths = [];
 const store = {}, writes = [], after = [], every = [], ids = new Set(), jobs = [], nodes = new Map(), actions = [], text = [];
 const context = createContext({ console, setTimeout, Date: class extends Date { static now() { return now; } } });
 function element() {
   let proxy;
-  const node = { events: {} };
+  const node = { events: {}, attrs: {} };
   proxy = new Proxy({}, { get(_target, key) {
     if (key === "then") return undefined;
     if (key === "when") return (condition, fn) => condition ? fn(proxy) : proxy;
     if (key === "id") return (id) => { ids.add(id); nodes.set(id, node); return proxy; };
     if (key === "on_click") return (handler) => { node.events.click = handler; return proxy; };
     if (key === "child") return (value) => { if (typeof value === "string") text.push(value); return proxy; };
-    return () => proxy;
+    return (...args) => { node.attrs[key] = args.length > 1 ? args : args[0]; return proxy; };
   } });
   return proxy;
 }
 const input = () => ({ value: () => "", on() {}, focus() {}, set_selected_range() {} });
 const api = {
-  "gpui-kit": { View: class {}, div: element, image: element, svg: element },
+  "gpui-kit": { View: class {}, div: element, image: (path) => { assetPaths.push(path); return element(); }, svg: element },
   "gpui-base": { v_flex: element, h_flex: element, InputState: { new: input }, Input: { new: element } },
   "herdr": {
     agents: () => liveAgents, terminals: () => liveTerminals, spaces: () => [], panes: () => [], knownAgents: async () => [],
@@ -132,3 +133,41 @@ view.saveSeats();
 view.scheduleTick(cx);
 assert.equal(writes.length, saved, "stationary seat map is not written again");
 assert.equal(after.length, 0);
+
+const logic = load('./logic.js', root.identifier).namespace;
+checking = true;
+for (const style of logic.STYLES) {
+  store['office.style'] = style.id;
+  const themed = render({}); themed.demoHour = 23;
+  assetPaths.length = 0; themed.render();
+  if (['guild', 'space', 'night'].includes(style.id)) {
+    assert.ok(assetPaths.includes(`mods/office/img/${style.id}/wall.svg`));
+    assert.ok(!assetPaths.some((path) => path.includes(`/${style.id}/wall-night.svg`)));
+    themed.showCourtyard = true; assetPaths.length = 0; themed.render();
+    assert.ok(assetPaths.includes(`mods/office/img/${style.id}/courtyard.svg`));
+  }
+}
+render({ settings: true });
+for (const style of logic.STYLES) assert.ok(ids.has(`office.style-${style.id}`));
+props = {};
+const visual = render({}), t = api.herdr.theme(), lo = { x: 0, y: 224 };
+visual.rackLight([{status:'blocked'}, {status:'tired'}], lo, 1);
+assert.equal(nodes.get('rack-status').attrs.tooltip, '1 位需要處理 · 1 位額度耗盡');
+visual.rackLight([{status:'working'}], lo, 1);
+assert.equal(nodes.get('rack-status').attrs.tooltip, '全員正常運作');
+for (const [title, label] of [['npm test','執行指令'],['read docs','檢索分析'],['design','架構規劃'],['edit','撰寫程式']]) {
+  visual.screen({address:'screen-test',status:'working',title}, 0, 1);
+  assert.equal(nodes.get('screen-screen-test').attrs.tooltip, label);
+  assert.equal(nodes.get('screen-screen-test').attrs.bg, logic.inferActivity({title}).bg);
+}
+for (const [status, index] of [['blocked',0], ['blocked',1], ['done',0], ['done',1]]) {
+  const address = `${status}-${index}`, a = {address,status,space_name:'Demo'}, place = logic.spot(a,0,index,lo);
+  const queue = logic.queueLabel(status,place,lo,1);
+  visual.character(a,place,1,t,'queue','',null,queue);
+  const label = nodes.get(`label-${address}`);
+  if (index) assert.equal(label, undefined);
+  else {
+    assert.equal(label.attrs.top, status === 'blocked' ? -20 : -38);
+    assert.ok(place[0] - 8 + label.attrs.left + label.attrs.w <= 200);
+  }
+}

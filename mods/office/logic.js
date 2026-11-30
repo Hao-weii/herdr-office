@@ -21,6 +21,35 @@ export const LOUNGE_SPOTS = [
 // The queues at your desk: waiting agents on the left, finished ones on the right.
 export const QUEUE_X = { blocked: 157, done: 184 };
 export const QUEUE_Y = [38, 60, 82, 104];
+export const RACK = { x: 16, y: 11, w: 11, h: 16, ledX: 24, ledY: 14 };
+export function rackStatus(agents) {
+  const blocked = agents.filter((a) => a.status === 'blocked').length;
+  const tired = agents.filter((a) => a.status === 'tired').length;
+  return { alert: blocked + tired > 0, blocked, tired, color: blocked + tired ? '#f16d65' : '#79c99a',
+    text: blocked + tired ? `${blocked} 位需要處理 · ${tired} 位額度耗盡` : '全員正常運作' };
+}
+// Pixel-sized signs keep readable text while the scene itself scales. Offset the two
+// queue heads vertically, and clamp each sign to the lounge's right edge.
+export function queueLabel(status, place, lo, scale) {
+  if (!['blocked', 'done'].includes(status) || !['wave', 'cheer'].includes(place[2])) return null;
+  const width = status === 'blocked' ? 80 : 70, center = place[0] * scale;
+  const x = Math.max(lo.x * scale + 4, Math.min(center - width / 2, (lo.x + SCENE_W) * scale - width - 4));
+  return { show: place[1] === lo.y + QUEUE_Y[0], top: status === 'blocked' ? -20 : -38, x, width };
+}
+
+const ACTIVITIES = {
+  cmd: { kind: 'cmd', label: '執行指令', bg: '#21170e', colors: ['#ffbd69', '#e59b46', '#ffe0a3', '#d68135', '#f6cc86', '#ffa657', '#ffd6a0', '#d6b17b'] },
+  read: { kind: 'read', label: '檢索分析', bg: '#0c2029', colors: ['#69d4ed', '#8be3ff', '#4299b9', '#c1f3ff', '#67b7ce', '#8cd9e9', '#42b5ce', '#caeef6'] },
+  plan: { kind: 'plan', label: '架構規劃', bg: '#21162f', colors: ['#c6a0f6', '#a883dc', '#e1c6ff', '#926bc1', '#d7b7ee', '#bf9aef', '#eacfff', '#b28bcf'] },
+  code: { kind: 'code', label: '撰寫程式', bg: '#0d1d24', colors: ['#7ee7b5', '#79c0ff', '#9ddcc9', '#58bfae', '#c9e9df', '#79c0ff', '#7ee7b5', '#b9d8e7'] },
+};
+export function inferActivity(agent) {
+  const text = [agent.title, agent.tab_name, agent.status_msg].filter(Boolean).join(' ');
+  const kind = /test|build|bash|run|npm|git|ci|check|驗證|測試/i.test(text) ? 'cmd'
+    : /read|search|grep|find|review|inspect|盤點|檢查|審核/i.test(text) ? 'read'
+    : /plan|design|spec|roadmap|規劃|架構/i.test(text) ? 'plan' : 'code';
+  return { ...ACTIVITIES[kind], colors: [...ACTIVITIES[kind].colors] };
+}
 // The meeting room (only while a meeting runs): seats north (facing us) and south (backs to us).
 export const MEET_H = 64;
 export const MEET_SEATS = [[64, 5, "sofa"], [100, 5, "sofa"], [136, 5, "sofa"], [64, 32, "back"], [100, 32, "back"], [136, 32, "back"]];
@@ -34,10 +63,17 @@ export const PALETTES = 6;
 export const WALK = { duration: 1400, easing: "ease-in-out" };
 
 export const STYLES = [
-  { id: "modern", label: "現代明亮", ui: { label: "#ffffffe6", labelBorder: "#d1d1d6", text: "#3a3a3c", plate: "#ffffff", wall: "#d6e8efd9", wallBorder: "#a7adb4" } },
-  { id: "cozy", label: "溫暖木質", ui: { label: "#fffaf0e6", labelBorder: "#3b2a1e", text: "#5b4330", plate: "#fffaf0", wall: "#a8794e", wallBorder: "#3b2a1e" } },
+  { id: "modern", label: "現代", ui: { label: "#ffffffe6", labelBorder: "#d1d1d6", text: "#3a3a3c", plate: "#ffffff", wall: "#d6e8efd9", wallBorder: "#a7adb4" } },
+  { id: "cozy", label: "木質", glow: true, ui: { label: "#fffaf0e6", labelBorder: "#3b2a1e", text: "#5b4330", plate: "#fffaf0", wall: "#a8794e", wallBorder: "#3b2a1e" } },
   { id: "night", label: "夜間", ui: { label: "#1c1c1ee6", labelBorder: "#4a4f5a", text: "#d8d8dc", plate: "#2c2c2e", wall: "#2a3a55d9", wallBorder: "#4a4f5a" } },
+  { id: "guild", label: "公會", floorKind: "stone", glow: true, ui: { label: "#f5e6cbef", labelBorder: "#9b7845", text: "#453323", plate: "#e8d4ac", wall: "#76634de6", wallBorder: "#43382b" } },
+  { id: "space", label: "星際", floorKind: "hull", stars: true, ui: { label: "#182d43ef", labelBorder: "#438caa", text: "#c8f3ff", plate: "#20394e", wall: "#35465de6", wallBorder: "#15283c" } },
 ];
+// Shared renderer decisions keep world-specific art from falling back to a day-world sky.
+export const seasonalWorld = (id) => id === "modern" || id === "cozy";
+export const skySuffix = (id, phase) => seasonalWorld(id) && phase !== "day" ? `-${phase}` : "";
+export const worldArt = (id, phase) => seasonalWorld(id) && phase === "night" ? "night" : id;
+
 export const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
 export const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
 

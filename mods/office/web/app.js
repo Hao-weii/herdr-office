@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -254,6 +254,13 @@ function sign(a) {
   return `<div class="extra sign${a.status === "blocked" ? " pulse" : ""}" style="background:var(--${a.status})">${st.mark} ${st.label}</div>`;
 }
 
+function rackLight(list, lo, s) {
+  const state = rackStatus(list);
+  return `<div id="rack-status" class="abs" data-alert="${state.alert}" title="${esc(state.text)}" style="left:${R((lo.x + RACK.x) * s)}px;top:${R((lo.y + RACK.y) * s)}px;width:${R(RACK.w*s)}px;height:${R((RACK.h+8)*s)}px">`
+    + `<i class="${state.alert ? 'pulse' : ''}" style="position:absolute;left:${R((RACK.ledX-RACK.x-1)*s)}px;top:${R((RACK.ledY-RACK.y-1)*s)}px;width:${Math.max(3,R(3*s))}px;height:${Math.max(3,R(3*s))}px;border-radius:3px;background:${state.color};box-shadow:0 0 5px ${state.color}"></i>`
+    + `<span style="position:absolute;top:${R((RACK.h+1)*s)}px;left:-3px;font-size:8px;color:${state.color}">${state.alert ? '注意' : '正常'}</span></div>`;
+}
+
 const chip = (ui) => `background:${ui.label};border:1px solid ${ui.labelBorder};color:${ui.text}`;
 const zone = (text, x, y, s, ui) => `<div class="zone" style="left:${R(x * s)}px;top:${R(y * s)}px;${chip(ui)}">${text}</div>`;
 
@@ -264,7 +271,7 @@ const zone = (text, x, y, s, ui) => `<div class="zone" style="left:${R(x * s)}px
 function room(L, rows, s, style, phase) {
   const px = (n) => R(n * s);
   const img = (name, h) => `<img src="/img/${style}/${name}.svg" style="width:${px(SCENE_W)}px;height:${px(h)}px;flex:none" alt="">`;
-  const sky = phase === "day" || style === "night" ? "" : `-${phase}`;
+  const sky = skySuffix(style, phase);
   const pad = `<div style="width:${px(SCENE_W)}px;height:${px(DESK_PAD)}px;flex:none;overflow:hidden">${img("floor", POD_H)}</div>`;
   const desks = `<div class="col" style="width:${px(SCENE_W)}px;flex:none">${img(`wall${sky}`, WALL_H)}${img("floor", POD_H).repeat(rows)}${pad}${L.meet ? img("meeting", MEET_H) : ""}${L.wide ? "" : img("lounge", LOUNGE_H)}</div>`;
   if (!L.wide) return desks;
@@ -305,9 +312,9 @@ function divider(L, s, ui) {
 function light(L, phase, s, placed, style) {
   const px = (n) => R(n * s);
   const box = (x, y, w, h, bg, r = 0) => `<div class="abs" style="left:${px(x)}px;top:${px(y)}px;width:${px(w)}px;height:${px(h)}px;border-radius:${px(r)}px;background:${bg}"></div>`;
-  const dim = style !== "night";
+  const dim = seasonalWorld(style);
   let out = "";
-  if (phase === "dusk") out += box(0, 0, L.w, L.h, "#ff8a3d14");
+  if (phase === "dusk" && dim) out += box(0, 0, L.w, L.h, "#ff8a3d14");
   if (phase === "night" && dim) out += box(0, 0, L.w, L.h, "#0a123048");
   if (phase !== "night") return out;
   if (dim) for (const [r, a] of [[26, "14"], [16, "1c"]]) out += box(L.lo.x + 123 - r, L.lo.y + 30 - r, r * 2, r * 2, `#ffe39a${a}`, r);
@@ -321,11 +328,11 @@ function light(L, phase, s, placed, style) {
 
 // A working near monitor runs: lines of code scroll past and a cursor blinks (a far seat's
 // monitor shows its back).
-function screen(a, seat, s) {
+function screenHtml(a, seat, s) {
   if (a.status !== "working" || seatAt(seat).north) return "";
   const p = seatAt(seat);
   const W = R(18 * s), H = R(9 * s), u = Math.max(1, R(s));
-  const COLORS = ["#7ee787", "#79c0ff", "#d2a8ff", "#ffa657", "#c9d1d9", "#79c0ff", "#7ee787", "#c9d1d9"];
+  const activity = inferActivity(a), COLORS = activity.colors;
   const seed = paletteOf(a.address);
   const lines = Array.from({ length: 12 }, (_, i) => {
     const k = (i * 7 + seed * 3) % 10;
@@ -334,7 +341,7 @@ function screen(a, seat, s) {
       + (k % 2 === 0 ? `<div style="width:${R(W * 0.15)}px;background:${COLORS[(i + seed + 3) % COLORS.length]}"></div>` : "")
       + `</div>`;
   }).join("");
-  return `<div class="screen" style="left:${R((p.x - 9) * s)}px;top:${R((p.top + 28) * s)}px;width:${W}px;height:${H}px">`
+  return `<div class="screen" title="${esc(activity.label)}" data-activity="${activity.kind}" style="background:${activity.bg};left:${R((p.x - 9) * s)}px;top:${R((p.top + 28) * s)}px;width:${W}px;height:${H}px">`
     + `<div class="lines col" style="left:${u}px;gap:${u}px;--p:${5200 + seed * 400}ms;--d:${-12 * 2 * u + H - u}px">${lines}</div>`
     + `<div class="cursor" style="right:${u * 2}px;bottom:${u}px;width:${u * 2}px;height:${u * 2}px"></div></div>`;
 }
@@ -488,10 +495,10 @@ function renderScene(d, P) {
   if (!scene.firstChild) scene.innerHTML = ["floor", "props", "seats", "labels", "actors", "front", "interns"].map((id) => `<div id="${id}"></div>`).join("");
 
   setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
-    + (gateOpen ? `<img class="abs" src="/img/${phase === "night" ? "night" : style}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
+    + (gateOpen ? `<img class="abs" src="/img/${worldArt(style, phase)}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
     + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, inside, style));
   setHtml($("seats"), seatSpots(d, P, owner, spaceNames, npods, s));
-  setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screen(p.a, p.seat, s)).join("")
+  setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screenHtml(p.a, p.seat, s)).join("")
     + placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
 
   // What you just sent from the panel: a bubble over your desk, "你 → name：text".
@@ -506,7 +513,7 @@ function renderScene(d, P) {
   setHtml($("labels"), wallClock(phase, s, ui, d.demoHour)
     + (legend.length ? spaceLegend(legend, colors, counts, s, ui) : zone("工作區", 4, 6, s, ui))
     + zone("休息區", lo.x + 8, lo.y + 112, s, ui)
-    + desk + bubbles
+    + desk + bubbles + rackLight(list, lo, s)
     + (m?.last_speech && Date.now() - m.last_speech.at < 10000 ? `<div class="bubble" style="position:absolute;left:${R(mo.x*s)}px;top:${R((mo.y-12)*s)}px">${esc(names[m.last_speech.speaker] ?? m.last_speech.speaker)}：${esc(m.last_speech.text)}</div>` : "")
     + (L.meet ? zone("會議室", mo.x + 150, mo.y + 47, s, ui) : ""));
 
@@ -519,7 +526,8 @@ function renderScene(d, P) {
       const label = ERRANDS[p.errand.kind].label;
       return label && !walking[p.a.address] ? `<div class="extra doing" style="${chip(ui)}">${label}</div>` : "";
     }
-    return sign(p.a);
+    const q = queueLabel(p.a.status, p.place, lo, s);
+    return q && !q.show ? "" : sign(p.a);
   };
   const layer = $("actors"), seenNow = new Set();
   // Farther back draws first, so nearer characters overlap them.
@@ -529,13 +537,15 @@ function renderScene(d, P) {
     const pose = walking[a.address] ? "walk" : finalPose;
     const w = R(16 * s), h = R((pose === "type" ? 16 : POSE_H[pose] ?? 21) * s);
     const name = names[a.address];
-    const what = task(a) || a.space_name;
+    const what = (task(a) || a.space_name) + (a.status === "working" ? ` · ${inferActivity(a).label}` : "");
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div>${a.status === "tired" ? `<small>${esc(recoveryText(a, d.usage))}</small>` : ""}<small>點一下在 Herdr 裡前往</small></div>`;
     // The agent picked in Herdr: a ring at its feet and a mark over its head (above its sign).
     const ex = extra(p);
+    const q = p.meeting ? null : queueLabel(a.status, p.place, lo, s);
+    const labelStyle = q ? `--label-top:${q.top}px;left:${R(q.x - (x*s-w/2))}px;right:auto;width:${q.width}px` : "";
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex ? " high" : ""}">▼</div>` : "";
     const el = actor(layer, seenNow, `ag-${a.address}-${key}`, "char", R(x * s - w / 2), R(y * s), w, h,
-      picked + figure(pose, paletteOf(a.address), s) + `<div class="label">${hover}${ex}</div>`,
+      picked + figure(pose, paletteOf(a.address), s) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
       () => { focusAgent(a.address); });
     el.dataset.addr = a.address;
     el.style.zIndex = String(10 + z);
@@ -692,13 +702,13 @@ function renderCourtyard(d) {
   const s = Math.max(0, Math.min((stageW - 2) / COURT_W, (stageH - 2) / COURT_H));
   const px = (n) => R(n * s);
   const style = STYLES.find((x) => x.id === d.style) ?? STYLES[0], ui = style.ui;
-  const phase = phaseNow(style.id, d.daynight, d.demoHour), art = phase === "night" ? "night" : style.id;
+  const phase = phaseNow(style.id, d.daynight, d.demoHour), art = worldArt(style.id, phase);
   const key = `courtyard-${R(s * 100)}`, scene = $("scene");
   scene.style.width = `${px(COURT_W)}px`;
   scene.style.height = `${px(COURT_H)}px`;
   if (!scene.firstChild) scene.innerHTML = '<div id="court-back"></div><div id="court-actors"></div><div id="court-interns"></div>';
   setHtml($("court-back"), `<img src="/img/${art}/courtyard.svg" style="width:${px(COURT_W)}px;height:${px(COURT_H)}px" alt="中庭">`
-    + (phase === "dusk" ? '<div class="abs" style="inset:0;background:#d96a3426;pointer-events:none"></div>' : "") + zone("點果樹澆水", 8, 8, s, ui));
+    + (phase === "dusk" && seasonalWorld(style.id) ? '<div class="abs" style="inset:0;background:#d96a3426;pointer-events:none"></div>' : "") + zone("點果樹澆水", 8, 8, s, ui));
   const layer = $("court-actors"), present = new Set();
   for (const [x, y, fruit] of ORCHARD) {
     const id = `${x},${y}`, at = d.watered?.[id];

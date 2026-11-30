@@ -1,17 +1,18 @@
 // Draws the office, courtyard and characters as pixel SVGs in ../img/.
-// Original art, drawn here in code; three styles, outlined shapes.
+// Original art, drawn here in code; five worlds, outlined shapes.
 // Run from ~/.config/herdr-app:  node mods/office/art/generate.mjs
 
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RACK } from "../logic.js";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "img");
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
 // ---------- palettes ----------
-// One room, three looks. BASE is "modern": glass walls, pale concrete, light oak, white furniture.
+// One room, five worlds. BASE is "modern": glass walls, pale concrete, light oak, white furniture.
 // Each style overrides colors (and a couple of switches: plank floor, stars, lamp glow).
 // Room pieces go to img/<style>/; characters and rings, shared by all, to img/.
 
@@ -55,7 +56,7 @@ const STYLES = {
     zone: "#7489b0", zoneBorder: "#5f7398", zoneDot: "#8a9ec4",
     pot: "#c4703f", potHi: "#d98c5a", potLo: "#9a5530",
     chairSeat: "#8bb985", chairBack: "#557a52", chairBackHi: "#6f9a6a",
-    lampShade: "#f6d58b", book: ["#d0605e", "#5b8fc7", "#e3a646", "#6aa86a", "#9a72c2"],
+    lampShade: "#f6d58b", glow: true, book: ["#d0605e", "#5b8fc7", "#e3a646", "#6aa86a", "#9a72c2"],
     grass: "#9bac73", grassHi: "#a9b680", grassLo: "#83955e",
     hill: "#7a9157", hillHi: "#9faa6f", hillLo: "#607849",
     gravel: "#e6ceb0", gravelEdge: "#b4a17b", gravelSpeck: "#c8ad8b",
@@ -87,6 +88,33 @@ const STYLES = {
     orchardLeaves: ["#345847", "#445a43", "#386052", "#344d50", "#435c47"],
   },
 };
+
+Object.assign(STYLES, {
+  guild: {
+    world: 'guild', floorKind: 'stone', line: '#30291f', shadow: '#21190f38',
+    floor: '#a39983', floorB: '#968d79', seam: '#726b5b', speck: '#bab09a',
+    sky: '#b7b0a2', far: '#777e73', glass: '#d5bf8b22', glassSolid: '#c9b990', glassHi: '#ebd4a55a', alu: '#71614a', aluLo: '#453c30', sill: '#827259', sillLo: '#554633',
+    oak: '#65482f', oakHi: '#85633f', oakLo: '#493222', oakEdge: '#39271d',
+    sofa: '#704132', sofaHi: '#8f5840', sofaLo: '#4f2e25', accent: '#bd9b50', accentHi: '#e1c279', accentLo: '#8d713c',
+    rug: '#75313d', rugBorder: '#c4a25f', rugDot: '#a6565b', zone: '#6d3d42', zoneBorder: '#b18f50', zoneDot: '#8b5051',
+    white: '#e8d8b5', snow: '#f3e6c8', gray1: '#c6b991', gray2: '#a3997a', gray3: '#88795e', gray4: '#65583f',
+    screen: '#312a26', screenHi: '#4e4535', book: ['#e1c994', '#c3a86f', '#9a473d', '#70785b', '#eee0b8'],
+    chairSeat: '#906246', chairBack: '#523829', chairBackHi: '#785338', lampShade: '#efc578', glow: true,
+    treeA: '#637851', treeB: '#455e47', treeC: '#8a9668', trunk: '#60503b',
+  },
+  space: {
+    world: 'space', floorKind: 'hull', stars: true, line: '#142133', shadow: '#030b234d',
+    floor: '#455366', floorB: '#3c4a5e', seam: '#27364b', speck: '#72859a',
+    sky: '#0c122f', far: '#192344', glass: '#4a6e991a', glassSolid: '#16283e', glassHi: '#9bdfff55', alu: '#697d95', aluLo: '#34495f', sill: '#53677f', sillLo: '#263a51',
+    oak: '#5c7186', oakHi: '#8fa8bb', oakLo: '#394e66', oakEdge: '#243c53', screen: '#072e42', screenHi: '#176479',
+    sofa: '#304a65', sofaHi: '#4b6d89', sofaLo: '#21364e', accent: '#4db9cd', accentHi: '#93e5ea', accentLo: '#287f98',
+    rug: '#243f5c', rugBorder: '#4a9cb1', rugDot: '#356984', zone: '#24445c', zoneBorder: '#5da8b8', zoneDot: '#376c84',
+    white: '#c8deeb', snow: '#dcecf2', gray1: '#a8bdcf', gray2: '#7d9ab2', gray3: '#57728c', gray4: '#365269',
+    chairSeat: '#567b96', chairBack: '#28465f', chairBackHi: '#3e6983', lampShade: '#a7ecf2',
+    book: ['#5bd8e7', '#91c5ee', '#648caf', '#9fdde6', '#c8edf4'], pot: '#7597ac', potHi: '#a6cad7', potLo: '#3c657e',
+    grass: '#385b68', grassHi: '#4b7880', grassLo: '#254651', pond: '#275e83', pondDeep: '#1c3e66', pondRipple: '#78d6e3',
+  },
+});
 
 let C = BASE;
 let DIR = OUT;
@@ -137,6 +165,29 @@ function outline(rows, mark = "#") {
 
 // Polished concrete (big slabs, faint seams and specks), or planks in the cozy style.
 function floor(cv, x, y, w, h) {
+  if (C.floorKind === 'stone') {
+    cv.rect(x, y, w, h, C.seam);
+    for (let r = 0; r * 12 < h; r++) for (let col = -1; col * 27 < w; col++) {
+      const xx = Math.max(x, x + col * 27 + (r % 2) * 13), right = Math.min(x + w, x + col * 27 + (r % 2) * 13 + 26);
+      const yy = y + r * 12, hh = Math.min(11, y + h - yy);
+      if (right > xx) cv.rect(xx, yy, right - xx, hh, (r + col) % 3 ? C.floor : C.floorB)
+        .rect(xx, yy, right - xx, 1, C.speck).rect(xx, yy + hh - 1, right - xx, 1, '#625b4d');
+    }
+    return;
+  }
+  if (C.floorKind === 'hull') {
+    cv.rect(x, y, w, h, C.floor);
+    for (let yy = y; yy < y + h; yy += 18) for (let xx = x; xx < x + w; xx += 25) {
+      const ww = Math.min(24, x + w - xx), hh = Math.min(17, y + h - yy);
+      cv.rect(xx, yy, ww, hh, ((xx - x) / 25 + (yy - y) / 18) % 2 ? C.floor : C.floorB)
+        .rect(xx, yy, ww, 1, C.speck).rect(xx + ww - 1, yy, 1, hh, C.seam);
+      if (ww > 8 && hh > 5) {
+        for (let j = 0; j < 3 && 5 + j * 3 < hh - 1; j++) cv.rect(xx + 6, yy + 5 + j * 3, Math.max(1, ww - 12), 1, C.seam);
+        cv.rect(xx + 2, yy + 2, 1, 1, '#adbecc').rect(xx + ww - 3, yy + hh - 3, 1, 1, '#adbecc');
+      }
+    }
+    return;
+  }
   if (C.floorKind === "planks") {
     for (let r = 0; r * 7 < h; r++) {
       const yy = y + r * 7, hh = Math.min(7, h - r * 7);
@@ -232,23 +283,61 @@ const PHASES = {
 // `phase`: "dusk" or "night" for the evening walls (wall-dusk.svg, wall-lounge-night.svg, …).
 function wall(variant = "office", phase = null) {
   const saved = C;
-  if (phase) C = { ...C, ...PHASES[phase], glass: `${C.glassSolid}40` };
+  if (phase && ['modern', 'cozy'].includes(C.world)) C = { ...C, ...PHASES[phase], glass: `${C.glassSolid}40` };
   const cv = new Canvas(200, 48);
   cv.rect(0, 0, 200, 44, C.sky);
   if (C.skyBands) C.skyBands.forEach((c, i) => cv.rect(0, i * 7, 200, i === C.skyBands.length - 1 ? 44 - i * 7 : 7, c));
   if (C.sun) cv.circle(variant === "office" ? 150 : 60, 25, 7, "#ffe08a");
   if (C.stars) for (let i = 0; i < 40; i++) cv.rect((i * 47 + 13) % 200, (i * 29 + 5) % 24, 1, 1, i % 5 ? "#c9d3ff" : "#fff6c2");
   if (C.moon) cv.circle(variant === "office" ? 164 : 52, 11, 4, "#f5f0d0").circle(variant === "office" ? 166 : 54, 10, 3, C.sky);
-  cv.rect(0, 26, 200, 18, C.far);
+  if (C.world === 'space') {
+    // Layered nebula, orbital ring behind the planet, then a bright near arc.
+    cv.circle(52, 11, 30, '#54448c38').circle(75, 9, 22, '#2e81b438').circle(63, 20, 15, '#7b4d9c30');
+    const ring = (start, end) => Array.from({ length: 25 }, (_, i) => {
+      const angle = start + (end - start) * i / 24;
+      return [Math.round(151 + 31 * Math.cos(angle)), Math.round(20 + 8 * Math.sin(angle) - 9 * Math.cos(angle))];
+    });
+    cv.stroke(ring(Math.PI, 2 * Math.PI), 2, '#8a8eae').circle(151, 20, 16, '#6579a5').circle(147, 16, 12, '#8298c0');
+    cv.rect(137, 17, 26, 2, '#b1c5d5').rect(139, 25, 25, 2, '#506d96').stroke(ring(0, Math.PI), 2, '#c0b3ba');
+  } else if (C.world === 'guild') {
+    cv.stroke([[0, 29], [21, 10], [42, 25], [72, 5], [99, 28], [124, 13], [145, 28], [174, 8], [200, 26]], 12, '#828c80');
+    cv.stroke([[0, 38], [31, 24], [55, 36], [87, 19], [118, 38], [154, 23], [180, 33], [200, 21]], 12, '#626f65');
+    cv.rect(124, 22, 35, 20, '#505c57').rect(129, 14, 6, 28, '#485550').rect(150, 10, 7, 32, '#485550');
+    for (const x of [127, 131, 135, 148, 152, 156]) cv.rect(x, 9 + (x < 140 ? 4 : 0), 2, 4, '#485550');
+    cv.rect(132, 20, 1, 3, '#d3b56e').rect(153, 16, 2, 3, '#d3b56e');
+  } else {
+    if (!C.stars && !C.skyBands) for (const [x, y] of [[18, 9], [85, 5], [158, 10]]) {
+      cv.rect(x, y, 19, 3, '#ffffff88').rect(x + 4, y - 2, 10, 2, '#ffffff88');
+    }
+    cv.rect(0, 31, 200, 13, C.far);
+    // Distant city lights sit behind the closer tree silhouettes.
+    for (let i = 0; i < 15; i++) {
+      const x = i * 14 - 3, h = 10 + (i * 7) % 19, y = 43 - h;
+      cv.rect(x, y, 11, h, C.stars ? '#28344f' : C.skyBands ? '#9d8b85' : '#a9bec6');
+      cv.rect(x + 2, y - (i % 3 === 0 ? 3 : 0), 5, 3, C.stars ? '#34415c' : '#bac9cb');
+      if (C.stars) for (let wy = y + 3; wy < 41; wy += 4) for (let wx = x + 2; wx < x + 10; wx += 3) {
+        if ((wx + wy + i) % 4) cv.rect(wx, wy, 1, 2, (wx + wy) % 3 ? '#e8bb76' : '#88b7d4');
+      }
+    }
+  }
   const trees = variant === "office"
     ? [[6, 10, 1], [40, 14, 0], [70, 8, 1], [112, 13, 0], [142, 9, 1], [178, 12, 0]]
     : [[14, 12, 0], [44, 7, 1], [88, 11, 1], [126, 14, 0], [160, 8, 1]];
-  for (const [x, y, s] of trees) tree(cv, x, y, s);
+  if (C.world !== 'space') for (const [x, y, s] of trees) tree(cv, x, y, s);
   cv.rect(0, 0, 200, 44, C.glass);
   for (const [x, y] of [[10, 6], [62, 4], [118, 8], [170, 5]]) for (let i = 0; i < 10; i++) cv.rect(x + i, y + i * 2, 2, 2, C.glassHi);
   for (let x = 0; x < 200; x += 40) cv.rect(x, 0, 2, 44, C.alu).rect(x + 2, 0, 1, 44, C.aluLo);
   cv.rect(0, 0, 200, 3, C.alu).rect(0, 3, 200, 1, C.aluLo);
   cv.rect(0, 42, 200, 2, C.alu).rect(0, 44, 200, 4, C.sill).rect(0, 47, 200, 1, C.sillLo);
+  if (C.world === 'space') for (const x of [0, 40, 80, 120, 160]) {
+    cv.stroke([[x + 3, 10], [x + 10, 4], [x + 32, 4], [x + 38, 10]], 2, '#98b7ca');
+    cv.stroke([[x + 3, 34], [x + 10, 41], [x + 32, 41], [x + 38, 34]], 2, '#38536b');
+  }
+  if (C.world === 'guild') for (const x of [20, 180]) {
+    cv.rect(x - 2, 2, 5, 40, '#62503a').rect(x - 1, 3, 1, 37, '#93764c');
+    for (const [r, alpha] of [[10, '12'], [7, '20'], [4, '38']]) cv.circle(x, 19, r, `#ffd08a${alpha}`);
+    cv.box(x - 2, 21, 5, 4, '#4a3423').rect(x, 14, 2, 9, '#e6a14b').rect(x, 16, 1, 5, '#fff0ae').rect(x - 1, 18, 1, 4, '#e66e35');
+  }
   if (variant === "office") {
     plant(cv, 70, 30); plant(cv, 156, 30);
     // the way in: a glass door in an aluminium frame, a bar handle
@@ -560,6 +649,7 @@ function lounge(open = false) {
   for (const [x, y] of [[44, 62], [93, 62], [44, 77], [93, 77]]) cv.rect(x, y, 1, 1, C.rug);
   cv.box(50, 66, 11, 7, C.snow, null, C.gray1).rect(52, 68, 7, 1, C.gray2);
   mug(cv, 68, 66);
+  cv.rect(70, 62, 1, 2, '#fff4e3aa').rect(71, 59, 1, 2, '#fff4e377').rect(70, 57, 1, 1, '#fff4e344');
   plant(cv, 78, 60);
   // second sofa, back to us
   cv.box(22, 92, 8, 22, C.sofa, C.sofaHi, C.sofaLo).box(110, 92, 8, 22, C.sofa, C.sofaHi, C.sofaLo);
@@ -572,6 +662,13 @@ function lounge(open = false) {
   cat(cv, 101, 57);
   plant(cv, 1, 94, true);
   waterCooler(cv, 4, 12);
+  // Compact rack sits outside the sofa seats and drinking-water approach path.
+  cv.rect(RACK.x, RACK.y + RACK.h, RACK.w + 1, 2, C.shadow);
+  cv.box(RACK.x, RACK.y, RACK.w, RACK.h, '#25313d', '#596674', '#111b26');
+  for (let i = 0; i < 4; i++) {
+    cv.rect(RACK.x + 2, RACK.y + 3 + i * 3, RACK.w - 4, 2, '#111b26').rect(RACK.x + 3, RACK.y + 3 + i * 3, 3, 1, '#617585');
+    cv.rect(RACK.ledX, RACK.ledY + i * 3, 1, 1, '#79c99a');
+  }
   // ----- your desk -----
   glassPanel(cv, 134, 14, 5, 116);
   cv.box(141, 14, 57, 116, C.zoneBorder);
@@ -807,13 +904,13 @@ function rings() {
 }
 
 for (const [name, over] of Object.entries(STYLES)) {
-  C = { ...BASE, ...over };
+  C = { ...BASE, world: name, ...over };
   DIR = join(OUT, name);
   mkdirSync(DIR, { recursive: true });
   wall();
   wall("lounge");
-  // The night style is always night; the day styles get a sunset and a night wall.
-  if (name !== "night") for (const phase of Object.keys(PHASES)) { wall("office", phase); wall("lounge", phase); }
+  // Every world has the same filename inventory; fixed worlds preserve their own sky.
+  for (const phase of Object.keys(PHASES)) { wall("office", phase); wall("lounge", phase); }
   floorRow();
   pod();
   podFront();

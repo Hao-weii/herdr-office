@@ -1,12 +1,63 @@
 // The office's pure logic: where agents go, which layout fits, and text formatting.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
+import { readFileSync, readdirSync } from 'node:fs';
 import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
   paletteOf, task, spot, windowName, tokens, resetsIn, pickLayout, meetingOn, toolOf,
   menuItems, nextInQueue, DESK_PAD, tagWidth, packTags, seatAt, seatPlace, podRect, assignSeats, podsPerOffice, demoAgents, errandSpot, WINDOW_X, phaseAt, clockText, DEMO,
   openFileCommand, isQuotaError, stepErrands, buildSceneFrame, ERRAND_MS, WALK, DOOR, STYLES, FRUIT_NAMES, agoText, parseTalkHistory,
 } from "../mods/office/logic.js";
+
+test('five two-character worlds have complete identical SVG inventories and preserve their own skies', () => {
+  assert.deepEqual(STYLES.map((s) => [s.id, s.label]), [['modern', '現代'], ['cozy', '木質'], ['night', '夜間'], ['guild', '公會'], ['space', '星際']]);
+  assert.equal(STYLES.find((s) => s.id === 'guild').floorKind, 'stone');
+  assert.equal(STYLES.find((s) => s.id === 'space').floorKind, 'hull');
+  assert.equal(STYLES.find((s) => s.id === 'cozy').glow, true);
+  const inventory = readdirSync(new URL('../mods/office/img/modern/', import.meta.url)).sort();
+  for (const style of STYLES) {
+    assert.deepEqual(readdirSync(new URL(`../mods/office/img/${style.id}/`, import.meta.url)).sort(), inventory);
+    for (const phase of ['day', 'dusk', 'night']) {
+      const suffix = skySuffix(style.id, phase);
+      assert.ok(inventory.includes(`wall${suffix}.svg`));
+      if (['guild', 'space', 'night'].includes(style.id)) { assert.equal(suffix, ''); assert.equal(worldArt(style.id, phase), style.id); }
+    }
+  }
+  assert.equal(skySuffix('modern', 'dusk'), '-dusk'); assert.equal(worldArt('cozy', 'night'), 'night');
+  const wall = (id, phase = '') => readFileSync(new URL(`../mods/office/img/${id}/wall${phase}.svg`, import.meta.url), 'utf8');
+  assert.notEqual(wall('guild'), wall('modern')); assert.notEqual(wall('space'), wall('night'));
+  assert.match(wall('modern', '-night'), /#e8bb76/); // actual generated city window lights
+  assert.match(wall('guild'), /#ffd08a/); // torch glow
+  assert.match(wall('space'), /#c0b3ba/); // near planetary ring
+  assert.match(readFileSync(new URL('../mods/office/img/cozy/lounge.svg', import.meta.url), 'utf8'), /#ffe39a10/);
+});
+
+test('activity inference covers command/read/plan keywords and returns independent palettes', () => {
+  for (const word of ['test', 'BUILD', 'bash', 'run', 'npm', 'git', 'ci', 'check', '驗證', '測試']) assert.equal(inferActivity({ title: word }).kind, 'cmd', word);
+  for (const word of ['read', 'search', 'grep', 'find', 'review', 'inspect', '盤點', '檢查', '審核']) assert.equal(inferActivity({ tab_name: word }).kind, 'read', word);
+  for (const word of ['plan', 'design', 'spec', 'roadmap', '規劃', '架構']) assert.equal(inferActivity({ status_msg: word }).kind, 'plan', word);
+  assert.equal(inferActivity({}).label, '撰寫程式');
+  const palette = inferActivity({ title: 'npm test' }); palette.colors[0] = 'modified';
+  assert.notEqual(inferActivity({ title: 'npm test' }).colors[0], 'modified');
+  assert.equal(new Set(['test', 'read', 'plan', 'unknown'].map((title) => inferActivity({ title }).bg)).size, 4);
+});
+
+test('rack counts only actionable states; queue heads stagger and stay inside the floor at every scale', () => {
+  assert.equal(rackStatus([{ status: 'working' }, { status: 'done' }]).alert, false);
+  const alert = rackStatus([{ status: 'blocked' }, { status: 'tired' }, { status: 'tired' }]);
+  assert.equal(alert.blocked, 1); assert.equal(alert.tired, 2); assert.match(alert.text, /1 位需要處理 · 2 位額度耗盡/);
+  for (const scale of [0.6, 1, 1.7, 3]) for (const lo of [{ x: 0, y: 224 }, { x: 200, y: 48 }]) {
+    const blocked = queueLabel('blocked', [lo.x + QUEUE_X.blocked, lo.y + QUEUE_Y[0], 'wave'], lo, scale);
+    const done = queueLabel('done', [lo.x + QUEUE_X.done, lo.y + QUEUE_Y[0], 'cheer'], lo, scale);
+    assert.ok(blocked.show && done.show); assert.ok(done.top + 18 <= blocked.top);
+    for (const sign of [blocked, done]) { assert.ok(sign.x >= lo.x * scale); assert.ok(sign.x + sign.width <= (lo.x + SCENE_W) * scale); }
+    for (const y of QUEUE_Y.slice(1)) assert.equal(queueLabel('blocked', [lo.x + QUEUE_X.blocked, lo.y + y, 'wave'], lo, scale).show, false);
+    assert.equal(queueLabel('done', [lo.x + QUEUE_X.done - 5, lo.y + QUEUE_Y[0] + 3, 'cheer'], lo, scale).show, false);
+  }
+  assert.equal(queueLabel('working', [26, 50, 'type'], { x: 0, y: 0 }, 1), null);
+  assert.ok(RACK.x + RACK.w < 28); assert.ok(RACK.y + RACK.h < 30);
+});
 
 test("conversation times cover boundaries, future clocks and old local dates", () => {
   const at = new Date(2026, 10, 30, 9, 5).getTime();

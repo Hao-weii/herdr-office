@@ -214,3 +214,42 @@ test('desktop renders parallel thinking, speech bubble, pacing and recovery and 
   b.run(`data.agents[0].status='tired'; data.meeting=null; render();`);
   assert.ok(b.run(`document.getElementById('actors').children.some(x=>x.innerHTML.includes('恢復'))`));
 });
+
+test('desktop worlds preserve dedicated art, activity colors and rack alerts; only queue heads show staggered signs', () => {
+  const b = browser();
+  b.run(`data = { agents: [
+    {address:'work-cmd',status:'working',title:'npm test'}, {address:'work-read',status:'working',title:'read docs'},
+    {address:'blocked-0',status:'blocked'}, {address:'blocked-1',status:'blocked'},
+    {address:'done-0',status:'done'}, {address:'done-1',status:'done'}, {address:'tired',status:'tired'}
+  ].map((a,i)=>({...a,app:'codex',space:'s',space_name:'Demo',seq:i})), spaces:[],names:{},interns:{},talks:[],watered:{},style:'modern',demoHour:23 }; render();`);
+  const props = b.ids.get('props').innerHTML;
+  assert.match(props, /data-activity="cmd"/); assert.match(props, /data-activity="read"/);
+  assert.match(props, new RegExp(logic.inferActivity({title:'npm test'}).bg));
+  assert.match(b.ids.get('labels').innerHTML, /data-alert="true"/);
+  assert.match(b.ids.get('labels').innerHTML, /2 位需要處理 · 1 位額度耗盡/);
+  const actors = b.ids.get('actors').children;
+  const byAddress = (id) => actors.find((x) => x.dataset.addr === id);
+  assert.match(byAddress('work-cmd').innerHTML, /· 執行指令/);
+  for (const status of ['blocked','done']) {
+    assert.match(byAddress(status+'-0').innerHTML, /class="extra sign/);
+    assert.doesNotMatch(byAddress(status+'-1').innerHTML, /class="extra sign/);
+    const sign = byAddress(status+'-0'), html = sign.innerHTML;
+    const [, top, left, width] = html.match(/--label-top:(-?\d+)px;left:(-?\d+)px;right:auto;width:(\d+)px/);
+    assert.equal(Number(top), status === 'blocked' ? -20 : -38);
+    assert.ok(parseFloat(sign.style.left) + Number(left) + Number(width) <= parseFloat(b.ids.get('scene').style.width));
+  }
+  for (const style of logic.STYLES) {
+    b.run(`data.style=${JSON.stringify(style.id)}; render();`);
+    const floor = b.ids.get('floor').innerHTML;
+    assert.match(floor, new RegExp(`/img/${style.id}/wall${logic.skySuffix(style.id,'night')}\\.svg`));
+    if (['guild','space'].includes(style.id)) {
+      assert.doesNotMatch(floor, /wall-night\.svg/);
+      b.run('showCourtyard=true;render();');
+      assert.match(b.ids.get('court-back').innerHTML, new RegExp(`/img/${style.id}/courtyard\\.svg`));
+      b.run('showCourtyard=false;');
+    }
+  }
+  b.run(`data.agents=data.agents.map(a=>({...a,status:'idle'}));render();`);
+  assert.match(b.ids.get('labels').innerHTML, /data-alert="false"/);
+  assert.match(b.ids.get('labels').innerHTML, /全員正常運作/);
+});

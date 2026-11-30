@@ -65,7 +65,7 @@
   .plate div { max-width: 100%; padding: 0 5px; border-radius: 4px; font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .char, .intern { transition: left 1.4s ease-in-out, top 1.4s ease-in-out; cursor: pointer; }
-  .label { position: absolute; top: -22px; left: -60px; right: -60px; display: flex; justify-content: center; pointer-events: none; }
+  .label { position: absolute; top: var(--label-top, -22px); left: -60px; right: -60px; display: flex; justify-content: center; pointer-events: none; }
   .label > div { height: 18px; padding: 0 6px; border-radius: 5px; display: flex; align-items: center; gap: 3px; font-size: 11px; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
   .label .hover { display: none; height: auto; padding: 2px 6px; flex-direction: column; align-items: flex-start; gap: 0;
     background: var(--popover); border: 1px solid var(--border); color: var(--foreground); }

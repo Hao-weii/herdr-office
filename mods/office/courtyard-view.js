@@ -1,7 +1,7 @@
 import { div, image } from "gpui-kit";
 
 import { shared, setShared } from "herdr";
-import { POSE_H, FRUIT_NAMES, COURT_W, COURT_H, ORCHARD, courtyardStep } from "./logic.js";
+import { worldArt, seasonalWorld, POSE_H, FRUIT_NAMES, COURT_W, COURT_H, ORCHARD, courtyardStep } from "./logic.js";
 
 import { styleOf, phaseNow } from "./view-support.js";
 
@@ -68,7 +68,7 @@ export const courtyardView = {
     const s = Math.max(0, Math.min((this.stageW - 2) / COURT_W, (this.stageH - 2) / COURT_H));
     const px = (n) => Math.round(n * s);
     const phase = phaseNow(this.demoHour ?? null);
-    const art = phase === "night" ? "night" : styleOf().id;
+    const art = worldArt(styleOf().id, phase);
     const key = `courtyard-${Math.round(s * 100)}`;
     const names = this.names();
     const visitors = list.flatMap((a) => P.trips[a.address]?.place ? [{ a, place: P.trips[a.address].place }] : []);
@@ -80,7 +80,7 @@ export const courtyardView = {
       element: this.character(a, place, s, t, key, names[a.address]) }));
     return div().relative().w(px(COURT_W)).h(px(COURT_H)).overflow_hidden()
       .child(image(`mods/office/img/${art}/courtyard.svg`).w(px(COURT_W)).h(px(COURT_H)))
-      .when(phase === "dusk", (el) => el.child(div().absolute().size_full().bg("#d96a3426")))
+      .when(phase === "dusk" && seasonalWorld(styleOf().id), (el) => el.child(div().absolute().size_full().bg("#d96a3426")))
       .child(this.zone("點果樹澆水", 8, 8, s))
       .children([...trees, ...actors].sort((a, b) => a.depth - b.depth).map(({ element }) => element))
       .children(visitors.flatMap(({ a, place }) => (interns[a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, place, s, key, a))))

@@ -24,7 +24,7 @@ import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
   STATUS, ORDER, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
-  recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
+  inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
 import { statusColor, styleOf, layoutOf, phaseNow, whoIs, startAgent, runNode } from "./view-support.js";
 import { overlays } from "./overlays.js";
@@ -352,9 +352,18 @@ export default class Office extends View {
     return a.status === "blocked" ? el.loop("opacity", { from: 0.45, to: 1, period: 900 }) : el;
   }
 
+  rackLight(list, lo, s) {
+    const state = rackStatus(list), px = (n) => Math.round(n * s);
+    return div().id('rack-status').absolute().left(px(lo.x + RACK.x)).top(px(lo.y + RACK.y)).w(px(RACK.w)).h(px(RACK.h + 8))
+      .tooltip(state.text)
+      .child(div().absolute().left(px(RACK.ledX - RACK.x - 1)).top(px(RACK.ledY - RACK.y - 1)).w(Math.max(3, px(3))).h(Math.max(3, px(3))).rounded(3).bg(state.color)
+        .loop('opacity', { from: state.alert ? 0.2 : 0.65, to: 1, period: state.alert ? 800 : 2200 }))
+      .child(div().absolute().top(px(RACK.h + 1)).left(-3).text_size(8).text_color(state.color).child(state.alert ? '注意' : '正常'));
+  }
+
   // `key` changes with the layout and scale, so a resize starts the characters afresh where
   // they belong; within one layout the same element moves, and the move is animated.
-  character(a, place, s, t, key, name, extra) {
+  character(a, place, s, t, key, name, extra, queue = null) {
     const [x, y, finalPose] = place;
     const pose = this.walking[a.address] ? "walk" : finalPose;
     const pal = paletteOf(a.address);
@@ -365,11 +374,11 @@ export default class Office extends View {
     const label = hovered
       ? v_flex().px(6).py(2).rounded(5).bg(t.popover).border(1).border_color(statusColor(t, a.status)).max_w(220)
         .child(div().text_size(11).text_color(t.foreground).truncate()
-          .child(name ? `${name} · ${task(a) || a.space_name}` : task(a) || a.space_name))
+          .child((name ? `${name} · ${task(a) || a.space_name}` : task(a) || a.space_name) + (a.status === "working" ? ` · ${inferActivity(a).label}` : "")))
         .when(a.status === "tired" && !!recoveryText(a, this.usage), (el) => el.child(div().text_size(10).text_color(t.dim).child(recoveryText(a, this.usage))))
         .when(!!a.status_msg, (el) => el.child(div().text_size(9.5).text_color(statusColor(t, a.status)).truncate().child(a.status_msg)))
         .child(div().text_size(9.5).text_color(t.dim).child("左鍵前往 · 右鍵更多"))
-      : extra === false ? null : extra ?? this.sign(a, t);
+      : extra === false || queue && !queue.show ? null : extra ?? this.sign(a, t);
     // The agent the person has picked: a ring at its feet and a mark over its head (above its
     // sign, if any); hidden while hovered, where the label says who it is.
     const picked = a.focused && !hovered;
@@ -381,7 +390,7 @@ export default class Office extends View {
       .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
       .when(picked, (el) => el.child(div().absolute().left(-3).bottom(-2).w(w + 6).h(Math.max(3, Math.round(3 * s))).rounded(4).bg(`${t.accent}88`)))
       .child(this.figure(pose, pal, s))
-      .when(!!label, (el) => el.child(h_flex().absolute().top(hovered ? -36 : -22).left(-60).w(w + 120).justify_center().child(label)))
+      .when(!!label, (el) => el.child(h_flex().id(`label-${a.address}`).absolute().top(hovered ? -36 : queue?.top ?? -22).left(!hovered && queue ? Math.round(queue.x - (x * s - w / 2)) : -60).w(!hovered && queue ? queue.width : w + 120).justify_center().child(label)))
       .when(picked, (el) => el.child(h_flex().absolute().top(label ? -36 : -14).left(-20).w(w + 40).justify_center()
         .child(div().text_size(11).text_color(t.accent).child("▼"))));
   }
@@ -405,7 +414,7 @@ export default class Office extends View {
     if (a.status !== "working" || seatAt(seat).north) return null;
     const p = seatAt(seat), cx = p.x;
     const W = Math.round(18 * s), H = Math.round(9 * s), u = Math.max(1, Math.round(s));
-    const COLORS = ["#7ee787", "#79c0ff", "#d2a8ff", "#ffa657", "#c9d1d9", "#79c0ff", "#7ee787", "#c9d1d9"];
+    const activity = inferActivity(a), COLORS = activity.colors;
     // Each agent's code looks a little different.
     const seed = paletteOf(a.address);
     const lines = Array.from({ length: 12 }, (_, i) => {
@@ -415,8 +424,8 @@ export default class Office extends View {
         .child(div().w(Math.round(W * (0.25 + (k % 5) * 0.11))).h(u).bg(COLORS[(i + seed) % COLORS.length]))
         .when(k % 2 === 0, (el) => el.child(div().w(Math.round(W * 0.15)).h(u).bg(COLORS[(i + seed + 3) % COLORS.length])));
     });
-    return div().absolute().left(Math.round((cx - 9) * s)).top(Math.round((p.top + 28) * s))
-      .w(W).h(H).bg("#0d1117").overflow_hidden()
+    return div().id(`screen-${a.address}`).absolute().left(Math.round((cx - 9) * s)).top(Math.round((p.top + 28) * s))
+      .w(W).h(H).bg(activity.bg).tooltip(activity.label).overflow_hidden()
       .child(v_flex().absolute().left(u).top(0).gap(u)
         .loop("top", { from: 0, to: -12 * 2 * u + H - u, period: 5200 + seed * 400, easing: "linear" })
         .children(lines))
@@ -440,7 +449,7 @@ export default class Office extends View {
   room(L, rows, s, phase) {
     const px = (n) => Math.round(n * s);
     const img = (name, h) => image(`mods/office/img/${styleOf().id}/${name}.svg`).w(px(SCENE_W)).h(px(h)).flex_none();
-    const sky = phase === "day" || styleOf().id === "night" ? "" : `-${phase}`;
+    const sky = skySuffix(styleOf().id, phase);
     const desks = v_flex().w(px(SCENE_W)).flex_none()
       .child(img(`wall${sky}`, WALL_H))
       .children(Array.from({ length: rows }, () => img("floor", POD_H)))
@@ -553,8 +562,8 @@ export default class Office extends View {
   light(L, phase, s, placed) {
     const px = (n) => Math.round(n * s);
     const out = [];
-    const dim = styleOf().id !== "night";
-    if (phase === "dusk") out.push(div().absolute().left(0).top(0).w(px(L.w)).h(px(L.h)).bg("#ff8a3d14"));
+    const dim = seasonalWorld(styleOf().id);
+    if (phase === "dusk" && dim) out.push(div().absolute().left(0).top(0).w(px(L.w)).h(px(L.h)).bg("#ff8a3d14"));
     if (phase === "night" && dim) out.push(div().absolute().left(0).top(0).w(px(L.w)).h(px(L.h)).bg("#0a123048"));
     if (phase !== "night") return out;
     if (dim) for (const [r, a] of [[26, "14"], [16, "1c"]]) {
@@ -697,7 +706,7 @@ export default class Office extends View {
     return div().relative().w(Math.round(L.w * s)).h(Math.round(L.h * s)).overflow_hidden()
       .child(this.room(L, rows, s, phase))
       .when(gateOpen, (el) => el.child(div().absolute().left(Math.round(89 * s)).top(Math.round(4 * s))
-        .child(image(`mods/office/img/${phase === "night" ? "night" : styleOf().id}/door-open.svg`).w(Math.round(22 * s)).h(Math.round(40 * s)))))
+        .child(image(`mods/office/img/${worldArt(styleOf().id, phase)}/door-open.svg`).w(Math.round(22 * s)).h(Math.round(40 * s)))))
       .children(this.rugs(owner, colors, s))
       .children(this.pods(npods, s, false, Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]))))
       .when(L.wide, (el) => el.children(this.divider(L, s)))
@@ -707,13 +716,14 @@ export default class Office extends View {
       .child(legend.length ? this.spaceLegend(legend, colors, counts, s) : this.zone("工作區", 4, 6, s))
       .child(this.zone("休息區", lo.x + 8, lo.y + 112, s))
       .child(this.deskLabel(list, lo, s))
+      .child(this.rackLight(list, lo, s))
       .children(this.yourBubbles(list, lo, names, t, s))
       .when(!!m?.last_speech && Date.now() - m.last_speech.at < TALK_MS, (el) => el.child(div().absolute().left(Math.round(mo.x * s)).top(Math.round((mo.y - 12) * s)).child(this.bubble(`${names[m.last_speech.speaker] ?? m.last_speech.speaker}：${m.last_speech.text}`, t))))
       .when(!!L.meet, (el) => el.child(this.zone("會議室", mo.x + 150, mo.y + 47, s)))
       .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => this.screen(p.a, p.seat, s)).filter(Boolean))
       .children(placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t))
-      .children(byDepth.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p))))
+      .children(byDepth.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : queueLabel(p.a.status, p.place, lo, s))))
       .children(this.pods(npods, s, true))
       .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
@@ -798,7 +808,7 @@ export default class Office extends View {
         .child("對話"))
       .child(div().id("office-settings").p(4).rounded(5).tooltip("設定")
         .hover((st) => st.bg(t.hover))
-        .on_click(() => openOverlay({ mod: "office", kind: "popup", width: 260, height: 324, props: { settings: true } }))
+        .on_click(() => openOverlay({ mod: "office", kind: "popup", width: 304, height: 332, props: { settings: true } }))
         .child(svg("mods/workspace-chrome/settings.svg").size(14).text_color(t.muted)))
       .when(!!overlay, (el) => el.child(div().id("office-close").px(6).rounded(4).text_color(t.muted)
         .hover((st) => st.bg(t.hover).text_color(t.foreground))
