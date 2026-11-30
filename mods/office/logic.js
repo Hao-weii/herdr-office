@@ -14,8 +14,8 @@ export const DOOR = [100, 26];
 export const DESK_PAD = 8;
 // Spots in the lower room, relative to its top left: [x of the middle, y of the sprite's top, pose].
 export const LOUNGE_SPOTS = [
-  [46, 34, "sofa"], [70, 34, "sofa"], [94, 34, "sofa"],
-  [46, 84, "back"], [70, 84, "back"], [94, 84, "back"],
+  [42, 34, "sofa"], [70, 34, "sofa"], [98, 34, "sofa"],
+  [42, 84, "back"], [70, 84, "back"], [98, 84, "back"],
   [18, 58, "stand"], [124, 62, "stand"], [124, 96, "stand"],
 ];
 // The queues at your desk: waiting agents on the left, finished ones on the right.
@@ -60,10 +60,66 @@ export const toolOf = (a) => TOOL_NAMES[a.app] ?? TOOL_NAMES[a.program?.key] ?? 
 export const meetingOn = (m) => !!m && (m.status === "running" || m.status === "summarizing") && Date.now() - (m.updated_at ?? 0) < 40 * 60000;
 export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
 export const PALETTES = 12;
-export const ARCHETYPES = ['藍衫工程師', '青泉史萊姆', '赤尾小靈狐', '月宮玉兔', '星辰小法師', '幽冥小魂靈', '翡翠小青龍', '黑曜貓使魔', '仙草菇菇精', '丹火小精靈', '緋紅劍客', '竹林食鐵獸'];
+export const ARCHETYPES = ['轉生史萊姆', '栗子毛球精', '黑魔導法師', '暖爐火惡魔', '閃電雷氣鼠', '紫影壞壞鬼', '粉紅星噗噗', '楓葉菇菇精', '假面無臉靈', '森林灰毛怪', '九尾小靈狐', '金角小神龍'];
 export function footLabelBox({ place, poseH, scale, minX, maxX, width = 62 }) {
   const cx = place[0] * scale;
   return { left: Math.max(minX + 3, Math.min(cx - width / 2, maxX - width - 3)), top: Math.round((place[1] + poseH) * scale) + 1, width };
+}
+
+export function footLabelWidth(text, maxWidth = 58) {
+  const measured = [...String(text ?? '')].reduce((n, ch) => n + (/[^\x00-\x7f]/u.test(ch) ? 9.6 : 5.6), 12);
+  return Math.max(0, Math.min(maxWidth, Math.max(24, measured)));
+}
+
+export function layoutFootLabels(items, { maxY = Infinity, tagH = 16, gapX = 3, gapY = 2, obstacles = [] } = {}) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+  const rows = items.map((a) => ({ ...a, minX:a.minX ?? 0, maxX:a.maxX ?? Infinity, minY:a.minY ?? 0,
+    cx:Math.round(a.place[0]*a.scale), anchorTop:Math.round((a.place[1]+a.poseH)*a.scale)+1, headTop:Math.round(a.place[1]*a.scale),
+    width:Math.max(0,Math.min(footLabelWidth(a.text), (a.maxX ?? Infinity)-(a.minX ?? 0)-6)) }))
+    .sort((a,b)=>a.anchorTop-b.anchorTop||a.cx-b.cx||String(a.key).localeCompare(String(b.key)));
+  const boxes = [], result = [];
+  const fixed = obstacles.map((r)=>({left:r.left ?? r.x, top:r.top ?? r.y, width:r.width ?? r.w, height:r.height ?? r.h}));
+  const area = (a,b,gx=0,gy=0) => Math.max(0,Math.min(a.left+a.width+gx,b.left+b.width)-Math.max(a.left-gx,b.left))
+    * Math.max(0,Math.min(a.top+a.height+gy,b.top+b.height)-Math.max(a.top-gy,b.top));
+  for (const a of rows) {
+    const minY=a.minY+2, bottom=maxY-tagH-2;
+    const left = (x) => clamp(x,a.minX+3,a.maxX-a.width-3);
+    const bodyArea = (box) => rows.reduce((n,b)=> b===a ? n : n+area(box,{left:b.cx-8*b.scale,top:b.headTop,width:16*b.scale,height:b.poseH*b.scale}),0);
+    const candidates = [];
+    const add = (top,tier,offsets) => {
+      if(top<minY||top>bottom) return;
+      const base=left(a.cx-a.width/2);
+      for(const dx of offsets) {
+        const x=left(base+dx);
+        if(Math.abs(x+a.width/2-a.cx)>20 && Math.abs(base+a.width/2-a.cx)<=20)continue;
+        candidates.push({left:x,top,width:a.width,height:tagH,tier});
+      }
+    };
+    add(a.anchorTop,0,[0,-4,4,-8,8,-12,12,-16,16]);
+    add(a.anchorTop+tagH+gapY,1,[0,-6,6,-12,12,-18,18]);
+    if(!a.hasTopSign)add(a.headTop-tagH-2,2,[0,-6,6,-12,12]);
+    add(a.anchorTop+2*(tagH+gapY),3,[0,-6,6,-12,12,-18,18]);
+    const collision = (box) => [...boxes,...fixed].reduce((n,r)=>n+area(box,r,gapX,gapY),0);
+    let chosen=candidates.find((box)=>!collision(box)&&!bodyArea(box));
+    if(!chosen) chosen=candidates.filter((box)=>!collision(box)).sort((x,y)=>bodyArea(x)-bodyArea(y)||x.tier-y.tier)[0];
+    // When all near-anchor tiers are occupied, search remaining bounded gaps before
+    // accepting overlap. This keeps six long queue names readable in a narrow zone.
+    if(!chosen) {
+      const ceiling=Number.isFinite(bottom)?bottom:Math.max(a.anchorTop+4*(tagH+gapY),...boxes.map(b=>b.top+b.height+tagH+gapY));
+      const ys=new Set([minY,...boxes.flatMap(b=>[b.top-tagH-gapY,b.top+b.height+gapY])]);
+      for(let y=minY;y<=ceiling;y+=tagH+gapY)ys.add(y);
+      for(const y of [...ys].filter(y=>y>=minY&&y<=ceiling).sort((x,y)=>Math.abs(x-a.anchorTop)-Math.abs(y-a.anchorTop))) {
+        add(y,3,[0,-6,6,-12,12,-18,18]);
+        chosen=candidates.find(box=>!collision(box)&&!bodyArea(box)) ?? candidates.find(box=>!collision(box));
+        if(chosen)break;
+      }
+    }
+    if(!chosen) chosen=candidates.sort((x,y)=>collision(x)-collision(y)||bodyArea(x)-bodyArea(y)||x.tier-y.tier)[0]
+      ?? {left:left(a.cx-a.width/2),top:Math.max(minY,Math.min(a.anchorTop,bottom)),width:a.width,height:tagH,tier:3};
+    const leader=chosen.top>a.anchorTop ? {x:clamp(a.cx,chosen.left+5,chosen.left+a.width-5),top:a.anchorTop,height:chosen.top-a.anchorTop} : null;
+    boxes.push(chosen); result.push([a.key,{...chosen,leader}]);
+  }
+  return Object.fromEntries(result);
 }
 export const WALK = { duration: 1400, easing: "ease-in-out" };
 
@@ -263,6 +319,18 @@ export function groupRoster(list, colors = {}) {
 
 export const offDesk = (pose) => !['type', 'typeFront', 'slumpFront', 'slumpBack'].includes(pose);
 export const footText = (a, name) => [...String(name || task(a) || projectGroupOf(a).label)].slice(0, 10).join('');
+
+export function sceneFootLabels(people, { scale, maxX, maxY, lo, names = {}, walking = {} }) {
+  const items=people.filter(p=>offDesk(p.place[2])).map(({a,place,...p})=>{
+    const queue=lo && place[0]>=lo.x+141;
+    return {key:a.address,place,poseH:walking[a.address]?21:POSE_H[place[2]]??21,text:footText(a,names[a.address]),scale,
+      minX:queue?(lo.x+141)*scale:0,maxX:queue?(lo.x+SCENE_W)*scale:maxX,minY:queue?lo.y*scale:0,
+      hasTopSign:!!p.meeting||!!p.talk||!!p.errand||['blocked','done'].includes(a.status)};
+  });
+  const obstacles=lo ? [{left:(lo.x+8)*scale,top:(lo.y+112)*scale,width:50,height:17},
+    {left:(lo.x+144)*scale,top:(lo.y+114)*scale,width:62,height:17}] : [];
+  return layoutFootLabels(items,{maxY,obstacles});
+}
 
 // ---------- seats ----------
 // A seat number, within one office: pod * 4 + k; k 0 and 1 are the south (back to us) seats,

@@ -227,3 +227,17 @@ visual.scene(queued,t,visual.plan(queued)); assertPaintOrder(); assert.ok(nodes.
 paintOrder.length=0;
 visual.courtyard(queued,t,{trips:{qa:{place:[184,80,'stand']},qb:{place:[28,100,'stand']}}}); assertPaintOrder();
 for(const key of Object.keys(originals))visual[key]=originals[key];
+
+// Shared collision boxes drive GPUI placement and foot-to-label connector geometry.
+visual.hovered=null;
+const footPeople=[42,70,98].map((x,i)=>({a:{...real,address:'sofa'+i,status:'idle'},place:[x,34,'sofa']}));
+const footBoxes=logic.sceneFootLabels(footPeople,{scale:1,maxX:200,maxY:132,lo:{x:0,y:0},names:{}});
+for(const p of footPeople){
+ const box=footBoxes[p.a.address];visual.footName(p.a,p.place,1,'工程師',0,200,box);
+ assert.equal(nodes.get('foot-'+p.a.address).attrs.top,box.top);
+ assert.equal(nodes.get('foot-'+p.a.address).attrs.w,box.width);
+ if(box.leader){assert.equal(nodes.get('leader-'+p.a.address).attrs.h,box.leader.height);assert.equal(nodes.get('leader-'+p.a.address).attrs.w,1);}
+}
+assert.ok(Object.values(footBoxes).some(b=>b.leader));
+const mainSource=readFileSync(new URL('../mods/office/main.js',import.meta.url),'utf8');
+assert.match(mainSource,/h\(16\)\.flex\(\)\.items_center\(\)/);

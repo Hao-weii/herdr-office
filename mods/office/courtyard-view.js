@@ -1,7 +1,7 @@
 import { div, image } from "gpui-kit";
 
 import { shared, setShared } from "herdr";
-import { assignPalettes, worldArt, seasonalWorld, POSE_H, FRUIT_NAMES, COURT_W, COURT_H, ORCHARD, courtyardStep } from "./logic.js";
+import { sceneFootLabels, assignPalettes, worldArt, seasonalWorld, POSE_H, FRUIT_NAMES, COURT_W, COURT_H, ORCHARD, courtyardStep } from "./logic.js";
 
 import { styleOf, phaseNow } from "./view-support.js";
 
@@ -76,6 +76,7 @@ export const courtyardView = {
     this.trackWalk(visitors, key);
     const trees = ORCHARD.map(([x, y, fruit]) => ({ depth: y + 28,
       element: this.orchardTree(x, y, fruit, s, art) }));
+    const footBoxes = sceneFootLabels(visitors, {scale:s,maxX:COURT_W*s,maxY:COURT_H*s,names,walking:this.walking});
     const actors = visitors.map(({ a, place }) => ({ depth: place[1] + (POSE_H[place[2]] ?? 21),
       element: this.character(a, place, s, t, key, names[a.address], null, null, palettes[a.address]) }));
     return div().relative().w(px(COURT_W)).h(px(COURT_H)).overflow_hidden()
@@ -85,7 +86,7 @@ export const courtyardView = {
       .children([...trees, ...actors].sort((a, b) => a.depth - b.depth).map(({ element }) => element))
       .children(visitors.flatMap(({ a, place }) => (interns[a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, place, s, key, a))))
       .children(visitors.filter(({ a }) => (interns[a.address] ?? []).length > 4).map(({ a, place }) => this.moreInterns(interns[a.address].length - 4, place, s)))
-      .children(visitors.map(({ a, place }) => this.footName(a, place, s, names[a.address], 0, COURT_W * s)).filter(Boolean))
+      .children(visitors.map(({ a, place }) => this.footName(a, place, s, names[a.address], 0, COURT_W * s, footBoxes[a.address])).filter(Boolean))
       .children(visitors.filter(({ a }) => this.hovered === a.address).map(({ a, place }) => this.hoverName(a, place, s, t, names[a.address], COURT_W * s, palettes[a.address])));
   }
 };

@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { ARCHETYPES, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { ARCHETYPES, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -741,7 +741,7 @@ function renderScene(d, P) {
   iseen.add("more");
   setHtml(holder, more);
   prune(ilayer, iseen);
-  renderNameLayers(inside, { scale:s, maxX:L.w*s, lo, names, ui, usage:d.usage, palettes, feet:$('feet'), hovers:$('hovers') });
+  renderNameLayers(inside, { scale:s, maxX:L.w*s, maxY:L.h*s, lo, names, ui, usage:d.usage, palettes, feet:$('feet'), hovers:$('hovers') });
 }
 
 // ---------- header and roster ----------
@@ -783,13 +783,12 @@ function showMinutes() {
   document.body.append(dialog); dialog.showModal();
 }
 
-function renderNameLayers(people, { scale, maxX, lo, names, ui, usage, palettes, feet, hovers }) {
+function renderNameLayers(people, { scale, maxX, maxY, lo, names, ui, usage, palettes, feet, hovers }) {
   feet.className = 'foot-layer'; hovers.className = 'hover-layer';
-  setHtml(feet, people.filter((p) => offDesk(p.place[2])).map(({ a, place }) => {
-    const inQueue = lo && place[0] >= lo.x + 141;
-    const min = inQueue ? (lo.x + 141) * scale : 0, max = inQueue ? (lo.x + SCENE_W) * scale : maxX;
-    const box = footLabelBox({ place, poseH: walking[a.address] ? 21 : POSE_H[place[2]] ?? 21, scale, minX:min, maxX:max, width:Math.max(0,Math.min(62,max-min-6)) });
-    return `<div class="foot-tag" data-addr="${esc(a.address)}"${linkedAddress === a.address ? ' hidden' : ''} style="left:${box.left}px;top:${box.top}px;width:${box.width}px"><span style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a,names[a.address]))}</span></div>`;
+  const boxes=sceneFootLabels(people,{scale,maxX,maxY,lo,names,walking});
+  setHtml(feet, people.filter(p=>offDesk(p.place[2])).map(({a})=>{
+    const box=boxes[a.address];
+    return `<div class="foot-tag" data-addr="${esc(a.address)}"${linkedAddress===a.address?' hidden':''} style="left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px">${box.leader?`<i class="foot-leader" style="left:${box.leader.x-box.left}px;top:${box.leader.top-box.top}px;height:${box.leader.height}px;background:${ui.labelBorder}"></i>`:''}<span style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a,names[a.address]))}</span></div>`;
   }).join(''));
   setHtml(hovers, people.map(({ a, place }) => {
     const width = Math.max(0,Math.min(200,maxX-6)), left = Math.max(3,Math.min(place[0]*scale-width/2,maxX-width-3));
@@ -929,7 +928,7 @@ function renderCourtyard(d, secondary = false) {
   }
   prune(layer, present);
   prune(ilayer, iseen);
-  renderNameLayers(d.agents.flatMap((a) => trips[a.address]?.place ? [{ a, place:trips[a.address].place }] : []), { scale:s, maxX:COURT_W*s, names:d.names ?? {}, ui, usage:d.usage, palettes, feet:get('court-feet'), hovers:get('court-hovers') });
+  renderNameLayers(d.agents.flatMap((a) => trips[a.address]?.place ? [{ a, place:trips[a.address].place }] : []), { scale:s, maxX:COURT_W*s, maxY:COURT_H*s, names:d.names ?? {}, ui, usage:d.usage, palettes, feet:get('court-feet'), hovers:get('court-hovers') });
 }
 
 // ---------- loop ----------

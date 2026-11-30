@@ -550,3 +550,23 @@ test('foot names are independent foreground overlays, bounded at the supervisor 
   assert.ok(parseFloat(visitor.style.left)+parseFloat(visitor.style.width)<=parseFloat(b.ids.get('courtyard-scene').style.width));
   b.run(`highlightAgent('q1')`); assert.equal(visitor.hidden,true);
 });
+
+test('foreground name layers pack crowded indoor and courtyard groups with leaders and unclipped text height',()=>{
+  const b=browser({width:1280});
+  b.run("data={agents:[{address:'seed',status:'idle',seq:1}],spaces:[],names:{},interns:{},talks:[],watered:{}};render();");
+  const scenarios=[[[42,34,'sofa'],[70,34,'sofa'],[98,34,'sofa'],[18,58,'stand']],logic.QUEUE_Y.flatMap(y=>[157,184].map(x=>[x,y,'wave'])),[[72,92,'sofa'],[96,92,'sofa'],[120,92,'sofa']]];
+  let sawLeader=false;
+  for(const [index,places] of scenarios.entries()) {
+    b.context.people=places.map((place,i)=>({a:{address:'p'+i,status:index===1?'blocked':'idle'},place}));
+    b.run("renderNameLayers(people,{scale:1.25,maxX:250,maxY:165,lo:"+(index===2?'null':'{x:0,y:0}')+",names:Object.fromEntries(people.map(p=>[p.a.address,'Codex工匠'])),ui:STYLES[0].ui,palettes:Object.fromEntries(people.map(p=>[p.a.address,0])),feet:$('feet'),hovers:$('hovers')})");
+    sawLeader ||= b.ids.get('feet').innerHTML.includes('foot-leader');
+    const boxes=b.ids.get('feet').children.map(el=>({left:parseFloat(el.style.left),top:parseFloat(el.style.top),width:parseFloat(el.style.width)}));
+    assert.equal(boxes.length,places.length);
+    for(let i=0;i<boxes.length;i++) {const a=boxes[i];assert.ok(a.left>=3&&a.left+a.width<=247.001&&a.top>=2&&a.top+16<=163);
+      for(const c of boxes.slice(i+1))assert.ok(a.left+a.width<=c.left||c.left+c.width<=a.left||a.top+16<=c.top||c.top+16<=a.top);
+    }
+  }
+  assert.ok(sawLeader);
+  const css=readFileSync(new URL('../mods/office/web/index.html',import.meta.url),'utf8');
+  assert.match(css,/height: 16px; line-height: 14px/); assert.match(css,/font-size: 9.5px/); assert.match(css,/\.foot-leader\s*\{/);
+});

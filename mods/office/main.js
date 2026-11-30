@@ -22,7 +22,7 @@ import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay
 import * as fs from "fs/promises";
 import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
-  STATUS, ORDER, ARCHETYPES, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
+  STATUS, ORDER, ARCHETYPES, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
@@ -391,13 +391,14 @@ export default class Office extends View {
         .child(div().text_size(11).text_color(t.accent).child("▼"))));
   }
 
-  footName(a, place, s, name, minX, maxX) {
+  footName(a, place, s, name, minX, maxX, layoutBox) {
     if (!offDesk(place[2]) || this.hovered === a.address) return null;
     const poseH = this.walking[a.address] ? 21 : POSE_H[place[2]] ?? 21;
-    const box = footLabelBox({ place, poseH, scale: s, minX, maxX, width: Math.max(0, Math.min(62, maxX - minX - 6)) });
+    const box = layoutBox ?? footLabelBox({ place, poseH, scale: s, minX, maxX, width: Math.max(0, Math.min(62, maxX - minX - 6)) });
     return div().id(`foot-${a.address}`).absolute().left(box.left).top(box.top).w(box.width).flex().justify_center()
-      .child(div().max_w(box.width).h(13).px(5).rounded(4)
-        .bg(styleOf().ui.plate).border(1).border_color(styleOf().ui.labelBorder).text_size(9).text_color(styleOf().ui.text).truncate().child(footText(a, name)));
+      .when(!!box.leader, (el) => el.child(div().id(`leader-${a.address}`).absolute().left(box.leader.x-box.left).top(box.leader.top-box.top).w(1).h(box.leader.height).bg(styleOf().ui.labelBorder)))
+      .child(div().max_w(box.width).h(16).flex().items_center().px(5).rounded(4)
+        .bg(styleOf().ui.plate).border(1).border_color(styleOf().ui.labelBorder).text_size(9.5).text_color(styleOf().ui.text).truncate().child(footText(a, name)));
   }
 
   hoverName(a, place, s, t, name, maxX, palette) {
@@ -717,6 +718,7 @@ export default class Office extends View {
     // A far seat's plate sits on its monitor's back, where its owner's face would be: shown only
     // while the owner is away from the desk.
     // Farther back draws first, so nearer characters overlap them.
+    const footBoxes = sceneFootLabels(inside, {scale:s,maxX:L.w*s,maxY:L.h*s,lo,names,walking:this.walking});
     const byDepth = [...inside].sort((p, q) => p.place[1] - q.place[1]);
     return div().relative().w(Math.round(L.w * s)).h(Math.round(L.h * s)).overflow_hidden()
       .child(this.room(L, rows, s, phase))
@@ -743,7 +745,7 @@ export default class Office extends View {
       .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
       .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
-      .children(inside.map((p) => this.footName(p.a, p.place, s, names[p.a.address], p.place[0] >= lo.x + 141 ? (lo.x + 141) * s : 0, p.place[0] >= lo.x + 141 ? (lo.x + SCENE_W) * s : L.w * s)).filter(Boolean))
+      .children(inside.map((p) => this.footName(p.a, p.place, s, names[p.a.address], p.place[0] >= lo.x + 141 ? (lo.x + 141) * s : 0, p.place[0] >= lo.x + 141 ? (lo.x + SCENE_W) * s : L.w * s, footBoxes[p.a.address])).filter(Boolean))
       .children(inside.filter((p) => this.hovered === p.a.address).map((p) => this.hoverName(p.a, p.place, s, t, names[p.a.address], L.w * s, palettes[p.a.address])));
   }
 

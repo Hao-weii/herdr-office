@@ -236,7 +236,8 @@
   .foot-layer, .hover-layer { position: absolute; inset: 0; pointer-events: none; }
   .foot-layer { z-index: 600; } .hover-layer { z-index: 700; }
   .foot-tag { position: absolute; display: flex; justify-content: center; pointer-events: none; }
-  .foot-tag > span { max-width: 100%; height: 13px; padding: 0 5px; border: 1px solid; border-radius: 4px; font-size: 9px; line-height: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .foot-tag > span { max-width: 100%; height: 16px; line-height: 14px; padding: 0 5px; font-size: 9.5px; display: inline-flex; align-items: center; border: 1px solid; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .foot-leader { position: absolute; width: 1px; pointer-events: none; opacity: 0.75; }
   .hover-card { position: absolute; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--popover); font-size: 11px; color: var(--foreground); }
   .hover-card > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hover-card small { display: block; font-size: 9.5px; color: var(--dim); }

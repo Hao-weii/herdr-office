@@ -728,20 +728,21 @@ function loungeFill() {
 
 // Profiles use broad fills plus a dark outline; the shape, rather than a shirt
 // color alone, identifies a colleague from the front AND behind a monitor.
-const PALETTES = [
-  { H:'#63452f', S:'#efc5a2', T:'#6f9fd8', C:'#f1eee7', P:'#3e4c68', E:'#29313a' },
-  { H:'#4ecdc4', S:'#ccf7f4', T:'#38b2ac', C:'#ffffff', P:'#38b2ac', E:'#1f3642' },
-  { H:'#dc8a4c', S:'#fff0d2', T:'#dc8a4c', C:'#fff0d2', P:'#b5683c', E:'#352d30' },
-  { H:'#f2eee8', S:'#e9b7c5', T:'#f2eee8', C:'#e9b7c5', P:'#d8d4d6', E:'#b9526c' },
-  { H:'#77609f', S:'#ebc59f', T:'#77609f', C:'#dfbc69', P:'#4e416f', E:'#2b2936' },
-  { H:'#d4f1ee', S:'#f29cb1', T:'#bde6e2', C:'#ffffff', P:'#d4f1ee', E:'#243848' },
-  { H:'#65a585', S:'#e8dfb5', T:'#65a585', C:'#d5b76a', P:'#438368', E:'#293c36' },
-  { H:'#2c2c3b', S:'#2c2c3b', T:'#2c2c3b', C:'#c65d62', P:'#2c2c3b', E:'#f0cb68' },
-  { H:'#d6534f', S:'#f7ebd2', T:'#ebd7b2', C:'#fffaf0', P:'#c9af87', E:'#332b28' },
-  { H:'#f06d3b', S:'#ffd866', T:'#f06d3b', C:'#fff0a8', P:'#d9532f', E:'#332222' },
-  { H:'#352d3c', S:'#e9bda1', T:'#b94f63', C:'#ecdabb', P:'#3f3d57', E:'#2c2933' },
-  { H:'#f0ece1', S:'#373946', T:'#373946', C:'#78a38b', P:'#373946', E:'#fff5da' },
-];
+const COMMON={W:'#ffffff',K:'#141622',G:'#ffe047',R:'#ef4858'};
+const PALETTES=[
+ {H:'#5bc8f5',S:'#b8eeff',T:'#3aa6db',C:'#ff9ebb',P:'#3aa6db',E:'#fff7b2'},
+ {H:'#8b542b',S:'#b8834e',T:'#6e3f1d',C:'#6cc274',P:'#d9a441',E:'#fff4b8'},
+ {H:'#d89c4a',S:'#141622',T:'#3d6ec4',C:'#b84643',P:'#f0ede6',E:'#ffe047'},
+ {H:'#ef5330',S:'#ffe055',T:'#d93b22',C:'#ff9436',P:'#ef5330',E:'#ffffff',R:'#b8251e'},
+ {H:'#ffd43b',S:'#fff2a6',T:'#e6b822',C:'#f04848',P:'#9c6828',E:'#1e222b'},
+ {H:'#6e509e',S:'#8c6abc',T:'#583d85',C:'#ffffff',P:'#583d85',E:'#f24960'},
+ {H:'#ff9ebb',S:'#f25c84',T:'#f482a6',C:'#ffffff',P:'#d63651',E:'#2755bf'},
+ {H:'#f28b30',S:'#fff5e4',T:'#e8d5b7',C:'#ffd180',P:'#c96418',E:'#252830'},
+ {H:'#252734',S:'#f7f6f2',T:'#1b1d28',C:'#946ed1',P:'#252734',E:'#1b1d28'},
+ {H:'#7c8691',S:'#f5f0e1',T:'#646e78',C:'#6bc468',P:'#646e78',E:'#232d38'},
+ {H:'#e86c30',S:'#fff3de',T:'#c95320',C:'#ffd199',P:'#8f3818',E:'#2b2433'},
+ {H:'#45b37c',S:'#f3ecc8',T:'#319162',C:'#ffd257',P:'#319162',E:'#1b3b2e'},
+].map(p=>({...COMMON,...p}));
 
 function pixels(w,h) {
   const rows=Array.from({length:h},()=>Array(w).fill('.'));
@@ -760,136 +761,221 @@ function pixels(w,h) {
   };
 }
 
-function creatureHead(index, back=false, sleepy=false) {
-  const g=pixels(12,11);
-  const eyes=(x1=4,x2=7,y=7)=>{ if(!back) { g.rect(x1,y,1,1,'E').rect(x2,y,1,1,'E'); if(sleepy) g.rect(x1-1,y,2,1,'E').rect(x2,y,2,1,'E'); } };
-  if(index===0||index===10) {
-    g.oval(5.5,5.5,4.5,4,'H');
-    if(index===10)g.rect(7,1,2,2,'H').rect(9,3,2,5,'H');
-    if(!back)g.rect(3,5,6,4,'S').rect(2,6,1,2,'S').rect(9,6,1,2,'S');
-    eyes();
-  } else if(index===1) {
-    g.rect(5,2,2,1,'H').oval(5.5,6.8,4.6,3.2,'H').rect(1,7,10,2,'H').rect(2,9,8,1,'T').rect(3,5,2,1,'S'); eyes(4,7,7);
-  } else if(index===2) {
-    g.rect(2,1,1,4,'H').rect(3,2,1,3,'H').rect(4,3,1,2,'H').rect(9,1,1,4,'H').rect(8,2,1,3,'H').rect(7,3,1,2,'H');
-    if(!back)g.rect(3,3,1,2,'S').rect(8,3,1,2,'S');
-    g.oval(5.5,6.5,4.5,3,'H'); if(!back)g.rect(3,7,6,2,'S'); eyes(4,7,6);
-  } else if(index===3) {
-    g.rect(2,1,2,5,'H').rect(8,1,2,5,'H'); if(!back)g.rect(3,2,1,3,'S').rect(8,2,1,3,'S');
-    g.oval(5.5,7,4.5,2.8,'H'); eyes(4,7,7);
-  } else if(index===4) {
-    g.rect(7,1,2,1,'H').rect(6,2,2,1,'H').rect(5,3,3,1,'H').rect(4,4,5,1,'H').rect(3,5,6,1,'C').rect(1,6,10,1,'H');
-    g.rect(3,7,6,3,back?'H':'S'); eyes(4,7,8);
-  } else if(index===5) {
-    g.oval(5.5,5.2,4.3,3.8,'H').rect(2,5,8,4,'H').rect(2,9,2,1,'H').rect(5,9,2,1,'H').rect(8,9,2,1,'H');
-    if(!back) { g.rect(4,5,1,2,'E').rect(7,5,1,2,'E').rect(3,7,1,1,'S').rect(8,7,1,1,'S'); }
-  } else if(index===6) {
-    g.rect(2,1,1,3,'C').rect(3,3,1,2,'C').rect(9,1,1,3,'C').rect(8,3,1,2,'C');
-    g.oval(5.5,6.5,4.5,3,'H'); if(!back)g.rect(4,7,4,2,'S'); eyes(3,8,6);
-  } else if(index===7) {
-    g.rect(2,1,1,4,'H').rect(3,2,1,3,'H').rect(4,3,1,2,'H').rect(9,1,1,4,'H').rect(8,2,1,3,'H').rect(7,3,1,2,'H');
-    g.oval(5.5,6,4.5,3,'H'); if(!back)g.rect(3,6,2,1,'E').rect(7,6,2,1,'E'); g.rect(3,9,6,1,'C');
-  } else if(index===8) {
-    g.oval(5.5,4.2,5,2.8,'H').rect(1,4,10,2,'H').rect(2,2,2,2,'C').rect(7,3,2,2,'C').rect(5,5,2,1,'C');
-    g.rect(3,6,6,4,'S'); eyes(4,7,8);
-  } else if(index===9) {
-    g.rect(5,1,2,2,'H').rect(3,2,2,2,'H').rect(8,2,1,2,'H').oval(5.5,6.3,4.4,3.4,'H');
-    g.oval(5.5,7.2,2.8,2.1,'S'); eyes(4,7,7);
-  } else if(index===11) {
-    g.oval(2.5,2.5,1.7,1.7,'S').oval(8.5,2.5,1.7,1.7,'S').oval(5.5,6.5,4.5,3.2,'H');
-    if(!back) { g.rect(3,5,2,3,'S').rect(7,5,2,3,'S'); eyes(4,7,6); }
-  }
-  return g.grid();
+function creatureHead(index,back=false,sleepy=false) {
+ const g=pixels(12,11), eyes=(y=7)=>{if(!back)g.rect(4,y,1,1,'E').rect(7,y,1,1,'E');};
+ if(index===0){
+  g.oval(5.5,6.6,4.8,3.3,'H').rect(2,8,8,1,'T').rect(3,4,3,1,'W');
+  if(!back){g.rect(3,6,2,1,'E').rect(7,6,2,1,'E').rect(2,7,1,1,'C').rect(9,7,1,1,'C');}
+ } else if(index===1){
+  g.oval(5.5,6,4.5,3.6,'H').rect(4,1,1,2,'H').rect(6,1,2,2,'H').rect(1,5,1,2,'H').rect(10,5,1,2,'H');
+  if(!back){g.rect(3,4,2,3,'E').rect(7,4,2,3,'E').rect(4,5,1,2,'K').rect(7,5,1,2,'K');}
+ } else if(index===2){
+  g.rect(8,1,2,1,'H').rect(7,2,2,1,'H').rect(6,3,3,1,'H').rect(4,4,5,1,'H').rect(3,5,6,1,'C').rect(1,6,10,1,'H').rect(3,7,6,3,'S');
+  if(!back)g.rect(4,8,1,1,'E').rect(7,8,1,1,'E');
+ } else if(index===3){
+  g.rect(5,1,2,3,'H').rect(3,2,1,3,'C').rect(8,2,1,3,'C').oval(5.5,6.8,4.6,3,'H').oval(5.5,7.3,3.1,2,'S');
+  if(!back){g.rect(3,5,2,2,'W').rect(7,5,2,2,'W').rect(4,6,1,1,'K').rect(7,6,1,1,'K').rect(5,8,2,1,'R');}
+ } else if(index===4){
+  g.rect(2,1,2,5,'H').rect(8,1,2,5,'H').rect(2,1,2,2,'K').rect(8,1,2,2,'K').oval(5.5,7,4.5,2.8,'H');
+  if(!back){eyes(6);g.rect(2,7,2,2,'C').rect(8,7,2,2,'C');}
+ } else if(index===5){
+  g.rect(2,1,2,4,'H').rect(8,1,2,4,'H').rect(5,2,2,2,'H').oval(5.5,6.3,4.7,3.4,'H');
+  if(!back){g.rect(3,5,2,1,'E').rect(7,5,2,1,'E').rect(3,7,6,2,'W').rect(4,7,1,1,'S').rect(7,7,1,1,'S');}
+ } else if(index===6){
+  g.oval(5.5,5.8,4.8,4,'H');
+  if(!back){g.rect(4,4,1,3,'E').rect(7,4,1,3,'E').rect(4,4,1,1,'W').rect(7,4,1,1,'W').rect(2,7,2,1,'S').rect(8,7,2,1,'S');}
+ } else if(index===7){
+  g.oval(5.5,4.2,5,2.8,'H').rect(1,4,10,2,'H').rect(3,2,2,2,'C').rect(7,3,2,2,'P').rect(3,6,6,4,'S');eyes(8);
+ } else if(index===8){
+  g.oval(5.5,5.2,3.5,4.1,'H').rect(3,6,6,4,'H');
+  if(!back){g.oval(5.5,5.2,2.5,3.2,'S').rect(5,2,2,1,'C').rect(4,6,1,2,'C').rect(7,6,1,2,'C').rect(4,5,1,1,'E').rect(7,5,1,1,'E').rect(5,7,2,1,'E');}
+ } else if(index===9){
+  g.rect(2,1,2,4,'H').rect(8,1,2,4,'H').rect(5,1,2,1,'C').rect(5,2,1,1,'C').oval(5.5,6.6,4.8,3.1,'H');
+  if(!back){g.rect(3,5,2,2,'W').rect(7,5,2,2,'W').rect(4,6,1,1,'E').rect(7,6,1,1,'E');}
+ } else if(index===10){
+  g.rect(1,1,2,4,'H').rect(1,1,2,1,'K').rect(2,3,1,2,'S').rect(9,1,2,4,'H').rect(9,1,2,1,'K').rect(9,3,1,2,'S').oval(5.5,6.8,4.6,2.9,'H');
+  if(!back){g.rect(2,7,3,2,'S').rect(7,7,3,2,'S');eyes(6);}
+ } else {
+  g.rect(2,1,1,2,'C').rect(3,2,1,3,'C').rect(1,2,2,1,'C').rect(9,1,1,2,'C').rect(8,2,1,3,'C').rect(9,2,2,1,'C');
+  g.oval(5.5,7,4.2,2.8,'H');
+  if(!back){g.rect(4,8,4,1,'S');eyes(6);}
+ }
+ if(sleepy&&!back&&![0,2,3,5,8].includes(index))g.rect(4,7,1,1,'E').rect(7,7,1,1,'E');
+ return g.grid();
 }
 
-function creaturePose(index,pose) {
-  if(pose==='head')return creatureHead(index);
-  const height=POSE_H[pose]??21, g=pixels(16,height);
-  const back=['back','standBack','typeA','typeB','slumpBack'].includes(pose);
-  const slump=pose.startsWith('slump'), seated=['back','typeA','typeB','typeFront'].includes(pose), sofa=pose==='sofa';
-  const head=creatureHead(index,back,slump||sofa);
-  if(index===1) {
-    // Chubby bouncy teardrop slime anchored from top so seated/standing head height matches
-    const top = slump ? 7 : 4, bottom = slump ? height - 3 : seated ? 14 : sofa ? 16 : 17;
-    g.rect(7, top - 2, 2, 2, 'H').oval(7.5, top + 4, slump ? 6.2 : 5.6, slump ? 2.6 : 4.2, 'H');
-    g.rect(2, top + 4, 12, Math.max(1, bottom - (top + 3)), 'H').rect(3, bottom, 10, 1, 'T');
-    if(!slump) g.rect(4, top + 2, 2, 1, 'S').rect(3, top + 3, 1, 1, 'S');
-    if(!back) { const ey = top + 4; g.rect(5, ey, 1, sleepyRows(slump,sofa), 'E').rect(10, ey, 1, sleepyRows(slump,sofa), 'E'); }
-    if(pose==='typeA'||pose==='walkA') g.rect(1, top + 6, 1, 2, 'H');
-    if(pose==='typeB'||pose==='walkB') g.rect(14, top + 6, 1, 2, 'H');
-    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(13, top + 2, 1, 3, 'H');
-    if(pose==='cheer') g.rect(2, top + 2, 1, 3, 'H');
-  } else if(index===5) {
-    // Cute rounded floating ghost sheet with 3-scallop hem and oval eyes
-    const top = slump ? 6 : 3, bottom = height - 2;
-    g.oval(7.5, top + 4, 4.6, 4, 'H').rect(3, top + 4, 10, Math.max(2, bottom - top - 5), 'H');
-    g.rect(3, bottom - 1, 2, 1, 'H').rect(7, bottom - 1, 2, 1, 'H').rect(11, bottom - 1, 2, 1, 'H');
-    if(!back) {
-      const ey = top + 4;
-      g.rect(5, ey, 1, slump||sofa ? 1 : 2, 'E').rect(10, ey, 1, slump||sofa ? 1 : 2, 'E');
-      g.rect(4, ey + 2, 1, 1, 'S').rect(11, ey + 2, 1, 1, 'S');
-    }
-    if(pose==='typeA'||pose==='walkA') g.rect(2, top + 6, 1, 2, 'H');
-    if(pose==='typeB'||pose==='walkB') g.rect(13, top + 6, 1, 2, 'H');
-    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(13, top + 3, 1, 3, 'H');
-    if(pose==='cheer') g.rect(2, top + 3, 1, 3, 'H');
-  } else if(index===8) {
-    // Plump wide mushroom cap directly over a chubby cream body & stubby feet
-    const capY = slump ? 6 : 3;
-    g.oval(7.5, capY + 3, 5.8, 3.2, 'H').rect(2, capY + 3, 12, 3, 'H');
-    g.rect(4, capY + 1, 2, 2, 'C').rect(9, capY + 2, 2, 2, 'C').rect(6, capY + 4, 2, 1, 'C');
-    const bodyBottom = seated || slump ? 14 : sofa ? 15 : 16;
-    g.rect(4, capY + 6, 8, Math.max(2, bodyBottom - (capY + 5)), 'S').rect(5, bodyBottom, 6, 1, 'T');
-    if(!back) { const ey = capY + 8; g.rect(5, ey, 1, 1, 'E').rect(10, ey, 1, 1, 'E'); }
-    if(!seated&&!slump) {
-      if(pose==='walkA') g.rect(4, 17, 3, 2, 'P').rect(10, 17, 2, 2, 'P');
-      else if(pose==='walkB') g.rect(6, 17, 4, 2, 'P');
-      else g.rect(5, 17, 2, 2, 'P').rect(9, 17, 2, 2, 'P');
-    }
-    if(pose==='typeA') g.rect(3, capY + 8, 1, 2, 'S');
-    if(pose==='typeB') g.rect(12, capY + 8, 1, 2, 'S');
-    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(12, capY + 6, 2, 3, 'S');
-    if(pose==='cheer') g.rect(2, capY + 6, 2, 3, 'S');
-  } else if(index===9) {
-    // Cozy round Calcifer flame spirit anchored from top so seated/standing silhouette matches
-    const top = slump ? 7 : 4, bottom = slump ? height - 3 : seated ? 14 : sofa ? 16 : 17;
-    if(!slump) {
-      g.rect(7, top - 3, 2, 3, 'H').rect(4, top - 1, 2, 2, 'H').rect(10, top - 1, 2, 2, 'H').rect(7, top - 1, 2, 1, 'C');
-    }
-    g.oval(7.5, top + 4, 5.3, slump ? 2.6 : 4.4, 'H').rect(3, top + 4, 10, Math.max(1, bottom - (top + 4)), 'H');
-    g.oval(7.5, top + 5, 3.2, slump ? 1.6 : 2.8, 'S');
-    if(!back) { const ey = top + 5; g.rect(5, ey, 1, 1, 'E').rect(10, ey, 1, 1, 'E'); }
-    if(pose==='typeA'||pose==='walkA') g.rect(2, top + 5, 1, 2, 'H');
-    if(pose==='typeB'||pose==='walkB') g.rect(13, top + 5, 1, 2, 'H');
-    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(13, top + 1, 1, 3, 'H');
-    if(pose==='cheer') g.rect(2, top + 1, 1, 3, 'H');
-  } else {
-    const torsoTop=slump?11:10, torsoBottom=seated||slump?14:sofa?14:15;
-    g.rect(4,torsoTop,8,torsoBottom-torsoTop+1,'T').rect(3,torsoTop+2,10,Math.max(1,torsoBottom-torsoTop-1),'T');
-    g.rect(6,torsoTop,4,1,'C');
-    if(index===6)g.rect(6,torsoTop+2,4,Math.max(1,torsoBottom-torsoTop-2),'S');
-    if(index===11)g.rect(4,torsoTop,8,2,'C').rect(4,torsoTop+2,2,1,'C');
-    if(index===10)for(let i=0;i<4;i++)g.rect(5+i,torsoTop+i,1,1,'C');
-    if(!seated&&!slump) {
-      if(sofa)g.rect(4,15,3,3,'P').rect(9,15,3,3,'P');
-      else if(pose==='walkA')g.rect(4,16,3,4,'P').rect(10,16,3,4,'P');
-      else if(pose==='walkB')g.rect(6,16,4,4,'P');
-      else g.rect(5,16,2,4,'P').rect(9,16,2,4,'P');
-    }
-    if(index===2)g.oval(13,14,1.5,3,'H').rect(13,11,2,2,'S');
-    if(index===7&&!seated&&!slump)g.rect(12,14,2,3,'H').rect(13,12,1,3,'H');
-    g.paste(head,2,slump?3:0);
-    if(pose==='typeA')g.rect(2,12,2,2,'T');
-    if(pose==='typeB')g.rect(12,12,2,2,'T');
-    if(pose==='waveA'||pose==='waveB'||pose==='cheer') {
-      const top=pose==='waveB'?3:4, x=pose==='waveB'?14:13;
-      g.rect(x,top+2,1,11-top,'T').rect(x,top,1,2,'S');
-      if(pose==='cheer')g.rect(2,6,1,7,'T').rect(2,4,1,2,'S');
-    }
+function creaturePose(index,pose){
+ if(pose==='head')return creatureHead(index);
+ const height=POSE_H[pose]??21,g=pixels(16,height),back=['back','standBack','typeA','typeB','slumpBack'].includes(pose);
+ const slump=pose.startsWith('slump'),seated=['back','typeA','typeB','typeFront'].includes(pose),sofa=pose==='sofa';
+ const wave=pose==='waveA'||pose==='waveB'||pose==='cheer',cheer=pose==='cheer';
+
+ // Compact round iconic creatures sit on a chair cushion when seated (peeking over monitors)
+ // and rest plumply near the floor when standing, never stretched into tall pillars.
+ if(index===0){
+  // #0 Rimuru-style Slime: plump squished sky-blue jelly dome + golden-white line eyes
+  const cy=slump?11.8:sofa?12.2:10.6, ry=slump?2.4:3.8, rx=slump?6:5.6;
+  g.oval(7.5,cy,rx,ry,'H').rect(3,Math.round(cy),10,Math.max(1,Math.round(ry)-1),'H');
+  g.rect(4,Math.round(cy+ry)-1,8,1,'T').rect(4,Math.round(cy-ry)+1,3,1,'W').rect(3,Math.round(cy-ry)+2,1,1,'S');
+  if(!back){
+   const ey=Math.round(cy)-1;
+   g.rect(4,ey,2,1,'E').rect(10,ey,2,1,'E');
+   if(!slump)g.rect(3,ey+1,1,1,'C').rect(12,ey+1,1,1,'C');
+  }
+  if(pose==='typeA'||pose==='walkA')g.rect(1,Math.round(cy)+1,2,2,'H');
+  if(pose==='typeB'||pose==='walkB')g.rect(13,Math.round(cy)+1,2,2,'H');
+  if(wave)g.rect(13,Math.round(cy)-3,2,3,'H');
+  if(cheer)g.rect(1,Math.round(cy)-3,2,3,'H');
+  return g.grid();
+ }
+ if(index===1){
+  // #1 Kuriboh-style Furry Sprite: round chestnut furball + big sclera eyes + green clawed hands & stubby feet
+  const top=slump?6:sofa?5:4;
+  g.oval(7.5,top+5.2,5.3,4.6,'H').rect(5,top,2,2,'H').rect(8,top,2,2,'H').rect(2,top+4,1,3,'H').rect(13,top+4,1,3,'H');
+  g.rect(4,top+8,8,2,'T');
+  if(!back){
+   const ey=top+3;
+   g.rect(4,ey,2,slump?2:3,'E').rect(10,ey,2,slump?2:3,'E');
+   g.rect(5,ey+1,1,slump?1:2,'K').rect(10,ey+1,1,slump?1:2,'K');
+  }
+  if(!slump){
+   const hy=wave?top+3:pose==='typeA'?top+6:top+6;
+   g.rect(1,pose==='typeA'||pose==='walkA'?hy-1:cheer?top+2:top+6,2,2,'C');
+   g.rect(13,pose==='typeB'||pose==='walkB'?hy-1:wave?top+2:top+6,2,2,'C');
+  }
+  if(!seated&&!slump){
+   const fy=sofa?15:17;
+   if(pose==='walkA')g.rect(3,fy,3,2,'P').rect(10,fy,3,2,'P');
+   else if(pose==='walkB')g.rect(6,fy,4,2,'P');
+   else g.rect(4,fy,3,2,'P').rect(9,fy,3,2,'P');
   }
   return g.grid();
+ }
+ if(index===3){
+  // #3 Calcifer-style Flame Demon: flickering red-orange flame + yellow heart + BIG 2x2 white round eyes
+  const top=slump?6:sofa?5:4, bottom=slump?14:seated?14:sofa?16:18;
+  if(!slump){g.rect(7,top-2,2,3,'H').rect(4,top-1,2,3,'C').rect(10,top-1,2,3,'C').rect(2,top+2,1,2,'H').rect(13,top+2,1,2,'H');}
+  g.oval(7.5,top+5.5,5.5,slump?3:4.8,'H').rect(3,top+5,10,Math.max(1,bottom-(top+5)),'H');
+  g.oval(7.5,top+6.5,3.5,slump?1.8:3.2,'S');
+  if(!back){
+   const ey=top+4;
+   g.rect(4,ey,2,2,'W').rect(10,ey,2,2,'W').rect(5,ey+1,1,1,'K').rect(10,ey+1,1,1,'K');
+   if(!slump)g.rect(6,ey+3,4,2,'R').rect(7,ey+3,2,1,'C');
+  }
+  if(pose==='typeA'||pose==='walkA')g.rect(1,top+6,2,2,'H');
+  if(pose==='typeB'||pose==='walkB')g.rect(13,top+6,2,2,'H');
+  if(wave)g.rect(13,top+1,2,4,'H');
+  if(cheer)g.rect(1,top+1,2,4,'H');
+  return g.grid();
+ }
+ if(index===5){
+  // #5 Gengar-style Shadow Imp: wide chubby purple body + pointed ears & spikes + red eyes + wide white grin
+  const top=slump?5:sofa?4:4, bottom=slump?14:seated?14:sofa?15:17;
+  g.rect(3,top-2,2,4,'H').rect(11,top-2,2,4,'H').rect(6,top-1,1,2,'H').rect(8,top-1,2,2,'H');
+  g.oval(7.5,top+5.5,5.6,4.8,'H').rect(3,top+5,10,Math.max(1,bottom-(top+5)),'H');
+  if(!back){
+   const ey=top+4;
+   g.rect(4,ey,2,1,'E').rect(5,ey+1,1,1,'E').rect(10,ey,2,1,'E').rect(10,ey+1,1,1,'E');
+   if(!slump)g.rect(4,ey+3,8,2,'W').rect(6,ey+3,1,2,'S').rect(9,ey+3,1,2,'S');
+  } else {
+   g.rect(7,top+2,2,1,'T').rect(7,top+4,2,1,'T');
+  }
+  if(!seated&&!slump){
+   const fy=sofa?15:17;
+   if(pose==='walkA')g.rect(3,fy,3,2,'T').rect(10,fy,3,2,'T');
+   else if(pose==='walkB')g.rect(6,fy,4,2,'T');
+   else g.rect(3,fy,3,2,'T').rect(10,fy,3,2,'T');
+  }
+  if(pose==='typeA'||pose==='walkA')g.rect(1,top+6,2,2,'H');
+  if(pose==='typeB'||pose==='walkB')g.rect(13,top+6,2,2,'H');
+  if(wave)g.rect(13,top+2,2,3,'H');
+  if(cheer)g.rect(1,top+2,2,3,'H');
+  return g.grid();
+ }
+ if(index===6){
+  // #6 Kirby-style Pink Puffball: super round sakura-pink ball + tall blue eyes + ruby-red shoes right underneath
+  const top=slump?6:sofa?5:4;
+  g.oval(7.5,top+5,5.4,slump?3.2:4.6,'H');
+  if(!back){
+   const ey=top+3;
+   g.rect(5,ey,1,slump?2:3,'E').rect(10,ey,1,slump?2:3,'E');
+   if(!slump){g.rect(5,ey,1,1,'W').rect(10,ey,1,1,'W');}
+   g.rect(3,ey+2,2,1,'S').rect(11,ey+2,2,1,'S');
+  }
+  if(pose==='typeA'||pose==='walkA')g.rect(1,top+4,2,3,'H');
+  else if(!slump)g.rect(1,cheer?top+1:top+5,2,2,'H');
+  if(pose==='typeB'||pose==='walkB')g.rect(13,top+4,2,3,'H');
+  else if(!slump)g.rect(13,wave?top+1:top+5,2,2,'H');
+  if(!seated&&!slump){
+   const fy=sofa?15:17;
+   if(pose==='walkA')g.rect(2,fy,4,2,'P').rect(10,fy,4,2,'P');
+   else if(pose==='walkB')g.rect(5,fy,5,2,'P');
+   else g.rect(3,fy,4,2,'P').rect(9,fy,4,2,'P');
+  }
+  return g.grid();
+ }
+ if(index===7){
+  // #7 MapleStory Orange Mushroom: wide plump spotted orange cap directly over bouncy cream stem (no legs!)
+  const top=slump?5:sofa?4:4, stemBottom=slump?14:seated?14:sofa?16:18;
+  g.oval(7.5,top+3.2,6.2,3.4,'H').rect(1,top+4,14,3,'H').rect(2,top+6,12,1,'P');
+  g.rect(3,top+1,3,2,'C').rect(9,top+2,3,2,'C').rect(6,top+4,2,2,'C');
+  g.oval(7.5,top+9.5,4.6,Math.max(2,(stemBottom-(top+6))/1.7),'S').rect(3,top+7,10,Math.max(2,stemBottom-(top+7)),'S');
+  g.rect(4,stemBottom,8,1,'T');
+  if(!back){
+   const ey=top+9;
+   g.rect(5,ey,1,1,'E').rect(10,ey,1,1,'E');
+   if(!slump)g.rect(7,ey+1,2,1,'P');
+  }
+  if(pose==='typeA'||pose==='walkA')g.rect(2,top+9,1,2,'S');
+  if(pose==='typeB'||pose==='walkB')g.rect(13,top+9,1,2,'S');
+  if(wave)g.rect(13,top+7,2,3,'S');
+  if(cheer)g.rect(1,top+7,2,3,'S');
+  return g.grid();
+ }
+
+ // Standard / tall iconic figures (#2 Vivi, #4 Electric Mouse, #8 No-Face, #9 Totoro, #10 Nine-Tails, #11 Shenron)
+ if(slump){
+  g.oval(7.5,12,5.7,2.4,'T');
+  g.paste(creatureHead(index,back,true),2,3);
+ }else{
+  const bottom=height-2;
+  if(index===2){
+   g.rect(5,10,6,3,'T').rect(4,13,8,3,'T').rect(3,15,10,Math.max(0,bottom-16),'T');
+   if(!seated)g.rect(4,bottom-1,3,2,'P').rect(9,bottom-1,3,2,'P');
+  }else if(index===8){
+   g.rect(4,8,8,bottom-8,'H').rect(3,bottom-3,10,3,'H');
+  }else if(index===9){
+   g.oval(7.5,13,5.6,Math.max(2.5,(bottom-7)/2),'H').rect(3,9,10,Math.max(2,bottom-10),'H');
+   g.oval(7.5,13.8,4.1,Math.max(1.8,(bottom-9)/2),'S');
+   if(!back){g.rect(5,12,2,1,'T').rect(9,12,2,1,'T').rect(7,14,2,1,'T');}
+   if(!seated)g.rect(4,bottom-1,3,1,'P').rect(9,bottom-1,3,1,'P');
+  }else{
+   g.rect(4,9,8,6,'T').rect(3,11,10,4,'T');
+   if(index===11)g.rect(6,10,4,5,'S');
+   if(index===10)g.rect(5,10,6,2,'S');
+   if(!seated){
+    const y=sofa?height-3:18;
+    if(pose==='walkA')g.rect(3,y-1,3,2,'P').rect(10,y-1,3,2,'P');
+    else if(pose==='walkB')g.rect(6,y-1,4,2,'P');
+    else g.rect(4,y-1,3,2,'P').rect(9,y-1,3,2,'P');
+   }
+  }
+  if(index===4)g.rect(13,9,2,2,'H').rect(12,11,2,2,'H').rect(11,13,2,2,'P');
+  if(index===10){g.oval(13,13,1.6,3.8,'H').rect(13,9,2,2,'S').oval(2,13.5,1.5,3.5,'H').rect(1,10,2,2,'S');}
+  if(index===11)g.rect(12,13,2,3,'H').rect(13,11,2,2,'C');
+  for(let y=0;y<8;y++)g.rows[y].fill('.');
+  g.paste(creatureHead(index,back,sofa),2,0);
+  // Connect #11's golden dragon antlers cleanly to its emerald forehead
+  if(index===11)g.rect(5,5,1,1,'C').rect(10,5,1,1,'C');
+ }
+ if(pose==='typeA'||pose==='walkA')g.rect(2,12,1,2,index===8?'H':'T');
+ if(pose==='typeB'||pose==='walkB')g.rect(13,12,1,2,index===8?'H':'T');
+ if(wave){
+  const x=pose==='waveB'?14:13, y=pose==='waveB'?7:8;
+  g.rect(x,y,1,5,index===2?'T':'H');if(cheer)g.rect(2,8,1,5,index===2?'T':'H');
+ }
+ return g.grid();
 }
-const sleepyRows = (slump, sofa) => slump || sofa ? 1 : 2;
 
 function characters() {
   const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];

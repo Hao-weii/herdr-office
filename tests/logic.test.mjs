@@ -487,7 +487,7 @@ test('queue rows leave clean foot-label space and bounded labels remain inside b
 });
 
 test('twelve interleaved archetypes keep exact pose sizes and distinct front/back silhouettes', () => {
-  assert.deepEqual(ARCHETYPES,['藍衫工程師','青泉史萊姆','赤尾小靈狐','月宮玉兔','星辰小法師','幽冥小魂靈','翡翠小青龍','黑曜貓使魔','仙草菇菇精','丹火小精靈','緋紅劍客','竹林食鐵獸']);
+  assert.deepEqual(ARCHETYPES,['轉生史萊姆','栗子毛球精','黑魔導法師','暖爐火惡魔','閃電雷氣鼠','紫影壞壞鬼','粉紅星噗噗','楓葉菇菇精','假面無臉靈','森林灰毛怪','九尾小靈狐','金角小神龍']);
   const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
   const mask=(pose,i)=>{
     const svg=readFileSync(new URL(`../mods/office/img/${pose}-${i}.svg`,import.meta.url),'utf8'), w=pose==='head'?12:16,h=pose==='head'?11:POSE_H[pose];
@@ -502,4 +502,35 @@ test('twelve interleaved archetypes keep exact pose sizes and distinct front/bac
   for(const pose of poses)for(let i=0;i<12;i++)mask(pose,i);
   for(const pose of ['stand','standBack','typeA','head']) assert.equal(new Set(Array.from({length:12},(_,i)=>mask(pose,i).join('\n'))).size,12,pose+' silhouette');
   for(let i=0;i<12;i++)assert.deepEqual(mask('typeA',i).slice(0,7),mask('standBack',i).slice(0,7),'back-view ear/hat/horn remains visible '+i);
+});
+
+import { footLabelWidth, layoutFootLabels, sceneFootLabels } from '../mods/office/logic.js';
+test('foot labels fit text and pack crowded sofas, water cooler, six-person queues and courtyard tea seats', () => {
+  assert.equal(footLabelWidth('a'),24); assert.ok(Math.abs(footLabelWidth('工匠')-31.2)<1e-8);
+  assert.equal(footLabelWidth('很長的同事名字'),58); assert.ok(Math.abs(footLabelWidth('abc',30)-28.8)<1e-8);
+  assert.deepEqual(LOUNGE_SPOTS.slice(0,3).map(p=>p[0]),[42,70,98]);
+  const cases=[
+    [[42,34,'sofa'],[70,34,'sofa'],[98,34,'sofa']],
+    [[42,34,'sofa'],[70,34,'sofa'],[98,34,'sofa'],[18,58,'stand']],
+    ...[false,true].map(sign=>QUEUE_Y.flatMap(y=>[157,184].map(x=>[x,y,sign?'wave':'cheer']))),
+    [[72,92,'sofa'],[96,92,'sofa'],[120,92,'sofa']]
+  ];
+  for(const scale of [1,1.25,1.5,2]) for(const [index,places] of cases.entries()) {
+    const items=places.map((place,i)=>({key:String(i),place,poseH:POSE_H[place[2]]??21,text:'Codex工匠',scale,minX:index===2||index===3?141*scale:0,maxX:200*scale,hasTopSign:index===2||index===3}));
+    const boxes=layoutFootLabels(items,{maxY:132*scale});
+    assert.deepEqual(layoutFootLabels([...items].reverse(),{maxY:132*scale}),boxes);
+    const rects=Object.values(boxes);
+    for(let i=0;i<rects.length;i++) {
+      const a=rects[i]; assert.ok(a.left>=items[i].minX+3); assert.ok(a.left+a.width<=200*scale-3+1e-8); assert.ok(a.top>=2&&a.top+a.height<=132*scale-2);
+      for(const b of rects.slice(i+1)) assert.ok(a.left+a.width<=b.left||b.left+b.width<=a.left||a.top+a.height<=b.top||b.top+b.height<=a.top,JSON.stringify({index,scale,a,b}));
+    }
+  }
+});
+test('foot layout respects obstacles, top signs and emits foot-to-tag leaders without changing inputs',()=>{
+  const items=[{key:'a',place:[50,20],poseH:21,text:'工程師',scale:1,maxX:200},{key:'b',place:[52,20],poseH:21,text:'工匠',scale:1,maxX:200,hasTopSign:true}];
+  const before=JSON.stringify(items), obstacle={left:20,top:42,width:80,height:16};
+  const boxes=layoutFootLabels(items,{maxY:160,obstacles:[obstacle]});
+  assert.equal(JSON.stringify(items),before);
+  for(const box of Object.values(boxes)) {assert.ok(box.top>=60||box.top+box.height<=40);if(box.leader){assert.equal(box.leader.top,42);assert.equal(box.leader.height,box.top-42);}}
+  assert.ok(Object.values(boxes).some(b=>b.leader)); assert.deepEqual(layoutFootLabels([]),{});
 });
