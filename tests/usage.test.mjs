@@ -47,10 +47,22 @@ function fakeHome() {
   return home;
 }
 
-function run(home) {
-  const out = execFileSync(process.execPath, [USAGE], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home } });
+function run(home, appHome = join(home, ".config", "herdr-app")) {
+  const out = execFileSync(process.execPath, [USAGE], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: appHome } });
   return JSON.parse(out);
 }
+
+test("HERDR_APP_HOME overrides the default app data directory", () => {
+  const home = fakeHome(), appHome = join(home, "custom-app");
+  const dir = join(appHome, "data", "office");
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "claude-usage.json"), JSON.stringify({ at: Date.now(), windows: [{ label: "5 小時額度", used: 63, resets_at: Math.floor(Date.now() / 1000) + 3600 }] }));
+    const claude = run(home, appHome).providers.find((p) => p.id === "claude");
+    assert.equal(claude.windows[0].used, 63);
+    assert.equal(run(home).providers.find((p) => p.id === "claude").windows[0].used, 21);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
 
 test("reads every tool in use from a fake home", () => {
   const home = fakeHome();

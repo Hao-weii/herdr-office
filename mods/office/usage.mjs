@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 
 const HOME = homedir();
-const DATA = join(HOME, ".config", "herdr-app", "data", "office");
+const DATA = join(process.env.HERDR_APP_HOME ?? join(HOME, ".config", "herdr-app"), "data", "office");
 const DAY = 86400000;
 
 async function newestDirs(dir, depth) {

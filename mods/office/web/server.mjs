@@ -9,12 +9,12 @@
 
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, writeFile, rename } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError } from "../logic.js";
+import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD } from "../logic.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MOD = join(HERE, "..");
@@ -79,6 +79,7 @@ async function collect() {
   const settings = {
     style: shared["office.style"] ?? null, layout: shared["office.layout"] ?? null, daynight: shared["office.daynight"] ?? null,
     seats: shared["office.seats"] ?? {}, reserved: shared["office.reserved"] ?? [],
+    watered: shared["office.orchard.watered"] ?? {},
   };
   refreshUsage();
   // A file named `demo` in the data folder swaps in the made-up office, as the panel does:
@@ -192,6 +193,25 @@ function readBody(req) {
 }
 
 let lastSeen = Date.now();
+let waterQueue = Promise.resolve();
+
+function waterTree(tree) {
+  const task = waterQueue.then(async () => {
+    const path = join(HOME, "shared.json");
+    // A malformed file must not erase unrelated settings.
+    let shared;
+    try { shared = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, "")); }
+    catch (e) { if (e.code !== "ENOENT") throw e; shared = {}; }
+    const watered = { ...shared["office.orchard.watered"], [tree]: Date.now() };
+    shared["office.orchard.watered"] = watered;
+    await writeFile(`${path}.tmp`, JSON.stringify(shared) + "\n");
+    await rename(`${path}.tmp`, path);
+    last = null;
+    return { watered };
+  });
+  waterQueue = task.catch(() => {});
+  return task;
+}
 
 function serve() {
   const server = createServer(async (req, res) => {
@@ -206,10 +226,18 @@ function serve() {
         lastSeen = Date.now();
         return send(res, 200, JSON.stringify(await state()), TYPES[".json"]);
       }
-      if (p === "/api/focus" && req.method === "POST") {
+      if ((p === "/api/focus" || p === "/api/water") && req.method === "POST") {
         const origin = req.headers.origin;
         if (origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, "forbidden");
-        const { terminal } = JSON.parse((await readBody(req)) || "{}");
+        let body;
+        try { body = JSON.parse((await readBody(req)) || "{}"); }
+        catch { return send(res, 400, "bad JSON"); }
+        if (p === "/api/water") {
+          const tree = body?.tree;
+          if (typeof tree !== "string" || !ORCHARD.some(([x, y]) => tree === `${x},${y}`)) return send(res, 400, "bad tree");
+          return send(res, 200, JSON.stringify(await waterTree(tree)), TYPES[".json"]);
+        }
+        const { terminal } = body ?? {};
         if (!/^[A-Za-z0-9_-]{1,32}$/.test(terminal ?? "")) return send(res, 400, "bad terminal");
         await run("herdr-app", ["do", "agent.focus", "--terminal", terminal]);
         return send(res, 200, "ok");

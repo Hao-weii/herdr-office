@@ -109,11 +109,18 @@ class Canvas {
     return this;
   }
   map(x, y, rows, colors) {
-    rows.forEach((row, j) => [...row].forEach((ch, i) => {
-      if (ch === ".") return;
-      if (!colors[ch]) throw new Error(`no color for ${ch}`);
-      this.rect(x + i, y + j, 1, 1, colors[ch]);
-    }));
+    rows.forEach((row, j) => {
+      const pixels = [...row];
+      for (let i = 0; i < pixels.length;) {
+        const ch = pixels[i];
+        if (ch === ".") { i++; continue; }
+        if (!colors[ch]) throw new Error(`no color for ${ch}`);
+        let end = i + 1;
+        while (end < pixels.length && pixels[end] !== "." && colors[pixels[end]] === colors[ch]) end++;
+        this.rect(x + i, y + j, end - i, 1, colors[ch]);
+        i = end;
+      }
+    });
     return this;
   }
   save(name) {

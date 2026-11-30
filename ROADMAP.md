@@ -15,10 +15,10 @@
 目前 Herdr 內建面板（GPUI：[`mods/office/main.js`](./mods/office/main.js)）與獨立桌面視窗（Web DOM：[`mods/office/web/app.js`](./mods/office/web/app.js)）各自維護了一份場景合成與閒置行為邏輯，已經開始出現功能分叉。
 
 ### 1. 補齊桌面視窗（`web/`）的中庭場景與互動操作
-- [ ] **同步中庭（Courtyard）與果樹澆水**
+- [x] **同步中庭（Courtyard）與果樹澆水**
   - **現況**：[`main.js`](./mods/office/main.js) 已有中庭散步路線（`courtyardRoute`）、分頁切換與果樹澆水動畫／紀錄，但 [`web/app.js`](./mods/office/web/app.js) 的 `errandTick` 仍只包含 `["water", "window", "cat", "chat"]`，單一樓層時也會直接隱藏分頁列，無法切換至中庭。
-  - **做法**：在 `web/app.js` 補上中庭分頁、果樹渲染與澆水狀態顯示。
-- [ ] **讓桌面視窗支援雙向操作（不再只是唯讀看板）**
+  - **做法**：在 `web/app.js` 補上中庭分頁、果樹渲染與澆水狀態顯示，並在 `web/server.mjs` 提供 `POST /api/water` 原子更新 `shared.json`。
+- [ ] **讓桌面視窗支援完整雙向操作（派工、取名、開新 Agent）**
   - **現況**：[`mods/office/web/server.mjs`](./mods/office/web/server.mjs) 目前僅提供 `POST /api/focus`，副螢幕看到 Agent 閒置或做完時，仍需切回 Herdr 主視窗面板才能派工或澆水。
   - **做法**：
     1. `server.mjs` 啟動時產生隨機 Session Token 注入 `index.html`（防範跨站請求，比單純檢查 `Origin` 更穩健）。
@@ -55,18 +55,21 @@
   - **做法**：改用單次排程輔助函式 `scheduleNextTick(cx)`，計算 `walking`、`entering` 與 `courtyardNext` 的最近到期時間，只在需要時排程 `cx.timer.after(delay, ...)`；`saveSeats()` 改在 `pendingSeats` 產生或 `reserved` 有未過期項目時才執行。
 
 ### 3. 像素 SVG 橫向合併（Run-Length Merging）
-- [ ] **縮減 60%–75% SVG 體積與節點數**
+- [x] **縮減 SVG 體積與節點數（實測 137 張圖減少約 43.3% 體積，像素 100% 一致）**
   - **現況**：[`mods/office/art/generate.mjs`](./mods/office/art/generate.mjs) 的 `Canvas.map()` 對字元畫的每個像素都輸出一筆 `1x1` 的 `<rect>`，導致每張 `16x21` 角色圖約 10~13 KB，`mods/office/img/` 累積大量重複節點。
   - **做法**：在 `Canvas.map()` 掃描每一列時，將連續相同顏色的像素合併為單一 `<rect x="..." y="..." width="k" height="1" fill="..."/>`。視覺像素 100% 一致，但檔案大小、Git 儲存庫體積與渲染解析速度都會顯著提升。
 
-### 4. 環境變數一致性、原子寫入與 macOS PATH 問題
-- [ ] **統一支援 `HERDR_APP_HOME`**
+### 4. 環境變數一致性、原子寫入、長文字貼上防護與 PATH 問題
+- [x] **統一支援 `HERDR_APP_HOME`**
   - **現況**：`meeting.mjs` 與 `web/server.mjs` 會讀取 `process.env.HERDR_APP_HOME`，但 [`usage.mjs`](./mods/office/usage.mjs)、[`statusline.mjs`](./mods/office/statusline.mjs) 與 [`skills/herdr-team/scripts/tell.mjs`](./skills/herdr-team/scripts/tell.mjs) 寫死了 `join(homedir(), ".config", "herdr-app")`。
   - **做法**：統一以 `process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app")` 解析資料目錄。
-- [ ] **`talk.jsonl` 併發寫入保護**
+- [x] **`talk.jsonl` 併發寫入保護**
   - **現況**：`main.js` 的 `logTalk()` 與 `tell.mjs` 的 `log()` 在截斷保留最後 100 行時直接覆寫原檔，若多個 Agent 同時傳話可能發生競態遺失紀錄。
   - **做法**：平時僅做 `appendFile`，截斷整理時改用 `.tmp` 寫入後 `rename` 原子替換。
-- [ ] **解決 macOS 從 Dock 啟動找不到 `node` / `hc` 的問題**
+- [x] **`hc send` 長文字折疊吞 Enter 防護與 `hc` 路徑自動解析**
+  - **現況**：Codex CLI、Claude Code、agy 等 TUI 收到長文字貼上時會折疊為 `[Pasted Content N chars]` 並可能吞掉 `hc send` 緊接的 Enter，導致訊息停在輸入框未送出；且子執行環境（如 Codex 沙盒）可能精簡 `PATH` 導致找不到 `hc`。
+  - **做法**：在 `tell.mjs`、`meeting.mjs` 與 `main.js` 加入送出後狀態檢查（若原為 `idle`／`done` 且未進入 `working` 或推進 `turn`，自動補送 `hc keys <addr> enter`），並補上 `%LOCALAPPDATA%\Programs\herdr-core\hc.exe` 等預設安裝路徑 fallback。
+- [ ] **解決 macOS 從 Dock 啟動找不到 `node` 的問題**
   - **現況**：macOS GUI App 不一定繼承 shell（nvm / Homebrew / Volta）的 `PATH`，導致面板 `exec("node", ...)` 或 `exec("hc", ...)` 可能失敗。
   - **做法**：在 `install.sh` / `install.ps1` 安裝時將當下偵測到的 `node` 與 `hc` 絕對路徑寫入 `~/.config/herdr-app/data/office/env.json`（並加入常見路徑 `/opt/homebrew/bin`、`~/.local/bin` fallback），供 `main.js` 與 `server.mjs` 優先呼叫。
 
@@ -107,7 +110,7 @@
 
 ## P3：測試防禦與開源發佈準備
 
-- [ ] **強化 [`scripts/sidebar.mjs`](./scripts/sidebar.mjs) 的錨點檢查**
+- [x] **強化 [`scripts/sidebar.mjs`](./scripts/sidebar.mjs) 的錨點檢查**
   - 目前 `patchTabsSource()` 依賴固定字串替換 Herdr 的 `tabs` Mod；若未來 Herdr 改動原始碼格式找不到 anchor，目前會回傳 `changed: false` 並印出 `already configured` 靜默跳過。應改為「既未包含 `office` 按鈕、又找不到替換錨點時明確拋錯提示」。
 - [ ] **GitHub Actions 加入 Windows 測試矩陣**
   - 在 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 將 `runs-on` 擴充為 `ubuntu-latest` 與 `windows-latest` matrix，自動驗證 `install.ps1`、Windows 路徑處理與目錄連結邏輯。

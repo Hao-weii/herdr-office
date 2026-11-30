@@ -18,8 +18,19 @@ node <skill-dir>/scripts/tell.mjs Sandy "..."         # by the name the person g
 node <skill-dir>/scripts/tell.mjs t4 "..."            # by address
 ```
 
-Always use `tell.mjs` to talk to a teammate, not raw `hc send`: it also shows the
-conversation in the person's office panel.
+Always use `tell.mjs` to talk to a teammate, not raw `hc send`:
+1. It logs the conversation to `talk.jsonl` so the person's office panel draws it.
+2. It finds `hc` even inside stripped subshell `PATH`s (e.g. Codex on Windows).
+3. It prevents the **pasted-content unsubmitted Enter bug**: modern agent TUIs (Codex CLI,
+   Claude Code, agy) fold large or multi-line bracketed pastes into `[Pasted Content N chars]`
+   and can swallow the immediate Enter sent by `hc send`. `tell.mjs` checks `hc get` after
+   sending to an `idle`/`done` teammate and automatically sends `hc keys <address> enter` if
+   the turn did not start.
+
+If you ever have to invoke `hc send` directly instead of `tell.mjs`, you MUST check
+`hc get <address> --json` ~0.5 s later: if an `idle`/`done` target has not moved to `working`
+(or incremented `turn`), run `hc keys <address> enter` once so the message does not sit
+unsubmitted in its prompt box.
 
 ## Asking a teammate for help
 

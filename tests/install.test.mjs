@@ -5,8 +5,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { lstatSync, readlinkSync } from "node:fs";
-import { setupSidebar } from "../scripts/sidebar.mjs";
+import { setupSidebar, patchTabsSource } from "../scripts/sidebar.mjs";
 import { setupStatusLine, statusLineCommand } from "../scripts/setup-statusline.mjs";
+
+test("tabs patch rejects missing anchors unless already configured", () => {
+  assert.throws(() => patchTabsSource("unknown format"), /syncPanel anchor/);
+  assert.throws(() => patchTabsSource("this.syncPanel(space, panel, body, enabled);"), /changes anchor/);
+  assert.throws(() => patchTabsSource('panelButton("office")'), /syncPanel anchor/);
+  assert.throws(() => patchTabsSource('[...enabled, "office"]'), /changes anchor/);
+  assert.equal(patchTabsSource('[...enabled, "office"] panelButton("office")').changed, false);
+});
 
 test("status line backup, conflict protection, preservation and dry run", () => {
   const base = mkdtempSync(join(tmpdir(), "herdr-office-status-"));

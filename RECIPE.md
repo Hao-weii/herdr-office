@@ -57,7 +57,8 @@ Day and night: modern and cozy follow the clock unless the setting 日夜 says �
 - On Windows, edits behind a directory junction don't reach Herdr's watcher: copy the mod in (`scripts/sync.mjs`), don't link it.
 - Herdr's `transition` stuck characters when every one of them moved at once on a resize: key the character elements by layout and scale so a resize recreates them instead.
 - `loop("opacity")` swinging far past 0..1 (−8 to 9, linear) gives near-instant frame flips: two stacked frames make a sprite animation without timers.
-- Agents in sandboxes may not write outside their workspace: meeting speech files go to the system temp folder.
+- Agents in sandboxes may not write outside their workspace: meeting speech files go to the system temp folder, and `tell.mjs` / `meeting.mjs` resolve `hc` from standard install paths when the subshell strips `PATH`.
+- Agent TUIs (Codex CLI, Claude Code, agy) fold large bracketed pastes into `[Pasted Content N chars]` and can swallow the immediate trailing Enter of `hc send`: when sending to an `idle` or `done` agent, verify `hc get` moved to `working` (or advanced `turn`) and nudge `hc keys <address> enter` once if it stayed resting.
 - agy keeps no quota on disk; don't call Google's private API with the person's token.
 
 ## Done when

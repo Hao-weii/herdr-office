@@ -41,6 +41,7 @@ export function patchLayout(layout) {
 export function patchTabsSource(source) {
   let next = source;
   if (!next.includes('[...enabled, "office"]')) {
+    if (!next.includes("this.syncPanel(space, panel, body, enabled);")) throw new Error("Missing syncPanel anchor in tabs source");
     next = next.replace(
       "this.syncPanel(space, panel, body, enabled);",
       'this.syncPanel(space, panel, body, [...enabled, "office"]);',
@@ -48,6 +49,7 @@ export function patchTabsSource(source) {
   }
   if (!next.includes('panelButton("office"')) {
     const anchor = '.when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))';
+    if (!next.includes(anchor)) throw new Error("Missing changes anchor in tabs source");
     if (next.includes(anchor)) {
       next = next.replace(
         anchor,

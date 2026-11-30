@@ -2,12 +2,13 @@
 // four-seat islands, one office per screenful (tabs when there are more), newcomers walking in at
 // the door, idle errands, the clock and the sky. Geometry and seating come from logic.js; the
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
-// Read-only apart from showing an agent in Herdr: the right-click menus, naming, starting agents
+// Supports orchard watering and showing an agent in Herdr: the right-click menus, naming, starting agents
 // and meetings stay in the Herdr panel.
 
 import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, MEET_SEATS, POSE_H, STATUS, ORDER, WALK, ERRANDS, ERRAND_MS,
   POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DOOR, DESK_PAD,
+  COURT_W, COURT_H, ORCHARD, courtyardRoute, courtyardStep,
   toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, pickLayout,
   seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, errandSpot, phaseAt, clockText, nextInQueue,
 } from "/logic.js";
@@ -21,7 +22,7 @@ const STYLES = [
 ];
 const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
 // The roster at its tallest (five rows, then it scrolls), and the office tabs row.
-const ROSTER_MAX = 5 * 28 + 12, TABS_H = 30;
+const ROSTER_MAX = 5 * 28 + 12;
 // The night style is always night; the others follow the clock unless the person turned it off.
 const phaseNow = (style, daynight, hour) => style === "night" ? "night"
   : (daynight ?? "auto") !== "auto" ? "day"
@@ -37,7 +38,8 @@ const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.inn
 
 let data = null;
 let stageW = 380, stageH = 640;
-let floor = 0, demoFloor = null, tabsShown = false, lastFocus;
+let floor = 0, demoFloor = null, showCourtyard = false, lastFocus;
+let trips = {}, courtyardNext = Infinity, watering = null;
 let clock = clockText();
 const last = {}, walking = {};
 // Idle agents' errands (address -> { kind, with, until }), since when each has rested, and who is
@@ -255,7 +257,7 @@ function prune(layer, seen) {
 // office tabs shown, so neither a newcomer nor the tabs appearing changes the size.
 function capHeight(n) {
   const roster = n > 0 ? Math.min(n * 28 + 12, ROSTER_MAX) : ROSTER_MAX;
-  return stageH - (ROSTER_MAX - roster) - (tabsShown ? 0 : TABS_H);
+  return stageH - (ROSTER_MAX - roster);
 }
 
 // Who is in which office, and which office is shown. Seats: the panel's map for this office size
@@ -273,7 +275,9 @@ function plan(d) {
   const offices = Math.max(1, ...Object.values(officeOf).map((o) => o + 1));
   // Follow the agent picked in Herdr: show its office once, when the pick changes (as main.js).
   const focus = list.find((a) => a.focused)?.address ?? null;
+  trips = courtyardTrips(list, meetingOn(d.meeting) ? d.meeting : null);
   if (focus !== lastFocus) {
+    if (focus && lastFocus !== undefined) showCourtyard = !!trips[focus]?.place;
     lastFocus = focus;
     const m = meetingOn(d.meeting) ? d.meeting : null;
     if (focus) floor = m?.participants.includes(focus) ? 0 : officeOf[focus] ?? floor;
@@ -282,17 +286,24 @@ function plan(d) {
   return { cap, A, per, offices, floor };
 }
 
-const goTo = (address) => { const f = officeOf[address]; if (f != null && f !== floor) { floor = f; render(); } };
+const goTo = (address) => {
+  const f = meetingOn(data?.meeting) && data.meeting.participants.includes(address) ? 0 : officeOf[address];
+  if (f == null) return;
+  floor = f;
+  showCourtyard = !!trips[address]?.place;
+  render();
+};
 
 // The offices as tabs above the room: "1F · 8"; one where somebody waits gets a blinking dot.
 function renderTabs(list, P) {
   const el = $("tabs");
-  el.style.display = P.offices > 1 ? "flex" : "none";
-  if (P.offices <= 1) return setHtml(el, "");
+  el.style.display = "flex";
   const by = Array.from({ length: P.offices }, () => ({ n: 0, blocked: 0 }));
   for (const a of list) { const o = by[officeOf[a.address]]; if (!o) continue; o.n++; if (a.status === "blocked") o.blocked++; }
-  setHtml(el, by.map((o, i) => `<div class="tab${i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
-    + `<b>${i + 1}F</b><span>${o.n}</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join(""));
+  const outside = Object.values(trips).filter((step) => step.place).length;
+  setHtml(el, `<div class="tab${showCourtyard ? " on" : ""}" data-courtyard="true"><b>中庭</b>${outside ? `<span>${outside}</span>` : ""}</div>`
+    + by.map((o, i) => `<div class="tab${!showCourtyard && i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
+    + `<b>${P.offices === 1 ? "辦公室" : `${i + 1}F`}</b><span>${o.n}</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join(""));
 }
 
 // Newcomers walk in through the door: on the first render they stand in the doorway, a moment
@@ -331,13 +342,16 @@ function renderScene(d, P) {
       return { a, seat, meeting: true, place: [mo.x + x, mo.y + y, pose] };
     }
     const key = a.status in count ? a.status : "idle";
-    return { a, seat, place: spot({ ...a, status: key }, seat, count[key]++, lo) };
+    const trip = trips[a.address];
+    const place = spot({ ...a, status: key }, seat, count[key]++, lo);
+    return { a, seat, trip, place: trip ? [DOOR[0], DOOR[1], "stand"] : place };
   });
+  const inside = placed.filter((p) => !p.trip?.place);
   // Whoever just messaged a teammate walks over and stands beside it.
   const talkOf = {};
   for (const x of d.talks ?? []) talkOf[x.from] = x;
-  const at = Object.fromEntries(placed.map((p) => [p.a.address, p]));
-  for (const p of placed) {
+  const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
+  for (const p of inside) {
     const x = talkOf[p.a.address], to = x && at[x.to];
     if (!to || p.meeting || to === p) continue;
     p.talk = x;
@@ -345,21 +359,22 @@ function renderScene(d, P) {
   }
   // Idle agents out on an errand. Their sofa stays theirs, so nobody else shuffles over.
   let atWindow = 0;
-  for (const p of placed) {
+  for (const p of inside) {
     const e = errands[p.a.address];
-    if (!e || p.meeting || p.talk || p.a.status !== "idle") continue;
+    if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
     const place = errandSpot(e.kind, lo, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
     if (!place) continue;
     p.place = [Math.min(place[0], L.w - 9), place[1], place[2]];
     p.errand = e;
   }
   // Newcomers start in the doorway.
-  for (const p of placed) if (entering[p.a.address] && !p.meeting) p.place = [DOOR[0], DOOR[1], "stand"];
+  for (const p of inside) if (entering[p.a.address] && !p.meeting) p.place = [DOOR[0], DOOR[1], "stand"];
   // Same layout, scale and office as last time and a new spot: the agent walks there.
   const key = `${L.wide ? "w" : "t"}${R(s * 100)}f${P.floor}`;
   const now = Date.now();
-  for (const p of placed) {
+  for (const p of inside) {
     const prev = last[p.a.address], here = `${R(p.place[0])},${R(p.place[1])}`;
+    if (prev?.key !== key) delete walking[p.a.address];
     if (prev && prev.key === key && prev.at !== here) walking[p.a.address] = now + WALK.duration;
     last[p.a.address] = { key, at: here };
   }
@@ -374,7 +389,7 @@ function renderScene(d, P) {
   const npods = rows * PODS_PER_ROW;
   const podLabel = Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]));
   // A far seat's plate sits on its monitor's back, shown only while its owner is away from it.
-  const seated = (p) => (p.place[2] === "typeFront" || p.place[2] === "slumpFront") && !walking[p.a.address];
+  const seated = (p) => !p.trip?.place && (p.place[2] === "typeFront" || p.place[2] === "slumpFront") && !walking[p.a.address];
   const farPlates = placed.filter((p) => p.seat != null && seatAt(p.seat).north && !seated(p));
 
   const scene = $("scene");
@@ -384,8 +399,9 @@ function renderScene(d, P) {
   if (!scene.firstChild) scene.innerHTML = ["floor", "props", "labels", "actors", "front", "interns"].map((id) => `<div id="${id}"></div>`).join("");
 
   setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
-    + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, placed, style));
-  setHtml($("props"), placed.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screen(p.a, p.seat, s)).join("")
+    + (placed.some((p) => p.trip) ? `<img class="abs" src="/img/${phase === "night" ? "night" : style}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
+    + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, inside, style));
+  setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screen(p.a, p.seat, s)).join("")
     + placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
 
   // What you just sent from the panel: a bubble over your desk, "你 → name：text".
@@ -415,7 +431,7 @@ function renderScene(d, P) {
   };
   const layer = $("actors"), seenNow = new Set();
   // Farther back draws first, so nearer characters overlap them.
-  [...placed].sort((p, q) => p.place[1] - q.place[1]).forEach((p, z) => {
+  [...inside].sort((p, q) => p.place[1] - q.place[1]).forEach((p, z) => {
     const { a } = p;
     const [x, y, finalPose] = p.place;
     const pose = walking[a.address] ? "walk" : finalPose;
@@ -439,7 +455,7 @@ function renderScene(d, P) {
   const ilayer = $("interns"), iseen = new Set();
   const OFF = [[-19, 0], [19, 0], [-28, 6], [28, 6]];
   let more = "";
-  for (const p of placed) {
+  for (const p of inside) {
     const subs = interns[p.a.address] ?? [];
     subs.slice(0, 4).forEach((x, i) => {
       const k = 0.72, ks = s * k;
@@ -492,10 +508,13 @@ function renderRoster(list, P) {
   const names = data.names ?? {};
   const interns = data.interns ?? {};
   const sorted = [...list].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
+  const locations = P.offices > 1 || Object.values(trips).some((step) => step.place);
   setHtml($("roster"), sorted.map((a) => {
     const name = names[a.address];
     const subs = interns[a.address] ?? [];
-    const where = P.offices > 1 ? `<span class="fl" style="color:var(--${officeOf[a.address] === P.floor ? "foreground" : "dim"})">${officeOf[a.address] + 1}F</span>` : "";
+    const outside = !!trips[a.address]?.place;
+    const here = outside ? showCourtyard : !showCourtyard && officeOf[a.address] === P.floor;
+    const where = locations ? `<span class="fl" style="color:var(--${here ? "foreground" : "dim"})">${outside ? "中庭" : `${officeOf[a.address] + 1}F`}</span>` : "";
     const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
     return `<div class="agent${a.focused ? " focused" : ""}" data-addr="${esc(a.address)}" title="${esc(tip)}">`
       + `<img src="/img/head-${paletteOf(a.address)}.svg" style="width:18px;height:16px;flex:none" alt="">${where}`
@@ -533,10 +552,13 @@ function errandTick() {
     const office = (a) => officeOf[a.address] ?? 0;
     const working = who ? list.filter((a) => a.status === "working" && office(a) === office(who)) : [];
     const taken = new Set(Object.entries(errands).filter(([k]) => byAddress[k] && who && office(byAddress[k]) === office(who)).map(([, e]) => e.kind));
-    const kinds = ["water", "window", "cat", "chat", "chat"].filter((k) => k === "window" || (k === "chat" ? working.length > 0 : !taken.has(k)));
+    const kinds = ["water", "window", "cat", "chat", "chat", "courtyard"].filter((k) => k === "window" || (k === "chat" ? working.length > 0 : !taken.has(k)));
     if (who && kinds.length) {
       const kind = pick(kinds);
-      errands[who.address] = {
+      if (kind === "courtyard") {
+        const route = courtyardRoute(pick(["walk", "walk", "terrace", "pond", "meadow", "tree"]), who.seq);
+        errands[who.address] = { kind, route, since: now, until: now + route.reduce((sum, step) => sum + step.duration, 0) };
+      } else errands[who.address] = {
         kind, with: kind === "chat" ? pick(working).address : null,
         until: now + WALK.duration + ERRAND_MS.min + Math.random() * (ERRAND_MS.max - ERRAND_MS.min),
       };
@@ -544,6 +566,91 @@ function errandTick() {
     }
   }
   if (changed) render();
+}
+
+function courtyardTrips(list, meeting) {
+  const now = Date.now(), result = {};
+  courtyardNext = Infinity;
+  const talking = new Set((data.talks ?? []).flatMap(({ from, to }) => [from, to]));
+  for (const a of list) {
+    const trip = errands[a.address];
+    if (trip?.kind !== "courtyard" || a.status !== "idle") continue;
+    if (meeting?.participants.includes(a.address) || talking.has(a.address)) {
+      delete errands[a.address];
+      rested[a.address] = now;
+      continue;
+    }
+    const step = courtyardStep(trip.route, now - trip.since);
+    if (!step) continue;
+    result[a.address] = step;
+    courtyardNext = Math.min(courtyardNext, trip.since + step.end);
+  }
+  return result;
+}
+
+async function waterTree(id) {
+  try {
+    const response = await fetch("/api/water", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tree: id }) });
+    if (!response.ok) throw new Error(`澆水失敗（${response.status}）`);
+    const result = await response.json();
+    data.watered = result.watered;
+    const current = watering = { id, at: Date.now() };
+    render();
+    setTimeout(() => { if (watering === current) { watering = null; render(); } }, 2200);
+  } catch (e) { showError(e.message); }
+}
+
+const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
+
+function renderCourtyard(d) {
+  const s = Math.max(0, Math.min((stageW - 2) / COURT_W, (stageH - 2) / COURT_H));
+  const px = (n) => R(n * s);
+  const style = STYLES.find((x) => x.id === d.style) ?? STYLES[0], ui = style.ui;
+  const phase = phaseNow(style.id, d.daynight, d.demoHour), art = phase === "night" ? "night" : style.id;
+  const key = `courtyard-${R(s * 100)}`, scene = $("scene");
+  scene.style.width = `${px(COURT_W)}px`;
+  scene.style.height = `${px(COURT_H)}px`;
+  if (!scene.firstChild) scene.innerHTML = '<div id="court-back"></div><div id="court-actors"></div><div id="court-interns"></div>';
+  setHtml($("court-back"), `<img src="/img/${art}/courtyard.svg" style="width:${px(COURT_W)}px;height:${px(COURT_H)}px" alt="中庭">`
+    + (phase === "dusk" ? '<div class="abs" style="inset:0;background:#d96a3426;pointer-events:none"></div>' : "") + zone("點果樹澆水", 8, 8, s, ui));
+  const layer = $("court-actors"), present = new Set();
+  for (const [x, y, fruit] of ORCHARD) {
+    const id = `${x},${y}`, at = d.watered?.[id];
+    const wet = watering?.id === id;
+    const drops = wet ? `<div class="water-pool" data-at="${watering.at}" style="left:${px(4)}px;top:${px(25)}px;width:${px(16)}px;height:${Math.max(2, px(3))}px"></div>`
+      + [4, 11, 18].map((dx, i) => `<div class="water-drop" style="left:${px(dx)}px;top:${px(5 + i * 3)}px;width:${Math.max(2, px(2))}px;height:${Math.max(3, px(4))}px;--fall:${px(18 - i * 3)}px;--p:${500 + i * 130}ms"></div>`).join("")
+      + `<div class="zone" style="top:${px(-11)}px;left:${px(-6)}px;${chip(ui)}">澆好水了</div>` : "";
+    const el = actor(layer, present, `tree-${id}`, "orchard", px(x - 12), px(y), px(24), px(28),
+      `<img src="/img/${art}/orchard-${fruit}.svg" style="width:100%;height:100%" alt="">` + drops, () => waterTree(id));
+    el.style.zIndex = String(y + 28);
+    el.title = `${FRUIT_NAMES[fruit]}樹 · 點一下澆水\n上次澆水：${Number.isFinite(at) && at > 0 ? new Date(at).toLocaleString("zh-TW") : "尚未澆水"}`;
+  }
+  const ilayer = $("court-interns"), iseen = new Set();
+  for (const a of d.agents) {
+    const place = trips[a.address]?.place;
+    if (!place) continue;
+    const [x, y, finalPose] = place, here = `${R(x)},${R(y)}`, prev = last[a.address];
+    if (prev?.key !== key) delete walking[a.address];
+    else if (prev.at !== here) walking[a.address] = Date.now() + WALK.duration;
+    last[a.address] = { key, at: here };
+    const pose = walking[a.address] ? "walk" : finalPose;
+    const name = d.names?.[a.address], what = task(a) || a.space_name;
+    const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div><small>點一下在 Herdr 裡前往</small></div>`;
+    const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick">▼</div>` : "";
+    const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(POSE_H[pose] ?? 21),
+      picked + figure(pose, paletteOf(a.address), s) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
+    el.style.zIndex = String(y + (POSE_H[finalPose] ?? 21));
+    const subs = d.interns?.[a.address] ?? [];
+    subs.slice(0, 4).forEach((sub, i) => {
+      const [dx, dy] = [[-19, 0], [19, 0], [-28, 6], [28, 6]][i], ks = s * 0.72;
+      const pose = sub.status === "blocked" ? "wave" : sub.status === "done" ? "cheer" : "stand";
+      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + (POSE_H[finalPose] ?? 21) - 21 * 0.72 + dy), R(16 * ks), R(21 * ks), figure(pose, paletteOf(sub.id), ks), () => focusAgent(a.address));
+      el.title = `子代理（${sub.type}）：${sub.text}\n點一下前往主代理`;
+    });
+    if (subs.length > 4) actor(ilayer, iseen, `more-${a.address}`, "more", px(x + 30), px(y - 2), 28, 14, `+${subs.length - 4}`);
+  }
+  prune(layer, present);
+  prune(ilayer, iseen);
 }
 
 // ---------- loop ----------
@@ -554,11 +661,15 @@ function render() {
   if (data.demoFloor !== demoFloor) { demoFloor = data.demoFloor; if (demoFloor) floor = demoFloor - 1; }
   const list = data.agents;
   const P = plan(data);
-  tabsShown = P.offices > 1;
   renderHeader(list);
   renderUsage(data.usage);
   renderTabs(list, P);
-  renderScene(data, P);
+  if ($("scene").dataset.view !== String(showCourtyard)) {
+    $("scene").replaceChildren();
+    $("scene").dataset.view = String(showCourtyard);
+  }
+  if (showCourtyard) renderCourtyard(data);
+  else renderScene(data, P);
   renderRoster(list, P);
 }
 
@@ -593,7 +704,7 @@ $("roster").addEventListener("click", (e) => {
 });
 $("tabs").addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
-  if (tab) { floor = Number(tab.dataset.floor); render(); }
+  if (tab) { showCourtyard = !!tab.dataset.courtyard; if (!showCourtyard) floor = Number(tab.dataset.floor); render(); }
 });
 $("counts").addEventListener("click", (e) => {
   const c = e.target.closest(".count");
@@ -614,6 +725,7 @@ new ResizeObserver(([entry]) => {
 setInterval(() => {
   const now = Date.now();
   let done = false;
+  if (now >= courtyardNext) done = true;
   for (const [k, until] of Object.entries(walking)) if (until <= now) { delete walking[k]; done = true; }
   for (const [k, since] of Object.entries(entering)) if (now - since >= 300) { delete entering[k]; done = true; }
   if (done) render();

@@ -102,9 +102,13 @@ async function startAgent({ space, seat, cap, prog, task, demo }) {
 async function logTalk(entry) {
   const dir = `${appHome()}/data/office`, path = `${dir}/talk.jsonl`;
   await fs.mkdir(dir, { recursive: true });
+  await fs.appendFile(path, JSON.stringify(entry) + "\n");
   const lines = ((await readTextFile(path)) ?? "").split("\n").filter(Boolean);
-  lines.push(JSON.stringify(entry));
-  await fs.writeFile(path, lines.slice(-100).join("\n") + "\n");
+  if (lines.length > 100) {
+    const tmp = `${path}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fs.writeFile(tmp, lines.slice(-100).join("\n") + "\n");
+    await fs.rename(tmp, path);
+  }
 }
 
 // A dialog's button: plain, or filled (`primary`, in `color` when given, e.g. red to stop work).
@@ -287,6 +291,13 @@ export default class Office extends View {
         const r = await hc(["send", p.dispatch, text]);
         if (r.code !== 0) throw new Error(r.stderr || r.stdout || `hc send 結束碼 ${r.code}`);
         await logTalk({ at: Date.now(), from: "you", to: p.dispatch, text: text.slice(0, 120) });
+        // Large pastes in Codex/Claude/agy TUIs can fold into `[Pasted Content ...]` and swallow
+        // the immediate Enter of `hc send`; nudge Enter once if an idle/done agent stays resting.
+        if (p.status !== "working") {
+          await new Promise((ok) => setTimeout(ok, 450));
+          const cur = agents().find((a) => a.address === p.dispatch);
+          if (cur && (cur.status === "idle" || cur.status === "done")) await hc(["keys", p.dispatch, "enter"]);
+        }
       } catch (e) {
         notify({ title: "沒送出去", body: String(e?.message ?? e).slice(0, 200), level: "error" });
       }

@@ -10,15 +10,62 @@
 // knows where to reply.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 
 const TOOLS = { "claude-code": "Claude Code", codex: "Codex", antigravity: "agy" };
 const ALIASES = { claude: "claude-code", "claude-code": "claude-code", codex: "codex", agy: "antigravity", antigravity: "antigravity" };
-const LOG = join(homedir(), ".config", "herdr-app", "data", "office", "talk.jsonl");
+const LOG = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office", "talk.jsonl");
 
-const hc = (args) => execFileSync("hc", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+// Finds `hc` even inside agent subshells (e.g. Codex on Windows) that strip user PATH entries.
+export function resolveHc(env = process.env, platform = process.platform, exists = existsSync) {
+  if (env.HC_BIN && exists(env.HC_BIN)) return env.HC_BIN;
+  const names = platform === "win32" ? ["hc.exe", "hc.cmd", "hc"] : ["hc"];
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const n of names) if (exists(join(dir, n))) return join(dir, n);
+  }
+  const home = env.USERPROFILE || env.HOME || homedir();
+  const candidates = platform === "win32"
+    ? [join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe")]
+    : [join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc"];
+  return candidates.find((p) => exists(p)) ?? "hc";
+}
+
+const HC_BIN = resolveHc();
+const hc = (args) => execFileSync(HC_BIN, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Sends text to a terminal and ensures the turn actually starts. Modern agent TUIs (Codex CLI,
+// Claude Code, agy) fold large bracketed pastes into `[Pasted Content N chars]` and can swallow
+// the immediate trailing Enter sent by `hc send`; if an idle/done agent has not started working
+// or advanced its turn shortly after `hc send`, press Enter once to submit the pasted prompt.
+export function deliver(address, text, runHc = hc, pause = sleepSync) {
+  let before = null;
+  try { before = JSON.parse(runHc(["get", address, "--json"])); } catch { /* fall through */ }
+  const beforeState = before?.status?.state ?? before?.status ?? null;
+  const wasResting = beforeState === "idle" || beforeState === "done";
+  const beforeTurn = before?.turn ?? 0;
+
+  runHc(["send", address, text]);
+  if (!wasResting) return false;
+
+  let nudged = false;
+  for (let i = 0; i < 4; i++) {
+    pause(250);
+    let after = null;
+    try { after = JSON.parse(runHc(["get", address, "--json"])); } catch { break; }
+    const state = after?.status?.state ?? after?.status ?? null;
+    if (state === "working" || state === "blocked" || (after?.turn ?? 0) > beforeTurn) return nudged;
+    if (i === 1 && !nudged) {
+      runHc(["keys", address, "enter"]);
+      nudged = true;
+    }
+  }
+  return nudged;
+}
 
 function teammates() {
   const all = JSON.parse(hc(["ls", "--json"]));
@@ -30,7 +77,7 @@ function teammates() {
   });
 }
 
-function resolve(to, list) {
+function resolveTarget(to, list) {
   const key = to.toLowerCase();
   const exact = list.find((t) => t.address === to || (t.name && t.name.toLowerCase() === key));
   if (exact) return exact;
@@ -49,27 +96,34 @@ function log(entry) {
     appendFileSync(LOG, JSON.stringify(entry) + "\n");
     // Keep only the latest 100 lines.
     const lines = readFileSync(LOG, "utf8").trim().split("\n");
-    if (lines.length > 100) writeFileSync(LOG, lines.slice(-100).join("\n") + "\n");
+    if (lines.length > 100) {
+      const tmp = `${LOG}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmp, lines.slice(-100).join("\n") + "\n");
+      renameSync(tmp, LOG);
+    }
   } catch { /* the message itself matters more than the log */ }
 }
 
-const [cmd, ...rest] = process.argv.slice(2);
-try {
-  if (!cmd || cmd === "who") {
-    const me = process.env.HC_TERMINAL_ID;
-    for (const t of teammates()) {
-      console.log(`${t.address}${t.address === me ? " (you)" : ""}\t${t.tool}\t${t.name ?? "-"}\t${t.status}\t${t.where}`);
+const isMain = !!process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+if (isMain) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  try {
+    if (!cmd || cmd === "who") {
+      const me = process.env.HC_TERMINAL_ID;
+      for (const t of teammates()) {
+        console.log(`${t.address}${t.address === me ? " (you)" : ""}\t${t.tool}\t${t.name ?? "-"}\t${t.status}\t${t.where}`);
+      }
+    } else {
+      const text = rest.join(" ").trim();
+      if (!text) throw new Error("nothing to say: node tell.mjs <to> <message>");
+      const target = resolveTarget(cmd, teammates());
+      if (target.status === "blocked") throw new Error(`${target.address} is waiting for the person (blocked); don't interrupt it`);
+      deliver(target.address, text);
+      log({ at: Date.now(), from: process.env.HC_TERMINAL_ID ?? null, to: target.address, text: text.slice(0, 120) });
+      console.log(`sent to ${target.address} (${target.tool}${target.name ? `, ${target.name}` : ""})`);
     }
-  } else {
-    const text = rest.join(" ").trim();
-    if (!text) throw new Error("nothing to say: node tell.mjs <to> <message>");
-    const target = resolve(cmd, teammates());
-    if (target.status === "blocked") throw new Error(`${target.address} is waiting for the person (blocked); don't interrupt it`);
-    hc(["send", target.address, text]);
-    log({ at: Date.now(), from: process.env.HC_TERMINAL_ID ?? null, to: target.address, text: text.slice(0, 120) });
-    console.log(`sent to ${target.address} (${target.tool}${target.name ? `, ${target.name}` : ""})`);
+  } catch (e) {
+    console.error(String(e.stderr || e.message || e).trim());
+    process.exit(1);
   }
-} catch (e) {
-  console.error(String(e.stderr || e.message || e).trim());
-  process.exit(1);
 }

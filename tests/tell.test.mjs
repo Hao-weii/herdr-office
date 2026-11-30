@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { deliver, resolveHc } from "../skills/herdr-team/scripts/tell.mjs";
+
+test("deliver nudges Enter when an idle TUI folds a paste and swallows hc send's Enter", () => {
+  const calls = [];
+  let state = "idle", turn = 1;
+  const fakeHc = (args) => {
+    calls.push(args);
+    if (args[0] === "get") return JSON.stringify({ state: "live", status: { app: "codex", state }, turn });
+    if (args[0] === "send") return ""; // TUI folded `[Pasted Content N chars]` and stayed idle
+    if (args[0] === "keys" && args[2] === "enter") { state = "working"; return ""; }
+    return "";
+  };
+  const nudged = deliver("t1w", "long pasted spec", fakeHc, () => {});
+  assert.equal(nudged, true);
+  assert.deepEqual(calls.filter((c) => c[0] !== "get"), [
+    ["send", "t1w", "long pasted spec"],
+    ["keys", "t1w", "enter"],
+  ]);
+});
+
+test("deliver does not send an extra Enter when hc send starts the turn right away", () => {
+  const calls = [];
+  let state = "idle";
+  const fakeHc = (args) => {
+    calls.push(args);
+    if (args[0] === "get") return JSON.stringify({ state: "live", status: { app: "claude-code", state }, turn: 1 });
+    if (args[0] === "send") { state = "working"; return ""; }
+    return "";
+  };
+  const nudged = deliver("t1m", "short message", fakeHc, () => {});
+  assert.equal(nudged, false);
+  assert.deepEqual(calls.filter((c) => c[0] !== "get"), [["send", "t1m", "short message"]]);
+});
+
+test("deliver leaves an already-working agent's queued input untouched", () => {
+  const calls = [];
+  const fakeHc = (args) => {
+    calls.push(args);
+    if (args[0] === "get") return JSON.stringify({ state: "live", status: { app: "antigravity", state: "working" }, turn: 3 });
+    return "";
+  };
+  const nudged = deliver("t1n", "queued follow-up", fakeHc, () => {});
+  assert.equal(nudged, false);
+  assert.deepEqual(calls.filter((c) => c[0] !== "get"), [["send", "t1n", "queued follow-up"]]);
+});
+
+test("resolveHc falls back to Herdr's Windows install location when PATH is stripped", () => {
+  const winBin = "C:\\Users\\oright\\AppData\\Local\\Programs\\herdr-core\\hc.exe";
+  const found = resolveHc({ PATH: "C:\\Windows\\System32", LOCALAPPDATA: "C:\\Users\\oright\\AppData\\Local" }, "win32", (p) => p === winBin);
+  assert.equal(found, winBin);
+});

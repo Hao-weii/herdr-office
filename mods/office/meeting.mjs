@@ -12,8 +12,25 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, renameSync, copyFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
+
+function resolveHc() {
+  if (process.env.HC_BIN && existsSync(process.env.HC_BIN)) return process.env.HC_BIN;
+  const names = process.platform === "win32" ? ["hc.exe", "hc.cmd", "hc"] : ["hc"];
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const n of names) if (existsSync(join(dir, n))) return join(dir, n);
+  }
+  const home = homedir();
+  const candidates = process.platform === "win32"
+    ? [join(process.env.LOCALAPPDATA || join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe")]
+    : [join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc"];
+  return candidates.find((p) => existsSync(p)) ?? "hc";
+}
+
+const HC_BIN = resolveHc();
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 const req = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const DATA = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office");
@@ -38,20 +55,41 @@ function save(extra = {}) {
   renameSync(`${STATE}.tmp`, STATE);
 }
 
-const hc = (args, timeoutS = 60) => execFileSync("hc", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: timeoutS * 1000 });
+const hc = (args, timeoutS = 60) => execFileSync(HC_BIN, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: timeoutS * 1000 });
+function info(address) {
+  try { return JSON.parse(hc(["get", address, "--json"])); } catch { return null; }
+}
 function status(address) {
-  try { const t = JSON.parse(hc(["get", address, "--json"])); return t.state === "live" ? t.status ?? "unknown" : "gone"; } catch { return "gone"; }
+  const t = info(address);
+  return t?.state === "live" ? (t.status?.state ?? t.status ?? "unknown") : "gone";
 }
 const cancelled = () => existsSync(join(DATA, `cancel-${req.id}`));
 
 // Ask one participant for one piece of writing, wait for it, return the text (or null).
+// Sends without `--wait` first so we can nudge an extra Enter if the TUI folded a large paste
+// (`[Pasted Content N chars]`) and swallowed the trailing Enter of `hc send`.
 function ask(p, file, text) {
   rmSync(file, { force: true });
-  const st = status(p.address);
+  const before = info(p.address);
+  const st = before?.state === "live" ? (before.status?.state ?? before.status ?? "unknown") : "gone";
   if (st === "gone" || st === "blocked") return { text: null, why: st === "gone" ? "已經離開" : "正在等人回覆，跳過" };
-  try { hc(["send", "--wait", "--timeout", "300", p.address, text], 330); } catch { /* checked below */ }
-  // Its turn may outlast one wait; give it up to ~15 more minutes while it keeps working.
-  for (let i = 0; i < 3 && !existsSync(file) && !cancelled(); i++) {
+  const beforeTurn = before?.turn ?? 0;
+  try { hc(["send", p.address, text], 30); } catch { /* checked below */ }
+  if (st === "idle" || st === "done") {
+    let nudged = false;
+    for (let i = 0; i < 4; i++) {
+      sleepSync(250);
+      const after = info(p.address);
+      const cur = after?.status?.state ?? after?.status ?? null;
+      if (cur === "working" || cur === "blocked" || (after?.turn ?? 0) > beforeTurn) break;
+      if (i === 1 && !nudged) {
+        try { hc(["keys", p.address, "enter"], 15); } catch { /* best effort */ }
+        nudged = true;
+      }
+    }
+  }
+  // Wait up to ~20 minutes while it keeps working.
+  for (let i = 0; i < 4 && !existsSync(file) && !cancelled(); i++) {
     const now = status(p.address);
     if (now !== "working") break;
     try { hc(["wait", "--timeout", "300", p.address], 330); } catch { /* check again */ }

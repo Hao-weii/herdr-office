@@ -20,7 +20,7 @@ process.stdin.on("end", () => {
   ].filter((w) => w && typeof w.used === "number");
 
   try {
-    const dir = join(homedir(), ".config", "herdr-app", "data", "office");
+    const dir = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "claude-usage.json");
     // Only overwrite with real numbers: one session without them must not erase another's.
@@ -35,7 +35,7 @@ process.stdin.on("end", () => {
   try {
     const term = process.env.HC_TERMINAL_ID;
     if (term && input.transcript_path) {
-      const file = join(homedir(), ".config", "herdr-app", "data", "office", "claude-sessions.json");
+      const file = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office", "claude-sessions.json");
       let map = {};
       try { map = JSON.parse(readFileSync(file, "utf8")); } catch { /* first one */ }
       const now = Date.now();
