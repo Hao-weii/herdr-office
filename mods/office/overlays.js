@@ -150,9 +150,15 @@ export const overlays = {
         // Large pastes in Codex/Claude/agy TUIs can fold into `[Pasted Content ...]` and swallow
         // the immediate Enter of `hc send`; nudge Enter once if an idle/done agent stays resting.
         if (p.status !== "working") {
-          await new Promise((ok) => setTimeout(ok, 450));
-          const cur = agents().find((a) => a.address === p.dispatch);
-          if (cur && (cur.status === "idle" || cur.status === "done")) await runHc(["keys", p.dispatch, "enter"]);
+          for (let k = 0; k < 3; k++) {
+            await new Promise((ok) => setTimeout(ok, 450));
+            const cur = agents().find((a) => a.address === p.dispatch);
+            if (!cur || (cur.status !== "idle" && cur.status !== "done")) break;
+            let pasted = false;
+            try { pasted = /\[Pasted (?:Content|text)\b/i.test(((await runHc(["read", p.dispatch])).stdout ?? "").split("\n").slice(-15).join("\n")); } catch { /* ignore */ }
+            if (pasted || k === 0) await runHc(["keys", p.dispatch, "enter"]);
+            if (!pasted) break;
+          }
         }
       } catch (e) {
         notify({ title: "沒送出去", body: String(e?.message ?? e).slice(0, 200), level: "error" });
@@ -269,7 +275,66 @@ export const overlays = {
   },
 
   openMinutes() {
-    const m = this.meeting;
+    if (!this.meeting) return;
+    openOverlay({ mod: "office", kind: "dialog", width: 480, props: { meetingMinutes: this.meeting, demo: !!this.demo } });
+  },
+
+  initMeetingMinutes(cx) {
+    this.handle = cx.focus_handle(); this.handle.focus();
+    this.minutes = props().meetingMinutes;
+    this.selectedActions = new Set((this.minutes.actions ?? []).map((_, i) => i));
+    this.minutesResult = ''; this.minutesBusy = false;
+  },
+
+  dispatchMinutes(cx) {
+    if (this.minutesBusy || props().demo) return;
+    const selected = [...this.selectedActions];
+    this.minutesBusy = true; cx.notify();
+    cx.spawn(async (cx) => {
+      const errors = [];
+      for (const i of selected) {
+        const a = this.minutes.actions[i];
+        try {
+          if (!a || !this.minutes.participants.includes(a.address) || typeof a.task !== 'string' || !a.task.trim() || a.task.length > 3000) throw new Error('待辦格式錯誤');
+          if (!agents().some((x) => x.address === a.address)) throw new Error('Agent 已離開');
+          const beforeResult = await runHc(['get', a.address, '--json']);
+          const before = JSON.parse(beforeResult.stdout);
+          const status = before.status?.state ?? before.status;
+          if (before.state !== 'live' || ['blocked', 'error'].includes(status)) throw new Error('Agent 無法接收派工');
+          const result = await runHc(['send', a.address, a.task]);
+          if (result.code !== 0) throw new Error(result.stderr || '派工失敗');
+          if (['idle', 'done'].includes(status)) {
+            await new Promise((ok) => setTimeout(ok, 500));
+            const after = JSON.parse((await runHc(['get', a.address, '--json'])).stdout);
+            if (['idle', 'done'].includes(after.status?.state ?? after.status) && (after.turn ?? 0) <= (before.turn ?? 0)) await runHc(['keys', a.address, 'enter']);
+          }
+          await logTalk({ at: Date.now(), from: 'you', to: a.address, text: a.task.slice(0, 120) });
+          this.selectedActions.delete(i);
+        } catch (e) { errors.push(`${a?.address ?? i}：${e.message}`); }
+      }
+      this.minutesResult = errors.length ? errors.join('\n') : '所選待辦已派送';
+      this.minutesBusy = false; cx.notify();
+    });
+  },
+
+  renderMeetingMinutes() {
+    const t = theme(), p = props(), m = this.minutes;
+    return v_flex().id('meeting-minutes').track_focus(this.handle).w_full().p(16).gap(10).bg(t.popover)
+      .on_key_down((e) => { if (e.key === 'escape') closeOverlay(p.overlay); })
+      .child(div().text_size(14).text_color(t.foreground).child(`會議紀錄：${m.topic}`))
+      .child(v_flex().id('minutes-content').max_h(380).overflow_y_scrollbar().gap(8)
+        .child(div().text_size(12).text_color(t.foreground).child(m.summary || '尚無結論摘要'))
+        .children((m.actions ?? []).map((a, i) => div().id(`minutes-action-${i}`).p(8).rounded(5).bg(t.raised).text_size(12).text_color(t.foreground)
+          .on_click((_e, cx) => { if (this.minutesBusy) return; if (this.selectedActions.has(i)) this.selectedActions.delete(i); else this.selectedActions.add(i); cx.notify(); })
+          .child(`${this.selectedActions.has(i) ? '☑' : '☐'} ${a.address}：${a.task}`))))
+      .child(div().text_size(11).text_color(t.dim).child(this.minutesResult))
+      .child(h_flex().gap(8)
+        .child(dialogButton(t, 'minutes-dispatch', this.minutesBusy ? '派送中…' : '一鍵派工', true, (_e, cx) => this.dispatchMinutes(cx)))
+        .child(dialogButton(t, 'minutes-file', '打開完整紀錄檔', false, () => this.openMinutesFile(m)))
+        .child(dialogButton(t, 'minutes-close', '關閉', false, () => closeOverlay(p.overlay))));
+  },
+
+  openMinutesFile(m) {
     if (!m?.dir) return;
     const [cmd, args] = openFileCommand(herdrWindow().platform, m.dir, "transcript.md");
     exec(cmd, args).catch((e) => notify({ title: "打不開會議紀錄", body: `${m.dir}：${String(e?.message ?? e).slice(0, 160)}`, level: "error" }));

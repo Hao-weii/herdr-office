@@ -177,7 +177,7 @@ if (seenClaude && now - seenClaude < WEEK) {
   const fresh = plan?.windows?.length && now - plan.at < WEEK;
   providers.push({
     id: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: "#d97757", seen: seenClaude,
-    windows: fresh ? plan.windows.map((w) => resetIfExpired({ label: w.label.replace("額度", ""), used: w.used, resets_at: w.resets_at })) : [],
+    windows: fresh ? plan.windows.map((w) => resetIfExpired({ label: w.label.replace("額度", ""), minutes: /週|week/i.test(w.label) ? 10080 : 300, used: w.used, resets_at: w.resets_at })) : [],
     detail: cl?.today?.replies ? `今天 ${cl.today.replies} 次回覆，輸出 ${cl.today.output}、輸入 ${cl.today.input} Token` : null,
   });
 }

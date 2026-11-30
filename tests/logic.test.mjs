@@ -353,3 +353,31 @@ test("quota/rate-limit errors are detected and slump the agent over its own desk
   assert.deepEqual(spot({ status: "tired" }, 0, 0, lo), [POD_X[0] + SEAT_X[0], WALL_H + 47, "slumpBack"]);
   assert.deepEqual(spot({ status: "tired" }, 3, 0, lo), [POD_X[0] + SEAT_X[1], WALL_H + 3, "slumpFront"]);
 });
+
+import { quotaPacing, recoveryText } from '../mods/office/logic.js';
+test('quota pacing enforces elapsed, proportional and early-exhaustion thresholds', () => {
+  const now = 1800000000000;
+  const pace = (used, elapsed, total = 300) => quotaPacing({ used, minutes: total, resetsAt: now / 1000 + (total - elapsed) * 60, now });
+  assert.equal(pace(50, 45), '依目前速度約 45 分鐘後達上限');
+  assert.equal(pace(50, 4), '');
+  assert.equal(pace(26, 60), ''); // exactly 1.3 times the elapsed share
+  assert.equal(pace(99, 295), ''); // less than ten minutes early
+  assert.equal(pace(0, 45), ''); assert.equal(pace(100, 45), '');
+  assert.equal(pace(50, 301), '');
+  assert.equal(quotaPacing({ used: 50, minutes: NaN, resetsAt: now / 1000, now }), '');
+  assert.match(pace(20, 100, 10080), /分鐘後達上限/);
+});
+test('recovery uses matching provider earliest future reset then status message fallback', () => {
+  const now = new Date(2026, 10, 30, 10, 0).getTime();
+  const usage = { providers: [
+    { id: 'claude', windows: [{ resets_at: (now - 60000) / 1000 }, { resets_at: (now + 7200000) / 1000 }, { resets_at: (now + 3600000) / 1000 }] },
+    { id: 'codex', windows: [{ resets_at: (now + 1800000) / 1000 }] }
+  ] };
+  assert.equal(recoveryText({ app: 'claude-code' }, usage, now), '預計 11:00 恢復');
+  assert.equal(recoveryText({ app: 'codex' }, usage, now), '預計 10:30 恢復');
+  assert.equal(recoveryText({ app: 'agy', status_msg: 'resets in 45 minutes' }, usage, now), '預計 10:45 恢復');
+  assert.equal(recoveryText({ app: 'agy', status_msg: 'resets 1:30 pm' }, usage, now), '預計 13:30 恢復');
+  assert.equal(recoveryText({ app: 'agy', status_msg: 'resets 12am' }, usage, now), '預計 00:00 恢復');
+  assert.equal(recoveryText({ app: 'agy', status_msg: 'resets 77:99' }, usage, now), '');
+  assert.equal(recoveryText({ app: 'agy' }, null, now), '');
+});

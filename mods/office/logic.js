@@ -386,6 +386,30 @@ export function resetsIn(epochSeconds) {
   return `${Math.max(1, Math.round(ms / 60000))} 分鐘後重置`;
 }
 
+// Usage is a percentage; reset timestamps use epoch seconds, now uses milliseconds.
+export function quotaPacing({ used, minutes, resetsAt, now = Date.now() }) {
+  if (![used, minutes, resetsAt, now].every(Number.isFinite) || used <= 0 || used >= 100 || minutes <= 0) return '';
+  const remaining = (resetsAt * 1000 - now) / 60000, elapsed = minutes - remaining;
+  if (remaining <= 0 || elapsed < 5 || elapsed > minutes || used / 100 <= elapsed / minutes * 1.3) return '';
+  const untilFull = elapsed * (100 - used) / used;
+  return remaining - untilFull > 10 ? `依目前速度約 ${Math.max(1, Math.round(untilFull))} 分鐘後達上限` : '';
+}
+
+export function recoveryText(agent, usage, now = Date.now()) {
+  const provider = { 'Claude Code': 'claude', Codex: 'codex', agy: 'agy' }[toolOf(agent)];
+  const times = (usage?.providers ?? []).filter((p) => p.id === provider).flatMap((p) => p.windows ?? [])
+    .map((w) => w.resets_at * 1000).filter((at) => Number.isFinite(at) && at > now);
+  if (times.length) return `預計 ${clockText(new Date(Math.min(...times)))} 恢復`;
+  const msg = agent.status_msg ?? '';
+  const relative = msg.match(/(?:in|約|剩餘)\s*(\d+)\s*(minutes?|mins?|分鐘|hours?|hrs?|小時)/i);
+  if (relative) return `預計 ${clockText(new Date(now + Number(relative[1]) * (/hour|hr|小時/i.test(relative[2]) ? 3600000 : 60000)))} 恢復`;
+  const time = msg.match(/(?:resets?|恢復|重置)[^\d]*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (!time) return '';
+  let h = Number(time[1]), m = Number(time[2] ?? 0);
+  if (time[3]) h = h % 12 + (time[3].toLowerCase() === 'pm' ? 12 : 0);
+  return h < 24 && m < 60 ? `預計 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} 恢復` : '';
+}
+
 // Stacked (desks above, lounge below) or side by side (desks left, lounge right), with the
 // meeting room under the desks while a meeting runs. `pref`: "auto" picks whichever lets the
 // room be drawn bigger in a stage of stageW x stageH pixels. `s` is the scale, at least 0.6.

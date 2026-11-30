@@ -1,15 +1,16 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 
-import { windowName, tokens, resetsIn } from "./logic.js";
+import { quotaPacing, windowName, tokens, resetsIn } from "./logic.js";
 
 // Mounted on Office.prototype; `this` remains the GPUI View instance.
 export const usageView = {
-  gauge(id, label, used, resetsAt, t) {
+  gauge(id, label, used, resetsAt, t, minutes) {
     const u = resetsAt && resetsAt * 1000 <= Date.now() ? 0 : used;
     const rest = Math.max(0, Math.min(100, 100 - Math.round(u)));
     const color = rest <= 15 ? t.blocked : rest <= 40 ? t.working : "#7cc47f";
-    const tip = `剩 ${rest}%（已用 ${Math.round(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
+    const warning = quotaPacing({ used: u, minutes, resetsAt });
+    const tip = warning + (warning ? "，" : "") + `剩 ${rest}%（已用 ${Math.round(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
     const D = 40;
     return v_flex().id(id).gap(3).items_center().flex_none().tooltip(tip)
       .child(div().relative().w(D).h(D)
@@ -17,7 +18,7 @@ export const usageView = {
         .child(div().absolute().top(0).left(0).child(svg(`mods/office/img/ring-${rest}.svg`).size(D).text_color(color)))
         .child(div().absolute().top(0).left(0).w(D).h(D).flex().items_center().justify_center()
           .text_size(11).font_semibold().text_color(t.foreground).child(`${rest}%`)))
-      .child(div().text_size(10.5).text_color(t.muted).child(label));
+      .child(div().text_size(10.5).text_color(t.muted).child(`${warning ? "⚡ " : ""}${label}`));
   },
 
   provider(key, icon, tint, name, gauges, tip, t) {
@@ -44,7 +45,7 @@ export const usageView = {
     const list = u?.providers ?? [];
     const groups = list.map((p) => {
       const figures = p.windows?.length
-        ? p.windows.map((w, i) => this.gauge(`${p.id}-${i}`, w.label ?? windowName(w.minutes), w.used, w.resets_at, t))
+        ? p.windows.map((w, i) => this.gauge(`${p.id}-${i}`, w.label ?? windowName(w.minutes), w.used, w.resets_at, t, w.minutes))
         : p.count
           ? [this.counter(`${p.id}-count`, p.count.value, p.count.label, p.detail, t)]
           : [div().h(40).flex().items_center().text_size(11).text_color(t.dim).child("沒有額度資料")];

@@ -1,136 +1,130 @@
-// Runs an office meeting: the office panel starts it in a background hc terminal with
-//   node meeting.mjs <request.json>
-// request: { id, topic, rounds, participants: [{ address, name, tool }] }
-//
-// Each round, every participant in turn gets a `[會議]` message: read the transcript so far,
-// write a short contribution to a file. The runner waits for its turn to end, adds the file to
-// the transcript, and moves on. At the end one participant writes the summary.
-// Speech files live in the system temp folder (agents in sandboxes can usually write there);
-// the transcript and summary are copied to ~/.config/herdr-app/data/office/meetings/<id>/.
-// Progress goes to ~/.config/herdr-app/data/office/meeting.json for the panel to draw.
-// To stop: create ~/.config/herdr-app/data/office/cancel-<id> (the panel does), or kill this terminal.
-
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, renameSync, copyFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
-import { homedir, tmpdir } from "node:os";
-
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, renameSync, copyFileSync } from 'node:fs';
+import { join, resolve, delimiter } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+export const speechExcerpt = (text) => [...String(text).replace(/[`*_>#\[\]]/g, '').replace(/\s+/g, ' ').trim()].slice(0, 44).join('');
+export function validActions(value, participants) {
+  return Array.isArray(value) ? value.filter((a) => a && participants.includes(a.address) && /^[A-Za-z0-9_-]{1,32}$/.test(a.address)
+    && typeof a.task === 'string' && a.task.trim() && a.task.length <= 3000).map((a) => ({ address: a.address, task: a.task.trim() })) : [];
+}
 function resolveHc() {
-  if (process.env.HC_BIN && existsSync(process.env.HC_BIN)) return process.env.HC_BIN;
-  const names = process.platform === "win32" ? ["hc.exe", "hc.cmd", "hc"] : ["hc"];
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    for (const n of names) if (existsSync(join(dir, n))) return join(dir, n);
+  if (process.env.HC_BIN) return process.env.HC_BIN;
+  for (const dir of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    for (const name of process.platform === 'win32' ? ['hc.exe', 'hc.cmd', 'hc'] : ['hc']) {
+      if (existsSync(join(dir, name))) return join(dir, name);
+    }
   }
-  const home = homedir();
-  const candidates = process.platform === "win32"
-    ? [join(process.env.LOCALAPPDATA || join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe")]
-    : [join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc"];
-  return candidates.find((p) => existsSync(p)) ?? "hc";
+  return process.platform === 'win32'
+    ? join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Programs', 'herdr-core', 'hc.exe') : 'hc';
 }
-
-const HC_BIN = resolveHc();
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-const req = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const DATA = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office");
-const WORK = join(tmpdir(), "herdr-office", "meetings", req.id);
-const KEEP = join(DATA, "meetings", req.id);
-const TRANSCRIPT = join(WORK, "transcript.md");
-const STATE = join(DATA, "meeting.json");
-mkdirSync(WORK, { recursive: true });
-mkdirSync(KEEP, { recursive: true });
-
-const who = (p) => (p.name ? `${p.name}（${p.tool}）` : `${p.tool} ${p.address}`);
-const roster = req.participants.map(who).join("、");
-const state = {
-  id: req.id, topic: req.topic, rounds: req.rounds, participants: req.participants.map((p) => p.address),
-  runner: process.env.HC_TERMINAL_ID ?? null, round: 0, speaker: null, status: "running",
-  started_at: Date.now(), dir: KEEP,
-};
-
-function save(extra = {}) {
-  Object.assign(state, extra, { updated_at: Date.now() });
-  writeFileSync(`${STATE}.tmp`, JSON.stringify(state));
-  renameSync(`${STATE}.tmp`, STATE);
-}
-
-const hc = (args, timeoutS = 60) => execFileSync(HC_BIN, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: timeoutS * 1000 });
-function info(address) {
-  try { return JSON.parse(hc(["get", address, "--json"])); } catch { return null; }
-}
-function status(address) {
-  const t = info(address);
-  return t?.state === "live" ? (t.status?.state ?? t.status ?? "unknown") : "gone";
-}
-const cancelled = () => existsSync(join(DATA, `cancel-${req.id}`));
-
-// Ask one participant for one piece of writing, wait for it, return the text (or null).
-// Sends without `--wait` first so we can nudge an extra Enter if the TUI folded a large paste
-// (`[Pasted Content N chars]`) and swallowed the trailing Enter of `hc send`.
-function ask(p, file, text) {
-  rmSync(file, { force: true });
-  const before = info(p.address);
-  const st = before?.state === "live" ? (before.status?.state ?? before.status ?? "unknown") : "gone";
-  if (st === "gone" || st === "blocked") return { text: null, why: st === "gone" ? "已經離開" : "正在等人回覆，跳過" };
-  const beforeTurn = before?.turn ?? 0;
-  try { hc(["send", p.address, text], 30); } catch { /* checked below */ }
-  if (st === "idle" || st === "done") {
-    let nudged = false;
-    for (let i = 0; i < 4; i++) {
-      sleepSync(250);
-      const after = info(p.address);
-      const cur = after?.status?.state ?? after?.status ?? null;
-      if (cur === "working" || cur === "blocked" || (after?.turn ?? 0) > beforeTurn) break;
-      if (i === 1 && !nudged) {
-        try { hc(["keys", p.address, "enter"], 15); } catch { /* best effort */ }
-        nudged = true;
+export async function runMeeting(req, options = {}) {
+  if (!/^[\w-]+$/.test(req.id) || !req.participants?.length || !Number.isInteger(req.rounds) || req.rounds < 1
+    || req.participants.some((p) => !/^[\w-]{1,32}$/.test(p.address))
+    || new Set(req.participants.map((p) => p.address)).size !== req.participants.length) throw new Error('Invalid meeting request');
+  const call = promisify(execFile);
+  const binary = resolveHc();
+  const hc = options.hc ?? (async (args) => (await call(binary, args, { encoding: 'utf8', windowsHide: true, timeout: 30000 })).stdout);
+  const sleep = options.sleep ?? ((ms) => new Promise((ok) => setTimeout(ok, ms)));
+  const DATA = join(options.home ?? process.env.HERDR_APP_HOME ?? join(homedir(), '.config', 'herdr-app'), 'data', 'office');
+  const WORK = join(options.tmp ?? tmpdir(), 'herdr-office', 'meetings', req.id), KEEP = join(DATA, 'meetings', req.id);
+  const transcript = join(WORK, 'transcript.md'), stateFile = join(DATA, 'meeting.json');
+  mkdirSync(WORK, { recursive: true }); mkdirSync(KEEP, { recursive: true });
+  const who = (p) => p.name ? `${p.name}（${p.tool}）` : `${p.tool} ${p.address}`;
+  const state = { id: req.id, topic: req.topic, rounds: req.rounds, participants: req.participants.map((p) => p.address),
+    runner: process.env.HC_TERMINAL_ID ?? null, round: 0, speaker: null, speakers: [], actions: [], summary: '', status: 'running', started_at: Date.now(), dir: KEEP };
+  const save = (extra = {}) => {
+    Object.assign(state, extra, { updated_at: Date.now() });
+    writeFileSync(`${stateFile}.tmp`, JSON.stringify(state)); renameSync(`${stateFile}.tmp`, stateFile);
+  };
+  const cancelled = () => existsSync(join(DATA, `cancel-${req.id}`));
+  const info = async (address) => { try { return JSON.parse(await hc(['get', address, '--json'])); } catch { return null; } };
+  const status = (t) => t?.state === 'live' ? (t.status?.state ?? t.status ?? 'unknown') : 'gone';
+  async function ask(p, file, message) {
+    rmSync(file, { force: true });
+    const before = await info(p.address), st = status(before);
+    if (cancelled() || ['gone', 'blocked', 'error', 'tired'].includes(st)) {
+      save({ speakers: state.speakers.filter((a) => a !== p.address) }); return { why: '無法發言，跳過' };
+    }
+    try { await hc(['send', p.address, message]); }
+    catch { save({ speakers: state.speakers.filter((a) => a !== p.address) }); return { why: '訊息發送失敗' }; }
+    if (['idle', 'done'].includes(st)) {
+      for (let k = 0; k < 4; k++) {
+        await sleep(400);
+        const after = await info(p.address);
+        const cur = status(after);
+        if (cur === 'working' || cur === 'blocked') break;
+        let pasted = false;
+        try { pasted = /\[Pasted (?:Content|text)\b/i.test(String(await hc(['read', p.address])).split('\n').slice(-15).join('\n')); } catch { /* optional */ }
+        if (!pasted && (after?.turn ?? 0) > (before?.turn ?? 0)) break;
+        if (pasted || k === 0) {
+          try { await hc(['keys', p.address, 'enter']); } catch { /* still check for speech */ }
+          if (!pasted) break;
+        }
       }
     }
-  }
-  // Wait up to ~20 minutes while it keeps working.
-  for (let i = 0; i < 4 && !existsSync(file) && !cancelled(); i++) {
-    const now = status(p.address);
-    if (now !== "working") break;
-    try { hc(["wait", "--timeout", "300", p.address], 330); } catch { /* check again */ }
-  }
-  if (existsSync(file)) return { text: readFileSync(file, "utf8").trim() };
-  return { text: null, why: status(p.address) === "blocked" ? "卡在等人回覆" : "沒有寫出發言" };
-}
-
-writeFileSync(TRANSCRIPT, `# 會議：${req.topic}\n\n參加者：${roster}\n\n`);
-save();
-
-try {
-  for (let r = 1; r <= req.rounds && !cancelled(); r++) {
-    for (const p of req.participants) {
-      if (cancelled()) break;
-      save({ round: r, speaker: p.address });
-      const file = join(WORK, `r${r}-${p.address}.md`);
-      const msg = `[會議] 題目：${req.topic} ｜ 參加者：${roster} ｜ 第 ${r}/${req.rounds} 輪，輪到你（${who(p)}）發言。`
-        + ` 1. 先讀目前的會議紀錄：${TRANSCRIPT}`
-        + ` 2. 針對題目和前面其他人的意見寫下你的看法，150 字以內，可以同意、反對或補充，用繁體中文。`
-        + ` 3. 把發言直接寫進這個檔案：${file}`
-        + ` 寫完就停下來：不要改任何程式碼、不要做其他事、也不用回覆訊息。`;
-      const out = ask(p, file, msg);
-      appendFileSync(TRANSCRIPT, `## ${who(p)} · 第 ${r} 輪\n\n${out.text ?? `（${out.why}）`}\n\n`);
+    for (let i = 0; i < (options.maxPolls ?? 2400) && !cancelled(); i++) {
+      if (existsSync(file)) {
+        const text = readFileSync(file, 'utf8').trim();
+        if (text) {
+          save({ last_speech: { speaker: p.address, text: speechExcerpt(text), at: Date.now() }, speakers: state.speakers.filter((a) => a !== p.address) });
+          return { text };
+        }
+      }
+      const st = status(await info(p.address));
+      if (['gone', 'blocked', 'error', 'tired'].includes(st) || (i > 3 && st !== 'working')) break;
+      await sleep(500);
     }
+    save({ speakers: state.speakers.filter((a) => a !== p.address) });
+    return { why: cancelled() ? '會議已停止' : '沒有寫出發言' };
   }
-  if (!cancelled()) {
-    const lead = req.participants.find((p) => p.tool === "Claude Code" && status(p.address) !== "gone") ?? req.participants[0];
-    save({ status: "summarizing", speaker: lead.address });
-    const file = join(WORK, "summary.md");
-    const msg = `[會議] 會議結束，請你（${who(lead)}）整理結論。 1. 讀完整的會議紀錄：${TRANSCRIPT}`
-      + ` 2. 用繁體中文寫出：結論、大家的共識、還有分歧的地方、建議的下一步，300 字以內。`
-      + ` 3. 寫進這個檔案：${file}`
-      + ` 寫完就停下來：不要改任何程式碼、不要做其他事、也不用回覆訊息。`;
-    const out = ask(lead, file, msg);
-    appendFileSync(TRANSCRIPT, `# 結論（${who(lead)} 整理）\n\n${out.text ?? `（${out.why}）`}\n`);
-    if (out.text) writeFileSync(join(KEEP, "summary.md"), `# 會議結論：${req.topic}\n\n${out.text}\n`);
+  writeFileSync(transcript, `# 會議：${req.topic}\n\n參加者：${req.participants.map(who).join('、')}\n\n`); save();
+  try {
+    for (let r = 1; r <= req.rounds && !cancelled(); r++) {
+      const active = [];
+      for (const p of req.participants) if (!['gone', 'blocked', 'error', 'tired'].includes(status(await info(p.address)))) active.push(p);
+      const speak = async (p) => {
+        if (r !== 1) save({ round: r, speaker: p.address, speakers: [] });
+        const file = join(WORK, `r${r}-${p.address}.md`);
+        return ask(p, file, `[會議] 題目：${req.topic}，參加者：${req.participants.map(who).join('、')}，第 ${r}/${req.rounds} 輪。`
+          + (r === 1 ? '請獨立思考，不要讀其他人的發言。' : `先讀完整紀錄 ${transcript}，針對其他人的意見交叉回應。`)
+          + ` 用繁體中文寫下 150 字以內看法到：${file}。寫完就停下來：不要改任何程式碼、不要做其他事，也不用回覆訊息。`)
+          .catch(() => { save({ speakers: state.speakers.filter((a) => a !== p.address) }); return { why: '發言讀取失敗' }; });
+      };
+      const append = (p, out) => appendFileSync(transcript, `## ${who(p)} · 第 ${r} 輪\n\n${out.text ?? `（${out.why}）`}\n\n`);
+      if (r === 1) {
+        save({ round: 1, speaker: null, speakers: active.map((p) => p.address) });
+        const results = await Promise.all(active.map(speak));
+        active.forEach((p, i) => append(p, results[i]));
+      } else for (const p of active) { if (cancelled()) break; append(p, await speak(p)); }
+    }
+    if (!cancelled()) {
+      const active = [];
+      for (const p of req.participants) if (!['gone', 'blocked', 'error', 'tired'].includes(status(await info(p.address)))) active.push(p);
+      const lead = active.find((p) => p.tool === 'Claude Code') ?? active[0];
+      if (lead) {
+        save({ status: 'summarizing', speaker: lead.address, speakers: [] });
+        const file = join(WORK, 'summary.md'), actionsFile = join(WORK, 'actions.json');
+        rmSync(actionsFile, { force: true });
+        const out = await ask(lead, file, `[會議] 請讀完整紀錄 ${transcript}，整理結論、共識、分歧及下一步，繁體中文 300 字內。`
+          + `先將具體待辦寫入 ${actionsFile}，JSON 陣列 [{"address":"參加者 address","task":"具體任務"}]，合法 address：${state.participants.join('、')}，沒有待辦就寫 []。再將結論寫入：${file}。寫完停下來，不要改程式碼或做其他事。`);
+        let actions = [];
+        try { actions = validActions(JSON.parse(readFileSync(actionsFile, 'utf8')), state.participants); } catch { /* malformed or absent actions */ }
+        writeFileSync(join(KEEP, 'actions.json'), JSON.stringify(actions));
+        if (out.text) writeFileSync(join(KEEP, 'summary.md'), out.text);
+        save({ actions, summary: out.text ?? '' });
+        appendFileSync(transcript, `# 結論\n\n${out.text ?? out.why}\n`);
+      }
+    }
+    copyFileSync(transcript, join(KEEP, 'transcript.md'));
+    save({ status: cancelled() ? 'cancelled' : 'done', speaker: null, speakers: [], finished_at: Date.now() });
+  } catch (e) {
+    copyFileSync(transcript, join(KEEP, 'transcript.md'));
+    save({ status: 'error', speaker: null, speakers: [], error: String(e.message ?? e).slice(0, 300), finished_at: Date.now() });
   }
-  copyFileSync(TRANSCRIPT, join(KEEP, "transcript.md"));
-  save({ status: cancelled() ? "cancelled" : "done", speaker: null, finished_at: Date.now() });
-} catch (e) {
-  try { copyFileSync(TRANSCRIPT, join(KEEP, "transcript.md")); } catch { /* nothing to keep */ }
-  save({ status: "error", speaker: null, error: String(e.message ?? e).slice(0, 300), finished_at: Date.now() });
+  return state;
+}
+if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) {
+  await runMeeting(JSON.parse(readFileSync(process.argv[2], 'utf8')));
 }

@@ -75,6 +75,7 @@ test("reads every tool in use from a fake home", () => {
     assert.deepEqual(by.codex.windows.map((w) => [w.used, w.minutes]), [[72, 10080]]);
 
     assert.deepEqual(by.claude.windows.map((w) => [w.label, w.used]), [["5 小時", 21], ["每週", 40]]);
+    assert.deepEqual(by.claude.windows.map((w) => w.minutes), [300, 10080]);
     assert.equal(u.claude.today.replies, 2);
     assert.equal(u.claude.today.output, 25);
 

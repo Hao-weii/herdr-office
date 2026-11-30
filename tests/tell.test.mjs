@@ -14,10 +14,30 @@ test("deliver nudges Enter when an idle TUI folds a paste and swallows hc send's
   };
   const nudged = deliver("t1w", "long pasted spec", fakeHc, () => {});
   assert.equal(nudged, true);
-  assert.deepEqual(calls.filter((c) => c[0] !== "get"), [
+  assert.deepEqual(calls.filter((c) => c[0] !== "get" && c[0] !== "read"), [
     ["send", "t1w", "long pasted spec"],
     ["keys", "t1w", "enter"],
   ]);
+});
+
+test("deliver nudges Enter even when startup bumps turn 0 -> 1 if [Pasted Content] remains on screen", () => {
+  const calls = [];
+  let state = "idle", turn = 0, pasted = true;
+  const fakeHc = (args) => {
+    calls.push(args);
+    if (args[0] === "get") return JSON.stringify({ state: "live", foreground: { name: "node.exe" }, status: { app: "codex", state }, turn });
+    if (args[0] === "send") { turn = 1; return ""; } // startup turn 0 -> 1 race while still idle
+    if (args[0] === "read") return pasted ? "\n› [Pasted Content 2067 chars]\n" : "";
+    if (args[0] === "keys" && args[2] === "enter") { pasted = false; state = "working"; return ""; }
+    return "";
+  };
+  assert.equal(deliver("t1x", "batch 4 spec", fakeHc, () => {}), true);
+  assert.deepEqual(calls.filter((c) => c[0] === "keys"), [["keys", "t1x", "enter"]]);
+});
+
+test("deliver refuses to paste agent messages into an exited raw shell", () => {
+  const fakeHc = () => JSON.stringify({ state: "live", foreground: { name: "powershell.exe" }, status: { app: "codex", state: "working" }, turn: 3 });
+  assert.throws(() => deliver("t1w", "spec", fakeHc, () => {}), /exited back to its shell/);
 });
 
 test("deliver does not send an extra Enter when hc send starts the turn right away", () => {

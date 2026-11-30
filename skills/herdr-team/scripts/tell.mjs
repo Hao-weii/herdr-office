@@ -38,13 +38,20 @@ const HC_BIN = resolveHc();
 const hc = (args) => execFileSync(HC_BIN, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+const PASTED_CHIP = /\[Pasted (?:Content|text)\b/i;
+const BARE_SHELL = /^(?:powershell|pwsh|cmd|bash|zsh|sh|fish|nu)(?:\.exe)?$/i;
+
 // Sends text to a terminal and ensures the turn actually starts. Modern agent TUIs (Codex CLI,
 // Claude Code, agy) fold large bracketed pastes into `[Pasted Content N chars]` and can swallow
-// the immediate trailing Enter sent by `hc send`; if an idle/done agent has not started working
-// or advanced its turn shortly after `hc send`, press Enter once to submit the pasted prompt.
+// the immediate trailing Enter sent by `hc send`; newly booted terminals can also bump `turn`
+// from 0 -> 1 while still sitting idle with `[Pasted Content ...]` in the prompt box.
 export function deliver(address, text, runHc = hc, pause = sleepSync) {
   let before = null;
   try { before = JSON.parse(runHc(["get", address, "--json"])); } catch { /* fall through */ }
+  const fg = before?.foreground?.name ?? "";
+  if (fg && BARE_SHELL.test(fg)) {
+    throw new Error(`${address} has exited back to its shell (${fg}); start or resume the agent first`);
+  }
   const beforeState = before?.status?.state ?? before?.status ?? null;
   const wasResting = beforeState === "idle" || beforeState === "done";
   const beforeTurn = before?.turn ?? 0;
@@ -53,13 +60,19 @@ export function deliver(address, text, runHc = hc, pause = sleepSync) {
   if (!wasResting) return false;
 
   let nudged = false;
-  for (let i = 0; i < 4; i++) {
-    pause(250);
+  for (let i = 0; i < 6; i++) {
+    pause(350);
     let after = null;
     try { after = JSON.parse(runHc(["get", address, "--json"])); } catch { break; }
     const state = after?.status?.state ?? after?.status ?? null;
-    if (state === "working" || state === "blocked" || (after?.turn ?? 0) > beforeTurn) return nudged;
-    if (i === 1 && !nudged) {
+    if (state === "working" || state === "blocked") return nudged;
+    let pasted = false;
+    try {
+      const screen = String(runHc(["read", address]) ?? "");
+      pasted = PASTED_CHIP.test(screen.split("\n").slice(-15).join("\n"));
+    } catch { /* optional screen check */ }
+    if (!pasted && (after?.turn ?? 0) > beforeTurn) return nudged;
+    if (pasted || (i === 1 && !nudged)) {
       runHc(["keys", address, "enter"]);
       nudged = true;
     }

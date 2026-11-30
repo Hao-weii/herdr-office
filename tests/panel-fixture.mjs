@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 
-let props = {}, checking = true, now = 10000, historySource = null, liveAgents = [];
+let props = {}, checking = true, now = 10000, historySource = null, liveAgents = [], liveTerminals = [];
+const notifications = [];
 const store = {}, writes = [], after = [], every = [], ids = new Set(), jobs = [], nodes = new Map(), actions = [], text = [];
 const context = createContext({ console, setTimeout, Date: class extends Date { static now() { return now; } } });
 function element() {
@@ -25,9 +26,9 @@ const api = {
   "gpui-kit": { View: class {}, div: element, image: element, svg: element },
   "gpui-base": { v_flex: element, h_flex: element, InputState: { new: input }, Input: { new: element } },
   "herdr": {
-    agents: () => liveAgents, terminals: () => [], spaces: () => [], panes: () => [], knownAgents: async () => [],
+    agents: () => liveAgents, terminals: () => liveTerminals, spaces: () => [], panes: () => [], knownAgents: async () => [],
     theme: () => new Proxy({}, { get: () => "#888888" }), props: () => props,
-    run: (...args) => actions.push(args), openOverlay() {}, closeOverlay: (id) => actions.push(["close", id]), notify() {},
+    run: (...args) => actions.push(args), openOverlay() {}, closeOverlay: (id) => actions.push(["close", id]), notify: (value) => notifications.push(value),
     exec: async () => ({ stdout: "{}", code: 0 }), hc: async () => ({ stdout: "{}", code: 0 }),
     home: () => "C:/Users/test", appHome: () => "C:/Users/test/.config/herdr-app", checking: () => checking,
     shared: (key) => store[key], setShared: (key, value) => { store[key] = value; writes.push(key); },
@@ -61,9 +62,10 @@ function render(role) {
   return view;
 }
 for (const role of [{}, { talkHistory: true }, { scene: "courtyard" }, { rename: "t1" }, { settings: true }, { meetingSetup: true },
+  { meetingMinutes: { id: 'meeting', topic: '測試', participants: ['t1'], summary: '結論', actions: [{ address: 't1', task: '待辦' }] } },
   { menu: "t1", status: "working" }, { seatMenu: true, seat: { name: "test", space: "s" } },
   { dispatch: "t1", status: "idle", who: "test" }, { startTask: true, seat: { name: "test" } }, { confirm: "kill", who: "test" }]) render(role);
-for (const id of ["office-usage", "office-history", "office-talk-history", "office-settings", "office-rename", "office-menu", "office-meeting-setup", "office-send", "office-confirm"]) assert.ok(ids.has(id), id);
+for (const id of ["office-usage", "office-history", "office-talk-history", "office-settings", "office-rename", "office-menu", "office-meeting-setup", "office-send", "office-confirm", "meeting-minutes", "minutes-dispatch", "minutes-file", "minutes-action-0"]) assert.ok(ids.has(id), id);
 
 jobs.length = 0;
 historySource = Array.from({ length: 40 }, (_, at) => JSON.stringify({ at, from: "you", to: "t1", text: `message ${at}` })).join("\n") + "\n{partial";
@@ -113,6 +115,18 @@ now += 600;
 after.shift().fn(cx);
 assert.equal(store["office.reserved"].length, 0);
 assert.equal(after.length, 0);
+
+// Recovering quota-limited agents notify once; startup and removal do not notify.
+jobs.length = 0;
+liveAgents = [{ address: 't1', app: 'codex', status: 'blocked' }];
+liveTerminals = [{ address: 't1', status: 'error', report: { msg: 'quota limit resets 11:30' } }];
+view.poll(cx); await jobs.shift()(cx);
+assert.equal(notifications.length, 0);
+liveTerminals = []; liveAgents[0].status = 'working';
+view.poll(cx); await jobs.shift()(cx);
+assert.equal(notifications.length, 1); assert.equal(notifications[0].title, 'Agent 恢復精神');
+view.poll(cx); await jobs.shift()(cx);
+assert.equal(notifications.length, 1);
 const saved = writes.length;
 view.saveSeats();
 view.scheduleTick(cx);

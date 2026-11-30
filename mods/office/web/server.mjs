@@ -17,6 +17,8 @@ import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory } from "../logic.js";
 import { createBinResolver, executableCandidates } from "../bins.js";
+import { discoverSubagents } from "../subagents.mjs";
+import { openFileCommand } from "../logic.js";
 import { createOfficeActions } from "./actions.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -111,30 +113,6 @@ function refreshUsage() {
     .finally(() => { usageRunning = false; });
 }
 
-const doneMeta = new Set();
-
-// Claude Code's own subagents still running, per agent (as main.js polls them).
-async function claudeSubs(agents) {
-  const map = await readJson(join(DATA, "claude-sessions.json"), {});
-  const subs = {};
-  for (const a of agents) {
-    const e = map[a.address];
-    if (!e?.transcript || (a.status !== "working" && a.status !== "blocked")) continue;
-    const dir = e.transcript.replace(/\.jsonl$/, "") + "/subagents";
-    let files = [];
-    try { files = (await readdir(dir)).filter((f) => f.endsWith(".meta.json")); } catch { continue; }
-    for (const f of files) {
-      const path = `${dir}/${f}`;
-      if (doneMeta.has(path)) continue;
-      const meta = await readJson(path, null);
-      if (!meta) continue;
-      if (meta.finished) { doneMeta.add(path); continue; }
-      (subs[a.address] ??= []).push({ id: f.replace(/\.meta\.json$/, ""), kind: "claude", type: meta.agentType ?? "subagent", text: meta.description ?? "", status: "working" });
-    }
-  }
-  return subs;
-}
-
 async function collect() {
   const shared = await readJson(join(HOME, "shared.json"), {});
   // The panel's look, and its seat map (one per office size) so both show the same seats.
@@ -176,8 +154,9 @@ async function collect() {
         const status = statusOf(t.status, g);
         agents.push({
           address: t.terminal,
+          cwd: g?.cwd ?? space.folder,
           status,
-          status_msg: status === "tired" ? (g?.status?.msg ?? "") : "",
+          status_msg: status === "tired" ? (g?.report?.msg ?? g?.status?.msg ?? "") : "",
           app: t.app,
           program: { name: TOOL_NAMES[t.app] ?? t.app },
           title: g?.title ?? null,
@@ -197,7 +176,7 @@ async function collect() {
   for (const g of Object.values(info)) if (g.labels?.["office.name"]) names[g.address] = g.labels["office.name"];
 
   // Subagents: Claude Code's own, and agents started with `hc run` (terminals with a parent).
-  const interns = await claudeSubs(agents).catch(() => ({}));
+  const interns = await discoverSubagents({ agents, sessionMap: await readJson(join(DATA, "claude-sessions.json"), {}) }).catch(() => ({}));
   for (const g of Object.values(info)) {
     if (!g.parent || g.state !== "live" || !g.status || !known.has(g.parent)) continue;
     const app = g.status.app ?? g.agent;
@@ -304,6 +283,13 @@ const writeTalk = createTalkWriter(DATA);
 
 const officeAction = createOfficeActions({ hc: runHc, herdr: runHerdrApp, readState: state,
   knownAgents: async () => discoverKnownAgents(), updateShared, writeTalk,
+  openMinutes: async (meeting) => {
+    const platform = { win32: "windows", darwin: "macos" }[process.platform] ?? "linux";
+    const directory = join(DATA, "meetings", meeting.id);
+    if (!/^[\w-]+$/.test(meeting.id)) throw new Error("Invalid meeting id");
+    const [cmd, args] = openFileCommand(platform, directory, "transcript.md");
+    await run(cmd, args);
+  },
   invalidate: (terminal) => { terminalCache.entries.delete(terminal); last = null; } });
 
 function serve() {

@@ -13,6 +13,12 @@ function browser({ EventSource } = {}) {
       this.html = html;
       this.children = [];
       for (const [, id] of html.matchAll(/<div id="([^"]+)"/g)) ids.set(id, new Element());
+      for (const [, id] of html.matchAll(/<button[^>]*id="([^"]+)"/g)) ids.set(id, new Element());
+      this.controls = new Map();
+      for (const key of ['data-send', 'data-file', 'data-close', 'role=status']) if (html.includes(key.replace('=', '="'))) this.controls.set(`[${key}]`, new Element());
+      // Boolean data attributes and quoted role attributes.
+      for (const key of ['data-send', 'data-file', 'data-close']) if (html.includes(key)) this.controls.set(`[${key}]`, new Element());
+      this.inputs = [...html.matchAll(/<input type="checkbox" value="(\d+)" checked>/g)].map(([, value]) => ({ value, checked: true, disabled: false }));
     }
     get innerHTML() { return this.html ?? ""; }
     get firstChild() { return this.html || this.children[0]; }
@@ -25,16 +31,20 @@ function browser({ EventSource } = {}) {
     remove() { this.parent.children = this.parent.children.filter((el) => el !== this); }
     addEventListener(event, handler) { this.events[event] = handler; }
     querySelector(selector) {
+      if (this.controls?.has(selector)) return this.controls.get(selector);
       const id = selector.match(/data-id=["'](.*)["']/)?.[1];
       return this.children.find((el) => el.dataset.id === id) ?? null;
     }
+    querySelectorAll(selector) { return selector === 'input:checked' ? this.inputs.filter((x) => x.checked) : []; }
+    append(el) { this.appendChild(el); if (el.id) ids.set(el.id, el); }
   }
   for (const [, id] of readFileSync(new URL("../mods/office/web/index.html", import.meta.url), "utf8").matchAll(/id="([^"]+)"/g)) ids.set(id, new Element());
   const doc = { activeElement: null, getElementById: (id) => ids.get(id), createElement: () => new Element(), querySelector: () => ({ content: "fixture-token" }), addEventListener: (event, fn) => { documentEvents[event] = fn; } };
+  doc.body = new Element();
   let now = 100000;
   class Clock extends Date { static now() { return now; } }
   const context = createContext({
-    ...logic, Date: Clock, console, CSS: { escape: (s) => s },
+    ...logic, meetingOn: (m) => logic.meetingOn(m && { ...m, updated_at: Date.now() - (now - m.updated_at) }), quotaPacing: (args) => logic.quotaPacing({ ...args, now }), recoveryText: (a, usage) => logic.recoveryText(a, usage, now), Date: Clock, console, CSS: { escape: (s) => s },
     document: doc, window: { innerWidth: 1024, innerHeight: 800 },
     ResizeObserver: class { observe() {} }, EventSource,
     setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
@@ -42,7 +52,7 @@ function browser({ EventSource } = {}) {
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (url === "/api/state") throw new TypeError("poll disabled in fixture");
-      return { ok: true, json: async () => url === "/api/known-agents" ? [{ key: "codex", name: "Codex", run: ["codex"] }] : ({ watered: { "28,52": now } }) };
+      return { ok: true, json: async () => url === "/api/known-agents" ? [{ key: "codex", name: "Codex", run: ["codex"] }] : url === '/api/dispatch-minutes' ? { sent: [0], failed: [] } : ({ watered: { "28,52": now } }) };
     },
   });
   const source = readFileSync(new URL("../mods/office/web/app.js", import.meta.url), "utf8").replace(/import\s*\{[\s\S]*?\}\s*from "\/logic.js";/, "");
@@ -181,4 +191,26 @@ test("desktop courtyard follows trips, tabs, roster, focus and watering", async 
   b.run("render(); goTo('t1');");
   assert.equal(b.run("showCourtyard"), false);
   assert.match(b.ids.get("floor").innerHTML, /door-open.svg/);
+});
+
+test('desktop renders parallel thinking, speech bubble, pacing and recovery and dispatches selected minutes', async () => {
+  const b = browser();
+  b.run(`data = { agents: [{address:'t1', app:'codex', status:'working', space:'s', space_name:'Test', seq:1}], spaces:[], names:{t1:'小明'}, talks:[], interns:{}, watered:{}, usage:{providers:[{id:'codex',name:'Codex',windows:[{minutes:300,used:50,resets_at:Date.now()/1000+255*60}]}]}, meeting:{id:'m1',topic:'題目',participants:['t1'],round:1,rounds:2,status:'running',updated_at:Date.now(),speakers:['t1'],last_speech:{speaker:'t1',text:'<unsafe>剛發言',at:Date.now()},summary:'<unsafe>結論',actions:[{address:'t1',task:'驗證功能'}]}}; render();`);
+  assert.match(b.ids.get('usage').innerHTML, /⚡/);
+  assert.match(b.ids.get('usage').innerHTML, /45 分鐘後達上限/);
+  assert.ok(b.run(`document.getElementById('actors').children.some(x=>x.innerHTML.includes('思考中'))`));
+  assert.match(b.ids.get('labels').innerHTML, /&lt;unsafe&gt;剛發言/);
+  assert.equal((b.ids.get('labels').innerHTML.match(/剛發言/g) ?? []).length, 1);
+  b.run(`data.meeting.status='done'; renderHeader(data.agents);`);
+  b.ids.get('minutes-button').onclick();
+  const dialog = b.ids.get('minutes-dialog');
+  assert.equal(dialog.open, true); assert.match(dialog.innerHTML, /&lt;unsafe&gt;結論/);
+  await dialog.querySelector('[data-send]').onclick({ target: dialog.querySelector('[data-send]') });
+  const request = b.requests.find((r) => r.url === '/api/dispatch-minutes');
+  assert.deepEqual(JSON.parse(request.options.body), { id:'m1', indices:[0] });
+  assert.equal(dialog.inputs[0].checked, false); assert.equal(dialog.inputs[0].disabled, true);
+  await dialog.querySelector('[data-file]').onclick();
+  assert.ok(b.requests.some((r) => r.url === '/api/open-minutes'));
+  b.run(`data.agents[0].status='tired'; data.meeting=null; render();`);
+  assert.ok(b.run(`document.getElementById('actors').children.some(x=>x.innerHTML.includes('恢復'))`));
 });

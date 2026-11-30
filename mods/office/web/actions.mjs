@@ -14,9 +14,31 @@ export async function dispatchText(terminal, text, hc, pause = (ms) => new Promi
   if (["idle", "done"].includes(state) && (after.turn ?? 0) <= (before.turn ?? 0)) await hc(["keys", terminal, "enter"]);
 }
 
-export function createOfficeActions({ hc, herdr, readState, knownAgents, updateShared, writeTalk, invalidate, pause }) {
+export function createOfficeActions({ hc, herdr, readState, knownAgents, updateShared, writeTalk, invalidate, pause, openMinutes }) {
   return async (action, body) => {
     if (!body || typeof body !== "object" || Array.isArray(body)) fail("bad body");
+    if (action === "open-minutes" || action === "dispatch-minutes") {
+      const state = await readState(), m = state.meeting;
+      if (state.demo) fail("預覽模式不會操作真的 Agent", 409);
+      if (!m || body.id !== m.id) fail("會議已更新，請重新開啟紀錄", 409);
+      if (action === "open-minutes") { await openMinutes(m); return { ok: true }; }
+      if (!Array.isArray(body.indices) || body.indices.some((i) => !Number.isInteger(i) || !m.actions?.[i])) fail("bad actions");
+      const sent = [], failed = [];
+      for (const i of new Set(body.indices)) {
+        const a = m.actions[i];
+        try {
+          if (!addressOK(a.address) || !m.participants.includes(a.address) || typeof a.task !== 'string' || !a.task.trim() || a.task.length > 3000) fail('bad action');
+          const target = state.agents.find((x) => x.address === a.address);
+          if (!target || ['blocked', 'tired'].includes(target.status)) fail('Agent 無法接收派工');
+          const live = JSON.parse(await hc(['get', a.address, '--json']));
+          if (live.state !== 'live' || ['blocked', 'error'].includes(live.status?.state ?? live.status)) fail('Agent 無法接收派工');
+          await dispatchText(a.address, a.task, hc, pause);
+          await writeTalk({ at: Date.now(), from: 'you', to: a.address, text: a.task.slice(0, 120) });
+          sent.push(i); invalidate(a.address);
+        } catch (e) { failed.push({ index: i, error: e.message }); }
+      }
+      return { ok: failed.length === 0, sent, failed };
+    }
     if (!["focus", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent"].includes(action)) fail("not found", 404);
     const terminal = body.terminal;
     if (action !== "start-agent" && !addressOK(terminal)) fail("bad terminal");

@@ -24,7 +24,7 @@ import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
   STATUS, ORDER, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
-  nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
+  recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
 import { statusColor, styleOf, layoutOf, phaseNow, whoIs, startAgent, runNode } from "./view-support.js";
 import { overlays } from "./overlays.js";
@@ -46,6 +46,7 @@ export default class Office extends View {
     if (props()?.talkHistory) return this.initTalkHistory(cx);
     if (props()?.rename) return this.initRename(cx);
     if (props()?.settings) return;
+    if (props()?.meetingMinutes) return this.initMeetingMinutes(cx);
     if (props()?.meetingSetup) return this.initMeetingSetup(cx);
     if (props()?.menu || props()?.seatMenu) return this.initMenu(cx);
     if (props()?.dispatch || props()?.startTask) return this.initSend(cx);
@@ -81,7 +82,7 @@ export default class Office extends View {
     const byAddr = Object.fromEntries(terminals().map((t) => [t.address, t]));
     return agents().map((a) => {
       const term = byAddr[a.address];
-      return isQuotaError(term) ? { ...a, status: "tired", status_msg: term.report?.msg ?? "" } : a;
+      return isQuotaError(term) ? { ...a, status: "tired", status_msg: term.report?.msg ?? term.status?.msg ?? "" } : a;
     });
   }
 
@@ -155,6 +156,9 @@ export default class Office extends View {
     cx.spawn(async (cx) => {
       const base = `${appHome()}/data/office`;
       let changed = false;
+      const current = this.people();
+      if (!this.demo) for (const a of current) if (this.tiredBefore?.has(a.address) && a.status !== "tired") notify({ title: "Agent 恢復精神", body: a.address + " 已恢復，可以繼續工作", level: "info" });
+      this.tiredBefore = new Set(current.filter((a) => a.status === "tired").map((a) => a.address));
       // A file named `demo` in the data folder swaps in the made-up office, for previews.
       try {
         const text = await readTextFile(`${base}/demo`);
@@ -194,7 +198,7 @@ export default class Office extends View {
       try {
         const text = await readTextFile(`${base}/meeting.json`);
         const m = text ? JSON.parse(text) : null;
-        const sig = m ? `${m.id}|${m.status}|${m.round}|${m.speaker}` : "";
+        const sig = JSON.stringify(m);
         if (sig !== this.meetSig) {
           if (meetingOn(this.meeting) && m && !meetingOn(m) && m.id === this.meeting.id) {
             notify({ title: m.status === "done" ? "會議結束" : "會議停止", body: `${m.topic}：紀錄在 ${m.dir}`, level: "info" });
@@ -202,28 +206,23 @@ export default class Office extends View {
           this.meetSig = sig; this.meeting = m; changed = true;
         }
       } catch { /* no meeting yet */ }
-      // Claude Code's own subagents still running, per Herdr terminal.
+      // Subagents running per Herdr terminal (Claude, agy, Codex), scanned off-thread when active.
       try {
-        const map = JSON.parse((await readTextFile(`${base}/claude-sessions.json`)) ?? "{}");
-        const subs = {};
-        for (const a of agents()) {
-          const e = map[a.address];
-          if (!e?.transcript || (a.status !== "working" && a.status !== "blocked")) continue;
-          const dir = e.transcript.replace(/\.jsonl$/, "") + "/subagents";
-          let files = [];
-          try { files = (await fs.readdir(dir)).filter((f) => f.endsWith(".meta.json")); } catch { continue; }
-          for (const f of files) {
-            const path = `${dir}/${f}`;
-            if (this.doneMeta.has(path)) continue;
-            try {
-              const meta = JSON.parse((await readTextFile(path)) ?? "{}");
-              if (meta.finished) { this.doneMeta.add(path); continue; }
-              (subs[a.address] ??= []).push({ id: f.replace(/\.meta\.json$/, ""), kind: "claude", type: meta.agentType ?? "subagent", text: meta.description ?? "" });
-            } catch { /* being written */ }
-          }
+        const roster = this.people().map((a) => ({ ...a, cwd: terminals().find((t) => t.address === a.address)?.cwd ?? a.cwd ?? spaces().find((s) => s.id === a.space)?.folder }));
+        const hasActive = roster.some((a) => a.status === "working" || a.status === "blocked");
+        if (!hasActive) {
+          if (this.subSig && this.subSig !== "{}") { this.subSig = "{}"; this.subs = {}; changed = true; }
+        } else if (!this.subBusy && Date.now() - (this.subAt ?? 0) >= 4500) {
+          this.subBusy = true;
+          try {
+            const sessionMap = JSON.parse((await readTextFile(`${base}/claude-sessions.json`)) ?? "{}");
+            const result = await runNode([`${appHome()}/mods/office/subagents.mjs`, "--scan", JSON.stringify({ agents: roster, sessionMap })]);
+            const subs = JSON.parse(result.stdout || "{}");
+            this.subAt = Date.now();
+            const sig = JSON.stringify(subs);
+            if (sig !== this.subSig) { this.subSig = sig; this.subs = subs; changed = true; }
+          } finally { this.subBusy = false; }
         }
-        const sig = JSON.stringify(subs);
-        if (sig !== this.subSig) { this.subSig = sig; this.subs = subs; changed = true; }
       } catch { /* no session map yet */ }
       if (changed) cx.notify();
     });
@@ -262,14 +261,14 @@ export default class Office extends View {
           .loop("top", { from: 0, to: x.status === "working" ? -1.5 * s : 0, period: 700 }).child(this.sprite("stand", pal, ks)));
     // Claude Code's own subagents have no terminal of their own: they run inside the parent's
     // session, so a click goes to the parent (right-click: the parent's menu).
-    const tip = x.kind === "claude" ? `子代理（${x.type}）：${x.text}\n點一下前往主代理` : `子 Agent（${x.type}）：${x.text}`;
+    const tip = x.kind !== "hc" ? `子代理（${x.type}）：${x.text}\n點一下前往主代理` : `子 Agent（${x.type}）：${x.text}`;
     return div().id(`in-${x.id}-${key}`).absolute()
       .left(Math.round((px + dx) * s - w / 2)).top(Math.round(top * s)).w(w).h(h)
       .transition("left", WALK).transition("top", WALK)
       .tooltip(tip)
       .when(x.kind === "hc", (el) => el.on_click(() => run("terminal.peek", { terminal: x.id }))
         .on_mouse_down("right", (_e, cx) => { this.internMenu(x); cx.stop_propagation(); }))
-      .when(x.kind === "claude" && !!parent, (el) => el.on_click(() => run("agent.focus", { terminal: parent.address }))
+      .when(x.kind !== "hc" && !!parent, (el) => el.on_click(() => run("agent.focus", { terminal: parent.address }))
         .on_mouse_down("right", (_e, cx) => { this.menu(parent); cx.stop_propagation(); }))
       .child(figure);
   }
@@ -367,6 +366,7 @@ export default class Office extends View {
       ? v_flex().px(6).py(2).rounded(5).bg(t.popover).border(1).border_color(statusColor(t, a.status)).max_w(220)
         .child(div().text_size(11).text_color(t.foreground).truncate()
           .child(name ? `${name} · ${task(a) || a.space_name}` : task(a) || a.space_name))
+        .when(a.status === "tired" && !!recoveryText(a, this.usage), (el) => el.child(div().text_size(10).text_color(t.dim).child(recoveryText(a, this.usage))))
         .when(!!a.status_msg, (el) => el.child(div().text_size(9.5).text_color(statusColor(t, a.status)).truncate().child(a.status_msg)))
         .child(div().text_size(9.5).text_color(t.dim).child("左鍵前往 · 右鍵更多"))
       : extra === false ? null : extra ?? this.sign(a, t);
@@ -682,6 +682,7 @@ export default class Office extends View {
     const names = this.names();
     const interns = this.interns(list);
     const extra = (p) => {
+      if (p.meeting && m.speakers?.includes(p.a.address)) return this.speaking("思考中", t);
       if (p.meeting && m.speaker === p.a.address) return this.speaking(m.status === "summarizing" ? "整理結論中" : "發言中", t);
       if (p.meeting) return false; // in the meeting only the speaker gets a sign
       if (p.talk) return this.bubble(`→ ${names[p.talk.to] ?? toolOf(at[p.talk.to].a)}：${p.talk.text}`, t);
@@ -707,6 +708,7 @@ export default class Office extends View {
       .child(this.zone("休息區", lo.x + 8, lo.y + 112, s))
       .child(this.deskLabel(list, lo, s))
       .children(this.yourBubbles(list, lo, names, t, s))
+      .when(!!m?.last_speech && Date.now() - m.last_speech.at < TALK_MS, (el) => el.child(div().absolute().left(Math.round(mo.x * s)).top(Math.round((mo.y - 12) * s)).child(this.bubble(`${names[m.last_speech.speaker] ?? m.last_speech.speaker}：${m.last_speech.text}`, t))))
       .when(!!L.meet, (el) => el.child(this.zone("會議室", mo.x + 150, mo.y + 47, s)))
       .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => this.screen(p.a, p.seat, s)).filter(Boolean))
       .children(placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
@@ -808,6 +810,7 @@ export default class Office extends View {
     if (props()?.talkHistory) return this.renderTalkHistory();
     if (props()?.rename) return this.renderRename();
     if (props()?.settings) return this.renderSettings();
+    if (props()?.meetingMinutes) return this.renderMeetingMinutes();
     if (props()?.meetingSetup) return this.renderMeetingSetup();
     if (props()?.menu || props()?.seatMenu) return this.renderMenu();
     if (props()?.dispatch || props()?.startTask) return this.renderSend();

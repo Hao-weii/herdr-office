@@ -173,8 +173,8 @@ GitHub Actions（`.github/workflows/ci.yml`）每次推送都會跑：語法檢�
 ## 已知限制
 
 - agy 的額度只存在 Google 的伺服器，本機讀不到，所以只顯示提問次數
-- Codex、agy 內建的子代理還看不到；用 `hc run` 開的看得到
-- Claude 的子代理要等該對話回覆過一次才看得到（對應關係由狀態列記錄）
+- 子代理偵測共用 `subagents.mjs`：Claude 優先用狀態列對應，沒有對應時依 cwd 找近期 session；agy 讀取近期 transcript 的 invoke_subagent 與結束回報；Codex 讀取今天與昨天的 session_meta 及結束事件。`hc run` 的子代理仍以 parent 關係顯示。
+- 檔案偵測只接受最近 20 分鐘有更新的紀錄與執行中的父 Agent；同工具多個終端機共用 cwd 時，無明確歸屬的子代理不顯示，避免誤認。日誌格式改變、缺少 cwd、超過讀取範圍或子代理長時間未寫日誌時可能漏判，並非程序層級的存活保證。
 - 只在 Windows 實機測過。macOS、Linux 的安裝腳本、桌面視窗和開會議紀錄都有處理，`install.sh` 也在 CI 的 Linux 上自動測試，但還沒在實機的 Herdr 上跑過
 - 需要 `herdr-app`、`hc`、`node` 都在 PATH 上。macOS 從 Dock 開的 App 不一定讀得到終端機的 PATH，Herdr 裡讀用量、開會、開桌面視窗可能因此找不到 `node`
 

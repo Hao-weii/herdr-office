@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -197,12 +197,13 @@ function renderHistory() {
 
 const mask = (url, color) => `<i class="mask" style="--m:url('${url}');background:${color}"></i>`;
 
-function gauge(label, used, resetsAt) {
+function gauge(label, used, resetsAt, minutes) {
   const u = resetsAt && resetsAt * 1000 <= Date.now() ? 0 : used;
   const rest = Math.max(0, Math.min(100, 100 - R(u)));
   const color = rest <= 15 ? "var(--blocked)" : rest <= 40 ? "var(--working)" : "var(--ok)";
-  const tip = `剩 ${rest}%（已用 ${R(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
-  return `<div class="gauge" title="${esc(tip)}"><div class="ring">${mask("/img/ring-track.svg", "var(--raised)")}${mask(`/img/ring-${rest}.svg`, color)}<span>${rest}%</span></div>${esc(label)}</div>`;
+  const warning = quotaPacing({ used: u, minutes, resetsAt });
+  const tip = warning + (warning ? "，" : "") + `剩 ${rest}%（已用 ${R(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
+  return `<div class="gauge" title="${esc(tip)}"><div class="ring">${mask("/img/ring-track.svg", "var(--raised)")}${mask(`/img/ring-${rest}.svg`, color)}<span>${rest}%</span></div>${warning ? "⚡ " : ""}${esc(label)}</div>`;
 }
 
 function counter(value, label, tip) {
@@ -215,7 +216,7 @@ function renderUsage(u) {
   if (!list.length) return setHtml($("usage"), `<div class="note">最近一週沒有偵測到 Claude Code、Codex 或 agy 的使用紀錄</div>`);
   const groups = list.map((p) => {
     const figures = p.windows?.length
-      ? p.windows.map((w) => gauge(w.label ?? windowName(w.minutes), w.used, w.resets_at)).join("")
+      ? p.windows.map((w) => gauge(w.label ?? windowName(w.minutes), w.used, w.resets_at, w.minutes)).join("")
       : p.count
         ? counter(p.count.value, p.count.label, p.detail)
         : `<div class="note" style="height:40px">沒有額度資料</div>`;
@@ -506,9 +507,11 @@ function renderScene(d, P) {
     + (legend.length ? spaceLegend(legend, colors, counts, s, ui) : zone("工作區", 4, 6, s, ui))
     + zone("休息區", lo.x + 8, lo.y + 112, s, ui)
     + desk + bubbles
+    + (m?.last_speech && Date.now() - m.last_speech.at < 10000 ? `<div class="bubble" style="position:absolute;left:${R(mo.x*s)}px;top:${R((mo.y-12)*s)}px">${esc(names[m.last_speech.speaker] ?? m.last_speech.speaker)}：${esc(m.last_speech.text)}</div>` : "")
     + (L.meet ? zone("會議室", mo.x + 150, mo.y + 47, s, ui) : ""));
 
   const extra = (p) => {
+    if (p.meeting && m.speakers?.includes(p.a.address)) return `<div class="extra speaking">● 思考中</div>`;
     if (p.meeting && m.speaker === p.a.address) return `<div class="extra speaking">● ${m.status === "summarizing" ? "整理結論中" : "發言中"}</div>`;
     if (p.meeting) return "";
     if (p.talk) return `<div class="extra bubble">→ ${esc(names[p.talk.to] ?? toolOf(at[p.talk.to].a))}：${esc(p.talk.text)}</div>`;
@@ -527,7 +530,7 @@ function renderScene(d, P) {
     const w = R(16 * s), h = R((pose === "type" ? 16 : POSE_H[pose] ?? 21) * s);
     const name = names[a.address];
     const what = task(a) || a.space_name;
-    const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div><small>點一下在 Herdr 裡前往</small></div>`;
+    const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div>${a.status === "tired" ? `<small>${esc(recoveryText(a, d.usage))}</small>` : ""}<small>點一下在 Herdr 裡前往</small></div>`;
     // The agent picked in Herdr: a ring at its feet and a mark over its head (above its sign).
     const ex = extra(p);
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex ? " high" : ""}">▼</div>` : "";
@@ -588,9 +591,34 @@ function renderHeader(list) {
   const m = data.meeting;
   setHtml($("meeting"), meetingOn(m)
     ? `<div class="chip" title="${esc(m.topic)}">會議中 · ${m.status === "summarizing" ? "整理結論" : `第 ${m.round}/${m.rounds} 輪`}</div>`
-    : "");
+    : m ? '<button class="chip" id="minutes-button">會議紀錄</button>' : "");
+  if ($('minutes-button')) $('minutes-button').onclick = showMinutes;
   const waiting = count("blocked");
   document.title = waiting ? `辦公室（${waiting} 位等你回覆）` : "辦公室";
+}
+
+function showMinutes() {
+  const m = data?.meeting;
+  if (!m) return;
+  document.getElementById('minutes-dialog')?.remove();
+  const dialog = document.createElement('dialog'); dialog.id = 'minutes-dialog';
+  dialog.style.cssText = 'max-width:480px;width:90%;max-height:85vh;overflow:auto;background:var(--popover);color:var(--foreground);padding:20px;border:1px solid var(--border);border-radius:12px';
+  dialog.innerHTML = `<h3>會議紀錄：${esc(m.topic)}</h3><p style="white-space:pre-wrap">${esc(m.summary || '尚無結論摘要')}</p>`
+    + (m.actions ?? []).map((a, i) => `<label style="display:block;margin:12px 0"><input type="checkbox" value="${i}" checked> ${esc(a.address)}：${esc(a.task)}</label>`).join('')
+    + '<p role="status"></p><button data-send>一鍵派工</button> <button data-file>打開完整紀錄檔</button> <button data-close>關閉</button>';
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.querySelector('[data-file]').onclick = () => perform('open-minutes', { id: m.id });
+  dialog.querySelector('[data-send]').onclick = async (e) => {
+    e.target.disabled = true;
+    const inputs = [...dialog.querySelectorAll('input:checked')];
+    try {
+      const result = await post('dispatch-minutes', { id: m.id, indices: inputs.map((x) => Number(x.value)) });
+      for (const input of inputs) if (result.sent.includes(Number(input.value))) { input.checked = false; input.disabled = true; }
+      dialog.querySelector('[role=status]').textContent = result.failed.length ? result.failed.map((x) => x.error).join('、') : '所選待辦已派送';
+    } catch (err) { dialog.querySelector('[role=status]').textContent = err.message; }
+    finally { e.target.disabled = false; }
+  };
+  document.body.append(dialog); dialog.showModal();
 }
 
 function renderRoster(list, P) {

@@ -266,3 +266,18 @@ test("configured session tokens are escaped in HTML and required by POST endpoin
   const response = await fetch(`${base}/api/water`, { method: "POST", headers: { "x-office-token": token }, body: JSON.stringify({ tree: "28,52" }) });
   assert.equal(response.status, 200);
 });
+
+test('meeting action dispatch validates membership, skips unavailable agents and logs only successes', async () => {
+  const commands = [], talks = [], opened = [];
+  const state = { agents: [{address:'t1',status:'idle'},{address:'t2',status:'blocked'}], meeting: { id:'m1', participants:['t1','t2'], actions:[{address:'t1',task:'做驗證'},{address:'t2',task:'等待'},{address:'outsider',task:'禁止'}] } };
+  const action = createOfficeActions({ readState:async()=>state, hc:async(args)=>{commands.push(args);return JSON.stringify({state:'live',status:'idle',turn:1});}, pause:async()=>{}, writeTalk:async(x)=>talks.push(x), invalidate:()=>{}, openMinutes:async(m)=>opened.push(m.id) });
+  await assert.rejects(action('dispatch-minutes',{id:'old',indices:[0]}), /會議已更新/);
+  await assert.rejects(action('dispatch-minutes',{id:'m1',indices:[99]}), /bad actions/);
+  const result = await action('dispatch-minutes',{id:'m1',indices:[0,0,1,2]});
+  assert.deepEqual(result.sent,[0]); assert.equal(result.failed.length,2);
+  assert.equal(commands.filter(a=>a[0]==='send').length,1);
+  assert.equal(commands.filter(a=>a[0]==='keys').length,1);
+  assert.equal(talks.length,1); assert.equal(talks[0].from,'you'); assert.equal(talks[0].to,'t1');
+  await action('open-minutes',{id:'m1'}); assert.deepEqual(opened,['m1']);
+  state.demo=true; await assert.rejects(action('dispatch-minutes',{id:'m1',indices:[0]}), /預覽模式/);
+});
