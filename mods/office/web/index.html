@@ -233,6 +233,17 @@
   #stage-tools { position: absolute; right: 12px; bottom: 12px; z-index: 1000; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 18px; background: color-mix(in srgb, var(--popover) 92%, transparent); backdrop-filter: blur(12px); box-shadow: 0 4px 16px #0004; cursor: default; }
   #stage-tools button { height: 25px; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
   #stage-tools button:hover { background: var(--hover); }
+  .foot-tag { position: absolute; top: calc(100% + 1px); left: 50%; transform: translateX(-50%); height: 13px; max-width: 88px; padding: 0 4px; border: 1px solid; border-radius: 4px; font-size: 9px; line-height: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  .char:hover .foot-tag { display: none; }
+  .roster-heading { position: sticky; top: -5px; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 28px; padding: 3px 5px; background: var(--background); font-size: 10px; color: var(--muted); }
+  .roster-heading button { border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; background: var(--raised); font-size: 10px; color: var(--muted); }
+  .roster-heading button[aria-pressed="true"] { color: var(--foreground); border-color: var(--border); background: var(--hover); }
+  .group-heading { display: flex; width: 100%; min-width: 0; align-items: center; gap: 5px; padding: 6px; border: 0; background: transparent; text-align: left; border-radius: 6px; }
+  .group-heading i { flex: none; width: 5px; height: 12px; border-radius: 2px; }
+  .group-heading b { min-width: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-heading small { min-width: 0; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
+  .group-heading span { flex: none; font-size: 9px; padding: 0 4px; border-radius: 5px; color: var(--muted); background: var(--raised); }
+  .group-heading em { margin-left: auto; color: var(--dim); font-size: 9px; font-style: normal; }
 </style>
 </head>
 <body>

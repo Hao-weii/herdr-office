@@ -1,7 +1,7 @@
 // The office's pure logic: where agents go, which layout fits, and text formatting.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
+import { assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
@@ -431,4 +431,44 @@ test('recovery uses matching provider earliest future reset then status message 
   assert.equal(recoveryText({ app: 'agy', status_msg: 'resets 12am' }, usage, now), '預計 00:00 恢復');
   assert.equal(recoveryText({ app: 'agy', status_msg: 'resets 77:99' }, usage, now), '');
   assert.equal(recoveryText({ app: 'agy' }, null, now), '');
+});
+
+test('twelve complete sprite palettes avoid collisions, remain stable for later arrivals and preserve input', () => {
+  assert.equal(PALETTES,12);
+  const files=readdirSync(new URL('../mods/office/img/',import.meta.url));
+  const poses=files.filter(f=>f.endsWith('-0.svg')&&!f.startsWith('ring-')).map(f=>f.replace('-0.svg',''));
+  assert.equal(poses.length,15);
+  for(const pose of poses) for(let i=0;i<12;i++) assert.ok(files.includes(`${pose}-${i}.svg`),`${pose}-${i}`);
+  assert.equal(new Set(Array.from({length:12},(_,i)=>readFileSync(new URL(`../mods/office/img/head-${i}.svg`,import.meta.url),'utf8'))).size,12);
+  const list=[]; for(let i=0;list.length<13;i++) if(paletteOf(`collision${i}`)===0) list.push({address:`collision${i}`,seq:list.length});
+  const input=JSON.stringify(list), first=assignPalettes(list.slice(0,12));
+  assert.equal(new Set(Object.values(first)).size,12);
+  const extended=assignPalettes(list); for(const a of list.slice(0,12)) assert.equal(extended[a.address],first[a.address]);
+  assert.deepEqual(assignPalettes([...list].reverse()),extended); assert.equal(JSON.stringify(list),input);
+  assert.deepEqual(assignPalettes([]),{});
+});
+
+test('default tool tabs and shell path titles never conceal the useful terminal title', () => {
+  for(const tab_name of ['Claude','CLAUDE CODE','codex','Antigravity','agy','123','  Codex  ']) assert.equal(task({tab_name,title:'● Km-mcp 請求範圍交接'}),'Km-mcp 請求範圍交接');
+  assert.equal(task({tab_name:'自訂任務',title:'其他標題'}),'自訂任務');
+  for(const title of ['powershell.exe','CMD.EXE','bash','zsh','C:\\Windows\\System32\\powershell.exe','C:/Windows/cmd.exe','/usr/bin/bash','~/work','Claude Code']) assert.equal(task({tab_name:'Claude Code',title}), '', title);
+});
+
+test('cwd grouping supports both separators, roots, case equality and stable grouped status order', () => {
+  const base={space:'s',space_name:'AI-Workspace'};
+  assert.deepEqual(projectGroupOf({...base,cwd:'C:\\GitHub\\herdr-office\\'}),{key:'s:herdr-office',label:'herdr-office',space:'s',spaceName:'AI-Workspace'});
+  assert.equal(projectGroupOf({...base,cwd:'/home/me/focusflow/'}).label,'focusflow');
+  assert.equal(projectGroupOf({...base,cwd:'/home/ai-workspace'}).key,'space:s');
+  for(const cwd of ['C:\\','C:/','/','']) assert.equal(projectGroupOf({...base,cwd}).label,'AI-Workspace');
+  assert.equal(projectGroupOf({}).label,'未分類');
+  const rows=[{...base,address:'blocked',cwd:'/a/focusflow'},{...base,address:'working',cwd:'/a/herdr-office'},{...base,address:'done',cwd:'/a/focusflow'}];
+  const groups=groupRoster(rows,{s:'#123456'});
+  assert.deepEqual(groups.map(g=>[g.label,g.color,g.agents.map(a=>a.address)]),[['focusflow','#123456',['blocked','done']],['herdr-office','#123456',['working']]]);
+  assert.equal(groupRoster([rows[0],{...rows[0],space:'other'}],{}).length,2);
+  assert.deepEqual(groupRoster([],{}),[]);
+  assert.equal(footText({...base,cwd:'/a/focusflow'},''),'focusflow');
+  assert.equal(footText({tab_name:'Task'},'小明'),'小明');
+  assert.equal([...footText({},'😀'.repeat(12))].length,10);
+  for(const pose of ['type','typeFront','slumpFront','slumpBack']) assert.equal(offDesk(pose),false);
+  for(const pose of ['stand','sofa','back','wave','cheer','walk']) assert.equal(offDesk(pose),true);
 });

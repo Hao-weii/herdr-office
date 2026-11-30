@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -42,6 +42,22 @@ const sessionToken = document.querySelector('meta[name="office-token"]')?.conten
 const seatLocations = new Map();
 let currentMenu = null, actionDialog = null, knownPrograms = null, returnFocus = null;
 let stylePending = false, linkedAddress = null;
+let rosterMode = null, rosterPending = false;
+const collapsedGroups = new Set();
+async function setRosterMode(mode) {
+  if (!['project', 'flat'].includes(mode) || rosterPending || !data) return;
+  if (data.demo) { rosterMode = mode; render(); return; }
+  rosterPending = true;
+  try {
+    const result = await post('set-roster-group', { mode });
+    data.rosterGroup = result.mode; rosterMode = null; showError(null);
+  } catch (e) { showError(e.message); }
+  finally { rosterPending = false; render(); }
+}
+
+function footTag(a, name, pose, ui) {
+  return offDesk(pose) ? `<div class="foot-tag" style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a, name))}</div>` : '';
+}
 let dualScene = false, inspectorTab = 'live', inspectorAddress = null;
 let peekVersion = 0, peekBusy = false, peekFor = '', peekAt = 0, inlineBusy = false;
 const isWide = () => window.innerWidth >= 960;
@@ -618,7 +634,7 @@ function renderScene(d, P) {
     if (prev && prev.key === key && prev.at !== here) walking[p.a.address] = now + WALK.duration;
     last[p.a.address] = { key, at: here };
   }
-  const names = d.names ?? {};
+  const names = d.names ?? {}, palettes = assignPalettes(d.agents);
   const interns = d.interns ?? {};
   const npods = rows * PODS_PER_ROW;
   const podLabel = Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]));
@@ -680,7 +696,7 @@ function renderScene(d, P) {
     const labelStyle = q ? `--label-top:${q.top}px;left:${R(q.x - (x*s-w/2))}px;right:auto;width:${q.width}px` : "";
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex ? " high" : ""}">▼</div>` : "";
     const el = actor(layer, seenNow, `ag-${a.address}-${key}`, "char", R(x * s - w / 2), R(y * s), w, h,
-      picked + figure(pose, paletteOf(a.address), s) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
+      picked + figure(pose, palettes[a.address], s) + footTag(a, name, finalPose, ui) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
       () => { focusAgent(a.address); });
     el.dataset.addr = a.address;
     el.style.zIndex = String(10 + z);
@@ -770,11 +786,11 @@ function renderRoster(list, P) {
   if (!list.length) {
     return setHtml($("roster"), `<div class="empty"><div>辦公室還沒有人上班</div><div>在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來</div></div>`);
   }
-  const names = data.names ?? {};
+  const names = data.names ?? {}, palettes = assignPalettes(list);
   const interns = data.interns ?? {};
   const sorted = [...list].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
   const locations = P.offices > 1 || Object.values(trips).some((step) => step.place);
-  setHtml($("roster"), sorted.map((a) => {
+  const row = (a) => {
     const name = names[a.address];
     const subs = interns[a.address] ?? [];
     const outside = !!trips[a.address]?.place;
@@ -782,14 +798,23 @@ function renderRoster(list, P) {
     const where = locations ? `<span class="fl" style="color:var(--${here ? "foreground" : "dim"})">${outside ? "中庭" : `${officeOf[a.address] + 1}F`}</span>` : "";
     const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
     return `<div class="agent${a.focused ? " focused" : ""}" data-addr="${esc(a.address)}" title="${esc(tip)}">`
-      + `<img src="/img/head-${paletteOf(a.address)}.svg" style="width:18px;height:16px;flex:none" alt="">${where}`
+      + `<img src="/img/head-${palettes[a.address]}.svg" style="width:18px;height:16px;flex:none" alt="">${where}`
       + `<span class="tool-tag">${esc(toolOf(a).replace(' Code', ''))}</span>`
       + `<div class="who">${name ? `<span class="nm">${esc(name)}</span>` : ""}`
       + `<span class="task" style="color:var(--${name ? "muted" : "foreground"})">${esc(task(a) || a.space_name)}</span>`
       + (a.status === 'working' ? `<span class="activity">${esc(inferActivity(a).label)}</span>` : '')
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
       + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名">✎</button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
-  }).join(""));
+  };
+  const colors = {};
+  for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
+  const groups = groupRoster(sorted, colors), mode = rosterMode ?? (data.rosterGroup === 'flat' ? 'flat' : 'project');
+  const header = `<div class="roster-heading"><span>${groups.length} 組 · ${list.length} 位</span><div>${[['project','分組'],['flat','平鋪']].map(([value,label]) => `<button type="button" data-roster-mode="${value}" aria-pressed="${mode === value}"${rosterPending ? ' disabled' : ''}>${label}</button>`).join('')}</div></div>`;
+  const content = mode === 'flat' ? sorted.map(row).join('') : groups.map((g) => {
+    const collapsed = collapsedGroups.has(g.key);
+    return `<section class="roster-group"><button type="button" class="group-heading" data-roster-key="${esc(g.key)}" aria-expanded="${!collapsed}" title="${esc(g.label)}"><i style="background:${g.color ?? RUGS[0]}"></i><b>${esc(g.label)}</b>${g.spaceName && g.spaceName !== g.label ? `<small>· ${esc(g.spaceName)}</small>` : ''}<span>${g.agents.length}</span><em>${collapsed ? '▸' : '▾'}</em></button>${collapsed ? '' : g.agents.map(row).join('')}</section>`;
+  }).join('');
+  setHtml($('roster'), header + content);
 }
 
 // ---------- errands (as main.js's errandTick) ----------
@@ -836,6 +861,7 @@ async function waterTree(id) {
 }
 
 function renderCourtyard(d, secondary = false) {
+  const palettes = assignPalettes(d.agents);
   const get = (id) => $(secondary ? 'dual-' + id : id);
   const s = Math.max(0, Math.min((sceneWidth() - 2) / COURT_W, (stageH - 2) / COURT_H));
   const px = (n) => R(n * s);
@@ -868,11 +894,11 @@ function renderCourtyard(d, secondary = false) {
     else if (prev.at !== here) walking[a.address] = Date.now() + WALK.duration;
     last[a.address] = { key, at: here };
     const pose = walking[a.address] ? "walk" : finalPose;
-    const name = d.names?.[a.address], what = task(a) || a.space_name;
+    const name = d.names?.[a.address], what = task(a) || projectGroupOf(a).label;
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div><small>點一下在 Herdr 裡前往</small></div>`;
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick">▼</div>` : "";
     const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(POSE_H[pose] ?? 21),
-      picked + figure(pose, paletteOf(a.address), s) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
+      picked + figure(pose, palettes[a.address], s) + footTag(a, name, finalPose, ui) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
     el.dataset.addr = a.address;
     el.style.zIndex = String(y + (POSE_H[finalPose] ?? 21));
     const subs = d.interns?.[a.address] ?? [];
@@ -932,7 +958,7 @@ function renderInspector() {
   for (const button of $('inspector-tabs').querySelectorAll('[data-inspector-tab]')) button.setAttribute('aria-pressed', String(button.dataset.inspectorTab === inspectorTab));
   const label = (id) => id === 'you' ? '你' : data.names?.[id] ?? id ?? '未知';
   setHtml($('inspector-timeline'), (data.talkHistory ?? []).map((entry, i) => `<button type="button" data-inspect-history="${i}"><small>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</small><span>${esc(entry.text)}</span></button>`).join('') || '<div class="empty">尚無對話紀錄</div>');
-  setHtml($('inspector-person'), agent ? `<img src="/img/head-${paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span><small>${esc(agent.space_name || '子代理')} · ${esc(STATUS[agent.status]?.label ?? agent.status)}</small>` : '<small>目前沒有同事</small>');
+  setHtml($('inspector-person'), agent ? `<img src="/img/head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span><small>${esc(agent.intern ? '子代理' : projectGroupOf(agent).label)} · ${esc(STATUS[agent.status]?.label ?? agent.status)}</small>` : '<small>目前沒有同事</small>');
   setHtml($('inspector-actions'), agent ? [['focus','前往'],['rename','改名'],['pin',agent.pinned ? '取消釘選' : '釘選'],['interrupt','喊停'],['kill','收工']].map(([action,text]) => `<button type="button" data-inspector-action="${action}">${text}</button>`).join('') : '');
   const disabled = !agent || data.demo || ['blocked', 'tired'].includes(agent.status);
   $('inline-send').disabled = inlineBusy || disabled; $('inline-input').disabled = inlineBusy || disabled;
@@ -984,6 +1010,7 @@ window.addEventListener('resize', () => { if (data) render(); });
 
 function render() {
   if (!data) return;
+  if (!data.demo) rosterMode = null;
   // The preview's "floor=2" shows that office once, when the line changes.
   if (data.demoFloor !== demoFloor) { demoFloor = data.demoFloor; if (demoFloor) floor = demoFloor - 1; }
   const list = data.agents;
@@ -1035,6 +1062,10 @@ async function focusAgent(terminal) {
 }
 
 $("roster").addEventListener("click", (e) => {
+  const mode = e.target.closest('[data-roster-mode]');
+  if (mode) return setRosterMode(mode.dataset.rosterMode);
+  const group = e.target.closest('[data-roster-key]');
+  if (group) { const key = group.dataset.rosterKey; if (collapsedGroups.has(key)) collapsedGroups.delete(key); else collapsedGroups.add(key); render(); return; }
   const rename = e.target.closest("[data-rename]");
   if (rename) return openActionDialog("rename", targetAgent(rename.dataset.rename));
   const row = e.target.closest(".agent");

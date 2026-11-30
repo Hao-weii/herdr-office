@@ -192,3 +192,22 @@ assert.ok(nodes.has('linked-demo0'));
 nodes.get('row-demo0').events.hover(false,cx); assert.equal(visual.hovered,null);
 visual.usageStrip(t); assert.equal(nodes.get('office-usage').attrs.rounded,10);
 visual.officeTabs(logic.DEMO,rosterPlan,t); assert.equal(nodes.get('office-tabs').attrs.h,36);
+
+// Actual foreground cwd wins over the inherited root; default tool tabs use the live title.
+visual.demo=null;
+liveAgents=[{address:'cwd-test',app:'claude-code',space:'s',space_name:'AI-Workspace',tab_name:'Claude Code',title:'',cwd:'C:/AI-Workspace',status:'working'}];
+liveTerminals=[{address:'cwd-test',cwd:'C:/AI-Workspace',foreground:{cwd:'C:/GitHub/enterprise-km-mcp'},title:'Km-mcp 請求範圍交接',status:'working'}];
+const real=visual.people()[0]; assert.equal(real.cwd,'C:/GitHub/enterprise-km-mcp'); assert.equal(logic.task(real),'Km-mcp 請求範圍交接');
+const groupPlan={offices:1,floor:0,officeOf:{'cwd-test':0},trips:{}};
+store['office.rosterGroup']='project'; visual.roster([real],t,groupPlan);
+assert.ok(nodes.has('group-s:enterprise-km-mcp'));
+nodes.get('roster-flat').events.click(null,cx); assert.equal(store['office.rosterGroup'],'flat');
+nodes.delete('group-s:enterprise-km-mcp'); visual.roster([real],t,groupPlan); assert.equal(nodes.has('group-s:enterprise-km-mcp'),false);
+visual.hovered=null;
+for(const [pose,show] of [['stand',true],['sofa',true],['wave',true],['type',false],['typeFront',false],['slumpFront',false],['slumpBack',false]]) {
+  nodes.delete('foot-cwd-test'); visual.character(real,[50,80,pose],1,t,'foot','小明',null);
+  assert.equal(nodes.has('foot-cwd-test'),show,pose);
+  if(show) assert.ok(nodes.get('foot-cwd-test').attrs.top>1);
+}
+visual.hovered=real.address; nodes.delete('foot-cwd-test'); visual.character(real,[50,80,'stand'],1,t,'foot','小明',null);
+assert.equal(nodes.has('foot-cwd-test'),false);

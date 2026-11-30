@@ -22,7 +22,7 @@ import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay
 import * as fs from "fs/promises";
 import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
-  STATUS, ORDER, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
+  STATUS, ORDER, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
@@ -82,7 +82,8 @@ export default class Office extends View {
     const byAddr = Object.fromEntries(terminals().map((t) => [t.address, t]));
     return agents().map((a) => {
       const term = byAddr[a.address];
-      return isQuotaError(term) ? { ...a, status: "tired", status_msg: term.report?.msg ?? term.status?.msg ?? "" } : a;
+      const person = { ...a, cwd: term?.foreground?.cwd || term?.cwd || a.cwd, title: a.title || term?.title || null };
+      return isQuotaError(term) ? { ...person, status: "tired", status_msg: term.report?.msg ?? term.status?.msg ?? "" } : person;
     });
   }
 
@@ -208,7 +209,7 @@ export default class Office extends View {
       } catch { /* no meeting yet */ }
       // Subagents running per Herdr terminal (Claude, agy, Codex), scanned off-thread when active.
       try {
-        const roster = this.people().map((a) => ({ ...a, cwd: terminals().find((t) => t.address === a.address)?.cwd ?? a.cwd ?? spaces().find((s) => s.id === a.space)?.folder }));
+        const roster = this.people().map((a) => ({ ...a, cwd: a.cwd || spaces().find((s) => s.id === a.space)?.folder }));
         const hasActive = roster.some((a) => a.status === "working" || a.status === "blocked");
         if (!hasActive) {
           if (this.subSig && this.subSig !== "{}") { this.subSig = "{}"; this.subs = {}; changed = true; }
@@ -364,10 +365,10 @@ export default class Office extends View {
 
   // `key` changes with the layout and scale, so a resize starts the characters afresh where
   // they belong; within one layout the same element moves, and the move is animated.
-  character(a, place, s, t, key, name, extra, queue = null) {
+  character(a, place, s, t, key, name, extra, queue = null, palette = paletteOf(a.address)) {
     const [x, y, finalPose] = place;
     const pose = this.walking[a.address] ? "walk" : finalPose;
-    const pal = paletteOf(a.address);
+    const pal = palette;
     const h = Math.round((pose === "type" ? 16 : POSE_H[pose] ?? 21) * s);
     const w = Math.round(16 * s);
     const hovered = this.hovered === a.address;
@@ -391,6 +392,9 @@ export default class Office extends View {
       .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
       .when(picked, (el) => el.child(div().absolute().left(-3).bottom(-2).w(w + 6).h(Math.max(3, Math.round(3 * s))).rounded(4).bg(`${t.accent}88`)))
       .child(this.figure(pose, pal, s))
+      .when(!hovered && offDesk(finalPose), (el) => el.child(h_flex().id(`foot-${a.address}`).absolute().top(h + 1).left(-38).w(w + 76).justify_center()
+        .child(div().h(13).max_w(84).px(4).rounded(4).bg(styleOf().ui.plate).border(1).border_color(styleOf().ui.labelBorder)
+          .text_size(9).text_color(styleOf().ui.text).truncate().child(footText(a, name)))))
       .when(hovered, (el) => el.child(div().id(`linked-${a.address}`).absolute().left(-3).top(-3).w(w + 6).h(h + 6).rounded(5).border(1).border_color(t.accent)))
       .when(!!label, (el) => el.child(h_flex().id(`label-${a.address}`).absolute().top(hovered ? -36 : queue?.top ?? -22).left(!hovered && queue ? Math.round(queue.x - (x * s - w / 2)) : -60).w(!hovered && queue ? queue.width : w + 120).justify_center().child(label)))
       .when(picked, (el) => el.child(h_flex().absolute().top(label ? -36 : -14).left(-20).w(w + 40).justify_center()
@@ -690,7 +694,7 @@ export default class Office extends View {
     const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(this.demoHour ?? null);
     const key = `${floor}-${L.wide ? "w" : "t"}${Math.round(s * 100)}`;
     this.trackWalk(inside, key);
-    const names = this.names();
+    const names = this.names(), palettes = assignPalettes(all);
     const interns = this.interns(list);
     const extra = (p) => {
       if (p.meeting && m.speakers?.includes(p.a.address)) return this.speaking("思考中", t);
@@ -725,7 +729,7 @@ export default class Office extends View {
       .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => this.screen(p.a, p.seat, s)).filter(Boolean))
       .children(placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t))
-      .children(byDepth.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : queueLabel(p.a.status, p.place, lo, s))))
+      .children(byDepth.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : queueLabel(p.a.status, p.place, lo, s), palettes[p.a.address])))
       .children(this.pods(npods, s, true))
       .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
@@ -734,13 +738,13 @@ export default class Office extends View {
 
   roster(list, t, P) {
     const sorted = [...list].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
-    const names = this.names();
+    const names = this.names(), palettes = assignPalettes(list);
     const interns = this.interns(list);
     const locations = P.offices > 1 || Object.values(P.trips).some((step) => step.place);
-    // Compact rows; past five agents the list scrolls on its own, the room stays put.
-    return div().id("office-roster").flex_none().mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).max_h(ROSTER_MAX).overflow_y_scrollbar()
-      .child(v_flex().p(5)
-        .children(sorted.map((a) => {
+    const colors = {};
+    for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
+    const groups = groupRoster(sorted, colors), mode = shared('office.rosterGroup') === 'flat' ? 'flat' : 'project';
+    const row = (a) => {
           const color = statusColor(t, a.status);
           const name = names[a.address];
           const outside = !!P.trips[a.address]?.place;
@@ -753,7 +757,7 @@ export default class Office extends View {
             .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
             .on_click((_e, cx) => { run("agent.focus", { terminal: a.address }); this.goTo(a.address, P, cx); })
             .on_mouse_down("right", (_e, cx) => { this.menu(a); cx.stop_propagation(); })
-            .child(image(`mods/office/img/head-${paletteOf(a.address)}.svg`).w(18).h(16).flex_none())
+            .child(image(`mods/office/img/head-${palettes[a.address]}.svg`).w(18).h(16).flex_none())
             .when(locations, (el) => el.child(div().flex_none().w(25).text_size(10.5).font_semibold()
               .text_color(here ? t.foreground : t.dim).child(outside ? "中庭" : `${P.officeOf[a.address] + 1}F`)))
             .child(div().id(`tool-${a.address}`).flex_none().px(5).py(2).rounded(8).bg(t.raised).text_size(9).text_color(t.muted).child(toolOf(a).replace(" Code", "")))
@@ -771,7 +775,20 @@ export default class Office extends View {
             .child(h_flex().gap(4).items_center().flex_none().text_size(11).text_color(color)
               .child(div().w(6).h(6).rounded(3).bg(color))
               .child(STATUS[a.status]?.label ?? a.status));
-        })));
+    };
+    const entries = mode === 'flat' ? sorted.map(row) : groups.map((g) => v_flex().gap(2)
+      .child(h_flex().id(`group-${g.key}`).h(24).px(6).gap(5).items_center()
+        .child(div().w(5).h(12).rounded(2).bg(g.color ?? RUGS[0]))
+        .child(div().text_size(11).font_semibold().text_color(t.foreground).truncate().child(g.label))
+        .when(!!g.spaceName && g.spaceName !== g.label, (el) => el.child(div().text_size(9).text_color(t.dim).truncate().child(`· ${g.spaceName}`)))
+        .child(div().px(4).rounded(5).bg(t.raised).text_size(9).text_color(t.muted).child(String(g.agents.length))))
+      .children(g.agents.map(row)));
+    return div().id('office-roster').flex_none().mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).max_h(ROSTER_MAX + 28).overflow_y_scrollbar()
+      .child(h_flex().px(8).h(28).gap(4).items_center()
+        .child(div().flex_1().text_size(10).text_color(t.muted).child(`${groups.length} 組 · ${list.length} 位`))
+        .children([['project','分組'],['flat','平鋪']].map(([value,label]) => div().id(`roster-${value}`).px(6).py(3).rounded(6).bg(mode === value ? t.selected : t.raised).text_size(10).text_color(mode === value ? t.foreground : t.muted)
+          .on_click((_e,cx) => { setShared('office.rosterGroup',value); cx.notify(); }).child(label))))
+      .child(v_flex().p(5).children(entries));
   }
 
   // Start a meeting; while one runs, its progress and a stop button; after, its minutes.

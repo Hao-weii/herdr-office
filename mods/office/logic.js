@@ -59,7 +59,7 @@ export const TOOL_NAMES = { "claude-code": "Claude Code", claude: "Claude Code",
 export const toolOf = (a) => TOOL_NAMES[a.app] ?? TOOL_NAMES[a.program?.key] ?? a.program?.name ?? a.app ?? "Agent";
 export const meetingOn = (m) => !!m && (m.status === "running" || m.status === "summarizing") && Date.now() - (m.updated_at ?? 0) < 40 * 60000;
 export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
-export const PALETTES = 6;
+export const PALETTES = 12;
 export const WALK = { duration: 1400, easing: "ease-in-out" };
 
 export const STYLES = [
@@ -213,15 +213,51 @@ export function paletteOf(address) {
   return h % PALETTES;
 }
 
+export function assignPalettes(list) {
+  const used = new Set();
+  return Object.fromEntries([...list].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || String(a.address).localeCompare(String(b.address))).map((a) => {
+    const start = paletteOf(a.address);
+    let index = start;
+    for (let k = 0; k < PALETTES; k++) if (!used.has((start + k) % PALETTES)) { index = (start + k) % PALETTES; break; }
+    used.add(index);
+    return [a.address, index];
+  }));
+}
+
 export const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim();
 
 // What the agent is on: a named tab, else its own title when it says something.
 export function task(a) {
-  if (a.tab_name && !/^\d+$/.test(a.tab_name)) return a.tab_name;
+  const defaults = /^(?:claude(?: code)?|codex|antigravity|agy)$/i;
+  const tab = a.tab_name?.trim();
+  if (tab && !/^\d+$/.test(tab) && !defaults.test(tab)) return tab;
   const live = clean(a.title);
-  const path = /^[~/]|^[A-Za-z]:\\/.test(live);
-  return live && !path && live !== a.address && live !== a.program?.name ? live : "";
+  const path = /^[~/\\]|^[A-Za-z]:[\\/]/.test(String(a.title ?? "").trim()) || /^[A-Za-z]:[\\/]/.test(live);
+  const shell = /^(?:powershell|pwsh|cmd|bash|zsh|sh|fish|nu)(?:\.exe)?$/i.test(live);
+  return live && !path && !shell && !defaults.test(live) && live !== a.address && live.toLowerCase() !== a.program?.name?.toLowerCase() ? live : "";
 }
+
+export function projectGroupOf(a) {
+  const path = String(a.cwd ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const dir = !path || /^[A-Za-z]:$/.test(path) ? '' : path.split('/').at(-1);
+  if (dir && dir.toLowerCase() !== (a.space_name ?? '').toLowerCase()) return {
+    key: `${a.space ?? ''}:${dir.toLowerCase()}`, label: dir, space: a.space, spaceName: a.space_name ?? '',
+  };
+  return { key: `space:${a.space ?? a.space_name ?? ''}`, label: a.space_name || dir || '未分類', space: a.space, spaceName: a.space_name ?? '' };
+}
+
+export function groupRoster(list, colors = {}) {
+  const groups = new Map();
+  for (const a of list) {
+    const g = projectGroupOf(a);
+    if (!groups.has(g.key)) groups.set(g.key, { key: g.key, label: g.label, spaceName: g.spaceName, color: colors[g.space], agents: [] });
+    groups.get(g.key).agents.push(a);
+  }
+  return [...groups.values()];
+}
+
+export const offDesk = (pose) => !['type', 'typeFront', 'slumpFront', 'slumpBack'].includes(pose);
+export const footText = (a, name) => [...String(name || task(a) || projectGroupOf(a).label)].slice(0, 10).join('');
 
 // ---------- seats ----------
 // A seat number, within one office: pod * 4 + k; k 0 and 1 are the south (back to us) seats,

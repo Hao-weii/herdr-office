@@ -1,7 +1,7 @@
 import { div, image } from "gpui-kit";
 
 import { shared, setShared } from "herdr";
-import { worldArt, seasonalWorld, POSE_H, FRUIT_NAMES, COURT_W, COURT_H, ORCHARD, courtyardStep } from "./logic.js";
+import { assignPalettes, worldArt, seasonalWorld, POSE_H, FRUIT_NAMES, COURT_W, COURT_H, ORCHARD, courtyardStep } from "./logic.js";
 
 import { styleOf, phaseNow } from "./view-support.js";
 
@@ -70,14 +70,14 @@ export const courtyardView = {
     const phase = phaseNow(this.demoHour ?? null);
     const art = worldArt(styleOf().id, phase);
     const key = `courtyard-${Math.round(s * 100)}`;
-    const names = this.names();
+    const names = this.names(), palettes = assignPalettes(list);
     const visitors = list.flatMap((a) => P.trips[a.address]?.place ? [{ a, place: P.trips[a.address].place }] : []);
     const interns = this.interns(visitors.map(({ a }) => a));
     this.trackWalk(visitors, key);
     const trees = ORCHARD.map(([x, y, fruit]) => ({ depth: y + 28,
       element: this.orchardTree(x, y, fruit, s, art) }));
     const actors = visitors.map(({ a, place }) => ({ depth: place[1] + (POSE_H[place[2]] ?? 21),
-      element: this.character(a, place, s, t, key, names[a.address]) }));
+      element: this.character(a, place, s, t, key, names[a.address], null, null, palettes[a.address]) }));
     return div().relative().w(px(COURT_W)).h(px(COURT_H)).overflow_hidden()
       .child(image(`mods/office/img/${art}/courtyard.svg`).w(px(COURT_W)).h(px(COURT_H)))
       .when(phase === "dusk" && seasonalWorld(styleOf().id), (el) => el.child(div().absolute().size_full().bg("#d96a3426")))

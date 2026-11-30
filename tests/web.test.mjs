@@ -191,7 +191,7 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   const demoPeek = await peek('?terminal=demo0'); assert.equal(demoPeek.status, 200);
   const demoOutput = await demoPeek.json(); assert.equal(demoOutput.terminal, 'demo0'); assert.ok(demoOutput.lines.some((line) => line.includes('示範終端機')));
   assert.equal((await fetch(`${BASE}/api/action/dispatch`, { method: 'POST', headers: auth, body: JSON.stringify({ terminal: 'demo0', text: 'demo' }) })).status, 409);
-  for (const path of ["ping", "state", "events", "known-agents", "focus", "water", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent", "set-style"]) {
+  for (const path of ["ping", "state", "events", "known-agents", "focus", "water", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent", "set-style", "set-roster-group"]) {
     for (const headers of [{}, { "x-office-token": "wrong" }]) assert.equal((await fetch(`${BASE}/api/${path}`, { method: "POST", body: "{}", headers })).status, 403);
   }
   const post = (body, origin) => fetch(`${BASE}/api/focus`, { method: "POST", body, headers: { ...auth, ...(origin ? { origin } : {}) } });
@@ -258,6 +258,10 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
     assert.equal(changed.status, 200); assert.deepEqual(await changed.json(), { ok: true, style: 'cozy' });
     assert.deepEqual(JSON.parse(readFileSync(join(home, 'shared.json'), 'utf8')), { ...shared, 'office.style': 'cozy' });
     await readUntil(() => seen.some((frame) => frame.style === "cozy"));
+    const grouped = await fetch(`${BASE}/api/set-roster-group`, { method: 'POST', headers: auth, body: JSON.stringify({ mode: 'flat' }) });
+    assert.equal(grouped.status, 200);
+    assert.equal(JSON.parse(readFileSync(join(home, 'shared.json'), 'utf8'))['office.rosterGroup'], 'flat');
+    await readUntil(() => seen.some((frame) => frame.rosterGroup === 'flat'));
     const signatures = seen.filter((frame) => frame.agents).map(stateSignature);
     assert.equal(new Set(signatures).size, signatures.length);
   } finally { await reader.cancel(); }
@@ -326,4 +330,16 @@ test('terminal peek restricts target membership, strips ANSI and keeps only the 
   const demo=await readPeek('t1',{...state,demo:true},()=>{throw Error('must not read real terminal');});
   assert.ok(demo.lines.some(line=>line.includes('示範'))); assert.ok(demo.lines.length<=28);
   assert.deepEqual(terminalLines('\x1b[0m'),[]);
+});
+
+test('roster grouping mode persists only validated choices and invalidates after preserving settings', async () => {
+  const shared={other:123}, events=[];
+  const action=createOfficeActions({updateShared:async(fn)=>{fn(shared);events.push('saved');},invalidate:()=>events.push('invalidate')});
+  for(const mode of ['flat','project']) {
+    assert.deepEqual(await action('set-roster-group',{mode}),{ok:true,mode});
+    assert.equal(shared['office.rosterGroup'],mode); assert.equal(shared.other,123); assert.deepEqual(events.slice(-2),['saved','invalidate']);
+  }
+  const n=events.length;
+  for(const mode of ['invalid',null,[],{},1]) await assert.rejects(action('set-roster-group',{mode}),/bad roster mode/);
+  assert.equal(events.length,n);
 });

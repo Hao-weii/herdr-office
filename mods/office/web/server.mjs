@@ -137,6 +137,7 @@ async function collect() {
     style: shared["office.style"] ?? null, layout: shared["office.layout"] ?? null, daynight: shared["office.daynight"] ?? null,
     seats: shared["office.seats"] ?? {}, reserved: shared["office.reserved"] ?? [],
     watered: shared["office.orchard.watered"] ?? {},
+    rosterGroup: shared['office.rosterGroup'] === 'flat' ? 'flat' : 'project',
   };
   refreshUsage();
   let talkText = "";
@@ -171,7 +172,7 @@ async function collect() {
         const status = statusOf(t.status, g);
         agents.push({
           address: t.terminal,
-          cwd: g?.cwd ?? space.folder,
+          cwd: g?.foreground?.cwd || g?.cwd || space.folder,
           status,
           status_msg: status === "tired" ? (g?.report?.msg ?? g?.status?.msg ?? "") : "",
           app: t.app,

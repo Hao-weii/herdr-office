@@ -18,6 +18,12 @@ export async function dispatchText(terminal, text, hc, pause = (ms) => new Promi
 export function createOfficeActions({ hc, herdr, readState, knownAgents, updateShared, writeTalk, invalidate, pause, openMinutes }) {
   return async (action, body) => {
     if (!body || typeof body !== "object" || Array.isArray(body)) fail("bad body");
+    if (action === 'set-roster-group') {
+      if (!['project', 'flat'].includes(body.mode)) fail('bad roster mode');
+      await updateShared((shared) => { shared['office.rosterGroup'] = body.mode; });
+      invalidate();
+      return { ok: true, mode: body.mode };
+    }
     if (action === 'set-style') {
       if (typeof body.style !== 'string' || !STYLES.some((style) => style.id === body.style)) fail('bad style');
       await updateShared((shared) => { shared['office.style'] = body.style; });

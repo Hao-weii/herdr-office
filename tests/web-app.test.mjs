@@ -64,6 +64,7 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
       if (url.startsWith('/api/peek?')) return peekReply ? peekReply(url) : { ok: true, json: async () => ({ ok: true, terminal: new URL('http://localhost' + url).searchParams.get('terminal'), lines: ['demo output', '<script>unsafe</script>'] }) };
       if (url === '/api/action/dispatch' && failDispatch) return { ok: false, text: async () => 'dispatch failed' };
       if (url === '/api/set-style') return { ok: !failStyle, text: async () => 'style update failed', json: async () => ({ ok: true, style: JSON.parse(options.body).style }) };
+      if (url === '/api/set-roster-group') return { ok: true, json: async () => ({ ok: true, mode: JSON.parse(options.body).mode }) };
       return { ok: true, json: async () => url === "/api/known-agents" ? [{ key: "codex", name: "Codex", run: ["codex"] }] : url === '/api/dispatch-minutes' ? { sent: [0], failed: [] } : ({ watered: { "28,52": now } }) };
     },
   });
@@ -471,4 +472,47 @@ test('card offsets restore safely from storage and cancellation releases drag wi
   assert.doesNotThrow(()=>browser({storage:{getItem(){throw Error('denied');},setItem(){throw Error('denied');}}}).run('resetStage()'));
   const malformed=browser({storage:{getItem:()=>'{"scene":{"x":"bad","y":0},"courtyard":{"x":null,"y":null}}',setItem(){}}});
   assert.equal(malformed.ids.get('scene').style.transform,'translate(0px, 0px)');
+});
+
+test('roster groups cwd projects, collapses groups and persists flat mode while demo switches locally', async () => {
+  const b=browser();
+  b.run(`data={agents:[{address:'t1',app:'claude-code',tab_name:'Claude Code',title:'Km-mcp 請求範圍交接',cwd:'C:/GitHub/enterprise-km-mcp',status:'working',space:'s',space_name:'AI-Workspace',seq:1},{address:'t2',app:'codex',cwd:'C:/GitHub/herdr-office',status:'idle',space:'s',space_name:'AI-Workspace',seq:2}],spaces:[],names:{},interns:{},talks:[],watered:{}};render();`);
+  const roster=b.ids.get('roster');
+  assert.match(roster.innerHTML,/2 組 · 2 位/); assert.match(roster.innerHTML,/data-roster-key="s:enterprise-km-mcp"/);
+  assert.match(roster.innerHTML,/· AI-Workspace/); assert.match(roster.innerHTML,/Km-mcp 請求範圍交接/);
+  const click=(key,value)=>roster.events.click({target:{closest:selector=>selector===`[data-${key}]`?{dataset:{[key==='roster-key'?'rosterKey':'rosterMode']:value}}:null}});
+  click('roster-key','s:enterprise-km-mcp');
+  assert.doesNotMatch(roster.innerHTML,/class="agent[^"]*" data-addr="t1"/);
+  assert.match(roster.innerHTML,/aria-expanded="false"/);
+  click('roster-key','s:enterprise-km-mcp'); assert.match(roster.innerHTML,/data-addr="t1"/);
+  await click('roster-mode','flat');
+  const request=b.requests.find(r=>r.url==='/api/set-roster-group');
+  assert.deepEqual(JSON.parse(request.options.body),{mode:'flat'}); assert.equal(request.options.headers['x-office-token'],'fixture-token');
+  assert.equal(b.run('data.rosterGroup'),'flat');
+  assert.doesNotMatch(roster.innerHTML,/class="group-heading"/);
+  b.run(`data.demo=true;render();`); const n=b.requests.length;
+  await click('roster-mode','project'); assert.match(roster.innerHTML,/class="group-heading"/); assert.equal(b.requests.length,n);
+});
+
+test('six colliding hashes use distinct matching actors, roster heads and inspector; off-desk foot tags follow into courtyard', async () => {
+  const addresses=[]; for(let i=0;addresses.length<6;i++)if(logic.paletteOf('same'+i)===0)addresses.push('same'+i);
+  const b=browser({width:1280});
+  b.context.fixtureAgents=addresses.map((address,seq)=>({address,seq,status:['working','working','idle','blocked','done','tired'][seq],app:'codex',space:'s',space_name:'AI-Workspace',cwd:'C:/GitHub/herdr-office'}));
+  b.run(`data={agents:fixtureAgents,spaces:[],names:{[fixtureAgents[2].address]:'小明'},interns:{},talks:[],watered:{}};render();`);
+  const palettes=logic.assignPalettes(b.context.fixtureAgents), actors=b.ids.get('actors').children;
+  const used=[];
+  for(const a of b.context.fixtureAgents) {
+    const actor=actors.find(el=>el.dataset.addr===a.address), expected=palettes[a.address];
+    const index=Number(actor.innerHTML.match(/\/img\/[A-Za-z]+-(\d+)\.svg/)[1]); used.push(index); assert.equal(index,expected);
+    assert.ok(b.ids.get('roster').innerHTML.includes(`head-${expected}.svg`));
+    if(['working','tired'].includes(a.status)) assert.doesNotMatch(actor.innerHTML,/class="foot-tag"/);
+    else assert.match(actor.innerHTML,/class="foot-tag"/);
+  }
+  assert.equal(new Set(used).size,6);
+  assert.match(actors.find(el=>el.dataset.addr===addresses[2]).innerHTML,/>小明<\/div>/);
+  assert.ok(b.ids.get('inspector-person').innerHTML.includes(`head-${palettes[addresses[0]]}.svg`));
+  b.context.visitor=addresses[2];
+  b.run(`errands[visitor]={kind:'courtyard',since:Date.now(),until:Date.now()+50000,route:[{place:[28,82,'stand'],duration:50000}]};render();goTo(visitor);`);
+  const visitor=b.ids.get('court-actors').children.find(el=>el.dataset.addr===addresses[2]);
+  assert.match(visitor.innerHTML,/class="foot-tag"/); assert.ok(visitor.innerHTML.includes(`stand-${palettes[addresses[2]]}.svg`));
 });
