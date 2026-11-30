@@ -34,6 +34,7 @@ echo "[check] Node.js $node_version; Herdr: $herdr"
 
 force_flag=""; [ "$force" = 1 ] && force_flag="--force"
 dry_flag=""; [ "$dry" = 1 ] && dry_flag="--dry-run"
+node "$root/scripts/setup-env.mjs" $dry_flag || fail 'Executable path setup failed.'
 
 # Preview first, so a broken settings.json stops the install before anything is copied.
 if [ "$statusline" = 1 ]; then

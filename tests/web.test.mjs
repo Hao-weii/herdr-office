@@ -8,7 +8,46 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { windowCommand } from "../mods/office/web/server.mjs";
+import { windowCommand, createTerminalCache, stateSignature, shouldExitIdle } from "../mods/office/web/server.mjs";
+
+test("hc metadata cache refreshes only new, changed or expired terminals", async () => {
+  const calls = [];
+  const cache = createTerminalCache(async (address) => {
+    calls.push(address);
+    return { address, title: "Task", labels: { "office.name": "Name" }, parent: "parent" };
+  });
+  const live = [{ address: "t1", status: "idle" }, { address: "t2", status: "working" }];
+  const ls = { spaces: [{ tabs: [{ terminals: [{ terminal: "t1", status: "idle" }, { terminal: "t2", status: "working" }] }] }] };
+  await Promise.all([cache.getAll(live, ls, 0), cache.getAll(live, ls, 0)]);
+  assert.deepEqual(calls, ["t1", "t2"]);
+  await cache.getAll(live, ls, 14999);
+  assert.equal(calls.length, 2);
+  live[0].status = "working";
+  await cache.getAll(live, ls, 14999);
+  assert.deepEqual(calls, ["t1", "t2", "t1"]);
+  ls.spaces[0].tabs[0].terminals[1].status = "done";
+  await cache.getAll(live, ls, 14999);
+  assert.equal(calls.at(-1), "t2");
+  const result = await cache.getAll(live, ls, 29999);
+  assert.equal(calls.length, 6);
+  assert.equal(result.t1.labels["office.name"], "Name");
+  assert.equal(cache.entries.get("t1").parent, "parent");
+  await cache.getAll(live.slice(0, 1), ls, 30000);
+  assert.equal(cache.entries.has("t2"), false);
+  assert.equal(stateSignature({ at: 1, agents: [] }), stateSignature({ at: 2, agents: [] }));
+  assert.equal(shouldExitIdle(1, 0, 999999), false);
+  assert.equal(shouldExitIdle(0, 0, 999999), true);
+});
+
+test("failed hc metadata fetches retry instead of poisoning the cache", async () => {
+  let calls = 0;
+  const cache = createTerminalCache(async (address) => {
+    if (++calls === 1) throw new Error("temporary failure");
+    return { address };
+  });
+  assert.deepEqual(await cache.getAll([{ address: "t1" }], {}, 0), {});
+  assert.ok((await cache.getAll([{ address: "t1" }], {}, 1)).t1);
+});
 
 const PORT = 7400 + Math.floor(Math.random() * 90);
 
@@ -91,4 +130,37 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   assert.equal((await get("/api/water", { host: "evil.example" }, "POST", JSON.stringify({ tree: "28,52" }))).status, 403);
   assert.equal((await fetch(`${BASE}/api/water`, { method: "POST", body: "{" })).status, 400);
   assert.deepEqual(JSON.parse(readFileSync(join(home, "shared.json"), "utf8")), shared);
+
+  assert.equal((await get("/api/events", { origin: "https://evil.example" })).status, 403);
+  const stream = await fetch(`${BASE}/api/events`);
+  assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+  const reader = stream.body.getReader(), decoder = new TextDecoder();
+  let buffer = "";
+  const seen = [];
+  const readUntil = async (predicate) => {
+    const limit = setTimeout(() => reader.cancel(), 5000);
+    try {
+      while (!predicate()) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("SSE closed before the expected update");
+        buffer += decoder.decode(value, { stream: true });
+        for (;;) {
+          const end = buffer.indexOf("\n\n");
+          if (end < 0) break;
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (frame.startsWith(":")) seen.push({ keepalive: true });
+          else if (frame.startsWith("data: ")) seen.push(JSON.parse(frame.slice(6)));
+        }
+      }
+    } finally { clearTimeout(limit); }
+  };
+  try {
+    await readUntil(() => seen.some((frame) => frame.agents));
+    assert.ok(seen.some((frame) => frame.keepalive));
+    writeFileSync(join(home, "shared.json"), JSON.stringify({ ...shared, "office.style": "cozy" }));
+    await readUntil(() => seen.some((frame) => frame.style === "cozy"));
+    const signatures = seen.filter((frame) => frame.agents).map(stateSignature);
+    assert.equal(new Set(signatures).size, signatures.length);
+  } finally { await reader.cancel(); }
 });

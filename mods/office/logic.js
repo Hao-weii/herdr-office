@@ -33,6 +33,106 @@ export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21
 export const PALETTES = 6;
 export const WALK = { duration: 1400, easing: "ease-in-out" };
 
+export const STYLES = [
+  { id: "modern", label: "現代明亮", ui: { label: "#ffffffe6", labelBorder: "#d1d1d6", text: "#3a3a3c", plate: "#ffffff", wall: "#d6e8efd9", wallBorder: "#a7adb4" } },
+  { id: "cozy", label: "溫暖木質", ui: { label: "#fffaf0e6", labelBorder: "#3b2a1e", text: "#5b4330", plate: "#fffaf0", wall: "#a8794e", wallBorder: "#3b2a1e" } },
+  { id: "night", label: "夜間", ui: { label: "#1c1c1ee6", labelBorder: "#4a4f5a", text: "#d8d8dc", plate: "#2c2c2e", wall: "#2a3a55d9", wallBorder: "#4a4f5a" } },
+];
+export const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
+export const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
+
+// Deterministic with supplied time/randomness. Return new state maps without mutating
+// the input; `changed` means a visible errand changed, rather than just a rest timestamp.
+export function stepErrands({ agents, errands: previousErrands, rested: previousRested, officeOf = {}, now, rng = Math.random }) {
+  const errands = { ...previousErrands }, rested = { ...previousRested };
+  const byAddress = Object.fromEntries(agents.map((a) => [a.address, a]));
+  let changed = false;
+  for (const [key, e] of Object.entries(errands)) {
+    if (e.until > now && byAddress[key]?.status === "idle") continue;
+    delete errands[key];
+    rested[key] = now;
+    changed = true;
+  }
+  for (const key of Object.keys(rested)) if (byAddress[key]?.status !== "idle") delete rested[key];
+  const idle = agents.filter((a) => a.status === "idle");
+  for (const a of idle) rested[a.address] ??= now;
+  if (Object.keys(errands).length < Math.max(1, Math.ceil(idle.length / 3)) && rng() < 0.3) {
+    const pick = (xs) => xs[Math.floor(rng() * xs.length)];
+    const ready = idle.filter((a) => !errands[a.address] && now - rested[a.address] > ERRAND_MS.rest);
+    const who = ready.length ? pick(ready) : null;
+    const office = (a) => officeOf[a.address] ?? 0;
+    const working = who ? agents.filter((a) => a.status === "working" && office(a) === office(who)) : [];
+    const taken = new Set(Object.entries(errands).filter(([key]) => byAddress[key] && who && office(byAddress[key]) === office(who)).map(([, e]) => e.kind));
+    const kinds = ["water", "window", "cat", "chat", "chat", "courtyard"].filter((k) => k === "window" || (k === "chat" ? working.length > 0 : !taken.has(k)));
+    if (who && kinds.length) {
+      const kind = pick(kinds);
+      if (kind === "courtyard") {
+        const route = courtyardRoute(pick(["walk", "walk", "terrace", "pond", "meadow", "tree"]), who.seq);
+        errands[who.address] = { kind, route, since: now, until: now + route.reduce((sum, step) => sum + step.duration, 0) };
+      } else {
+        errands[who.address] = { kind, with: kind === "chat" ? pick(working).address : null,
+          until: now + WALK.duration + ERRAND_MS.min + rng() * (ERRAND_MS.max - ERRAND_MS.min) };
+      }
+      changed = true;
+    }
+  }
+  return { changed, errands, rested };
+}
+
+// Compose one floor independently of either renderer. Keep outside agents in `placed` for
+// their vacant desk plates; only `inside` contains actors to draw indoors.
+export function buildSceneFrame({ all, floor = 0, per, cap, seatsMap, ownerMap, meeting = null,
+  trips = {}, talks = [], errands = {}, entering = {}, stageW, stageH, pref = "auto" }) {
+  const base = floor * per;
+  const officeOf = Object.fromEntries(all.map((a) => [a.address, Math.floor(seatsMap[a.address] / per)]));
+  const meets = (a) => !!meeting && meeting.participants.includes(a.address);
+  const list = all.filter((a) => meets(a) ? floor === 0 : officeOf[a.address] === floor);
+  const owner = {};
+  for (const [pod, space] of Object.entries(ownerMap)) if (Math.floor(Number(pod) / cap) === floor) owner[Number(pod) - floor * cap] = space;
+  const rows = Math.max(1, Math.ceil(Math.max(0, ...Object.keys(owner).map((p) => Number(p) + 1)) / PODS_PER_ROW));
+  const chairs = meeting ? meeting.participants.filter((id) => list.some((a) => a.address === id)) : [];
+  const L = pickLayout({ stageW, stageH, rows, meet: chairs.length > 0, pref });
+  const count = { working: 0, blocked: 0, done: 0, tired: 0, idle: 0 };
+  const placed = list.map((a) => {
+    const seat = officeOf[a.address] === floor ? seatsMap[a.address] - base : null;
+    const chair = chairs.indexOf(a.address);
+    if (chair >= 0) {
+      const [x, y, pose] = MEET_SEATS[chair];
+      return { a, seat, meeting: true, place: [L.mo.x + x, L.mo.y + y, pose] };
+    }
+    const key = a.status in count ? a.status : "idle";
+    const place = spot({ ...a, status: key }, seat, count[key]++, L.lo), trip = trips[a.address];
+    return { a, seat, trip, place: trip ? [DOOR[0], DOOR[1], "stand"] : place };
+  });
+  const inside = placed.filter((p) => !p.trip?.place);
+  const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
+  const talkOf = Object.fromEntries(talks.map((x) => [x.from, x]));
+  for (const p of inside) {
+    const talk = talkOf[p.a.address], to = talk && at[talk.to];
+    if (!to || p.meeting || to === p) continue;
+    p.talk = talk;
+    p.place = [Math.min(to.place[0] + 17, L.w - 9), to.place[1] - (to.place[2] === "type" ? 2 : 3), "stand"];
+  }
+  let atWindow = 0;
+  for (const p of inside) {
+    const e = errands[p.a.address];
+    if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
+    const place = errandSpot(e.kind, L.lo, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
+    if (!place) continue;
+    p.place = [Math.min(place[0], L.w - 9), place[1], place[2]];
+    p.errand = e;
+  }
+  for (const p of inside) if (entering[p.a.address] != null && !p.meeting) p.place = [DOOR[0], DOOR[1], "stand"];
+  const farPlates = placed.filter((p) => p.seat != null && seatAt(p.seat).north && !["typeFront", "slumpFront"].includes(p.place[2]));
+  const colors = {}, counts = {};
+  for (const a of all) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
+  for (const a of list) counts[a.space] = (counts[a.space] ?? 0) + 1;
+  const legend = [...new Map(list.map((a) => [a.space, a.space_name])).entries()];
+  const spaceNames = Object.fromEntries(all.map((a) => [a.space, a.space_name]));
+  return { list, owner, rows, L, placed, inside, farPlates, colors, counts, legend, spaceNames, at, base,
+    gateOpen: placed.some((p) => p.trip) };
+}
+
 export const STATUS = {
   blocked: { label: "等你回覆", mark: "!" },
   done: { label: "做完了", mark: "✓" },

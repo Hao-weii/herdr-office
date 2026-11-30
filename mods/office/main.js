@@ -17,108 +17,21 @@
 // Art: art/generate.mjs. Usage: usage.mjs.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, terminals, spaces, panes, knownAgents, theme, run, props, openOverlay, closeOverlay, exec, hc, appHome, checking, shared, setShared, readTextFile, notify, window as herdrWindow } from "herdr";
+import { v_flex, h_flex } from "gpui-base";
+import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay, appHome, checking, shared, setShared, readTextFile, notify } from "herdr";
 import * as fs from "fs/promises";
 import {
-  SCENE_W, WALL_H, LOUNGE_H, FILL_H, LOUNGE_SPOTS, QUEUE_X, QUEUE_Y, MEET_H, MEET_SEATS, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, PALETTES, WALK, STATUS, ORDER, paletteOf, clean, task, spot, windowName, tokens, resetsIn, pickLayout,
-  POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DOOR, DESK_PAD, tagWidth, packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents,
-  ERRANDS, ERRAND_MS, errandSpot, phaseAt, clockText, DEMO, menuItems, DISPATCH_TITLE, nextInQueue, isQuotaError,
-  openFileCommand, COURT_W, COURT_H, ORCHARD, courtyardRoute, courtyardStep,
+  SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
+  STATUS, ORDER, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
+  packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
+  nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
+import { statusColor, styleOf, layoutOf, phaseNow, whoIs, startAgent, runNode } from "./view-support.js";
+import { overlays } from "./overlays.js";
+import { usageView } from "./usage-view.js";
+import { courtyardView } from "./courtyard-view.js";
 
-const statusColor = (t, s) => t[s] ?? (s === "tired" ? "#a68bd4" : t.muted);
-
-// Looks the person can pick (art in img/<id>/), and how the room is laid out. Saved in shared state.
-const STYLES = [
-  { id: "modern", label: "現代明亮", ui: { label: "#ffffffe6", labelBorder: "#d1d1d6", text: "#3a3a3c", plate: "#ffffff", wall: "#d6e8efd9", wallBorder: "#a7adb4" } },
-  { id: "cozy", label: "溫暖木質", ui: { label: "#fffaf0e6", labelBorder: "#3b2a1e", text: "#5b4330", plate: "#fffaf0", wall: "#a8794e", wallBorder: "#3b2a1e" } },
-  { id: "night", label: "夜間", ui: { label: "#1c1c1ee6", labelBorder: "#4a4f5a", text: "#d8d8dc", plate: "#2c2c2e", wall: "#2a3a55d9", wallBorder: "#4a4f5a" } },
-];
-const LAYOUTS = [
-  { id: "auto", label: "自動" },
-  { id: "tall", label: "上下" },
-  { id: "wide", label: "左右" },
-];
-// Whether the window follows the clock (sunset, night) or stays at daytime.
-const DAYNIGHT = [
-  { id: "auto", label: "跟著時間" },
-  { id: "off", label: "固定白天" },
-];
-const styleOf = () => STYLES.find((x) => x.id === shared("office.style")) ?? STYLES[0];
-const layoutOf = () => LAYOUTS.find((x) => x.id === shared("office.layout")) ?? LAYOUTS[0];
-const daynightOf = () => DAYNIGHT.find((x) => x.id === shared("office.daynight")) ?? DAYNIGHT[0];
-// The night style is always night; the others follow the clock unless the person turned it off.
-// `hour` pins the clock for previews (data/office/demo with "hour=18").
-const phaseNow = (hour = null) => styleOf().id === "night" ? "night"
-  : daynightOf().id !== "auto" ? "day"
-  : phaseAt(hour === null ? new Date() : new Date(2000, 0, 1, hour));
-// Rug colors, one per space in turn, so neighbours never match: a see-through fill and a stronger edge.
-// The roster at its tallest (five rows, then it scrolls), and the office tabs row.
 const ROSTER_MAX = 5 * 28 + 12, TABS_H = 30;
-const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
-const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
-
-// Herdr draws mods only inside its one window, so the desktop window is a browser page
-// (web/server.mjs) that shows the office and can go on another screen.
-function openDesktop() {
-  exec("node", [`${appHome()}/mods/office/web/server.mjs`, "--open"], { timeout: 20000 })
-    .catch((e) => notify({ title: "桌面視窗沒開成", body: String(e?.message ?? e).slice(0, 200), level: "error" }));
-}
-
-
-// ---------- actions, shared by the panel and its menus and dialogs ----------
-
-const spaceById = (id) => spaces().find((x) => x.id === id) ?? null;
-// An unnamed agent, for people: what it is on, else its tool.
-const whoIs = (a) => (a ? task(a) || toolOf(a) : "");
-
-// Where a space's new terminals should start: its first terminal's live folder, else where the
-// space was made (as Herdr's own space menu does).
-function placeOf(s) {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || undefined;
-}
-
-// Starts an agent in a new tab of `space`, and holds `seat` (in offices of `cap` pods) for it for
-// a minute, so it walks in and sits where it was clicked. `prog`: which agent (default: the one
-// picked most, installed); `task`: its first message. Not in the made-up preview office.
-async function startAgent({ space, seat, cap, prog, task, demo }) {
-  if (demo) return notify({ title: "預覽模式", body: "預覽模式裡的辦公室是假的，點空位不會開新的 Agent。", level: "info" });
-  const s = spaceById(space);
-  if (!s) return notify({ title: "沒開成", body: "找不到這個 Space，可能已經關掉了。", level: "error" });
-  try {
-    const p = prog ?? (await knownAgents({ on: s.machine })).find((k) => k.installed);
-    if (!p) return notify({ title: "沒開成", body: "這台電腦沒有偵測到已安裝的 Agent（Claude Code、Codex…）。", level: "error" });
-    const now = Date.now();
-    setShared("office.reserved", [...(shared("office.reserved") ?? []).filter((r) => r.until > now), { space: s.id, seat, cap, until: now + 60000 }]);
-    run("tab.new", { space: s.id, folder: placeOf(s), argv: p.run, ...(task ? { task } : {}), focus: true });
-  } catch (e) {
-    notify({ title: "沒開成", body: String(e?.message ?? e).slice(0, 200), level: "error" });
-  }
-}
-
-// Logs a message to talk.jsonl like the herdr-team skill does (the latest 100 lines).
-async function logTalk(entry) {
-  const dir = `${appHome()}/data/office`, path = `${dir}/talk.jsonl`;
-  await fs.mkdir(dir, { recursive: true });
-  await fs.appendFile(path, JSON.stringify(entry) + "\n");
-  const lines = ((await readTextFile(path)) ?? "").split("\n").filter(Boolean);
-  if (lines.length > 100) {
-    const tmp = `${path}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, lines.slice(-100).join("\n") + "\n");
-    await fs.rename(tmp, path);
-  }
-}
-
-// A dialog's button: plain, or filled (`primary`, in `color` when given, e.g. red to stop work).
-function dialogButton(t, id, text, primary, action, color) {
-  const bg = primary ? color ?? t.solid : t.raised;
-  return h_flex().id(id).h(30).px(14).items_center().rounded(7)
-    .border(1).border_color(primary ? bg : t.input).bg(bg)
-    .text_color(primary ? (color ? "#ffffff" : t.solid_foreground) : t.foreground).text_size(12.5)
-    .hover((st) => st.opacity(0.88)).on_click(action).child(text);
-}
 
 export default class Office extends View {
   init(_props, cx) {
@@ -129,6 +42,7 @@ export default class Office extends View {
     // Walking: where each agent stood last render, and until when it is walking.
     this.last = {};
     this.walking = {};
+    this.tickCx = cx;
     if (props()?.rename) return this.initRename(cx);
     if (props()?.settings) return;
     if (props()?.meetingSetup) return this.initMeetingSetup(cx);
@@ -156,15 +70,6 @@ export default class Office extends View {
     cx.timer.every(2000, (cx) => this.errandTick(cx));
     // The wall clock, and the sky when the hour turns.
     cx.timer.every(10000, (cx) => { const c = clockText(); if (c !== this.clock) { this.clock = c; cx.notify(); } });
-    // Sit them down once they arrive; send newcomers on from the doorway; keep the seat map.
-    cx.timer.every(300, (cx) => {
-      const now = Date.now();
-      let done = false;
-      for (const [k, until] of Object.entries(this.walking)) if (until <= now) { delete this.walking[k]; done = true; }
-      for (const [k, since] of Object.entries(this.entering)) if (now - since >= 300) { delete this.entering[k]; done = true; }
-      this.saveSeats();
-      if (done || this.courtyardNext <= now) cx.notify();
-    });
   }
 
   // The agents to draw: the real ones, or the made-up office while previewing.
@@ -180,196 +85,6 @@ export default class Office extends View {
   }
 
   // ---------- actions ----------
-  // Right-click an agent (in the room, on its nameplate or in the roster) for a menu that fits its
-  // status; click an empty seat to start an agent there. The menu and the dialogs are this mod
-  // again, opened as overlays with a role in their props.
-
-  menu(a) {
-    openOverlay({
-      mod: "office", kind: "popup", width: 190,
-      props: { menu: a.address, status: a.status, pinned: !!a.pinned, name: this.names()[a.address] ?? "", task: task(a) || a.space_name, demo: !!this.demo },
-    });
-  }
-
-  // An `hc run` intern: look, go, or end it.
-  internMenu(x) {
-    openOverlay({ mod: "office", kind: "popup", width: 190, props: { menu: x.id, intern: true, status: x.status, name: "", task: x.text, demo: !!this.demo } });
-  }
-
-  // An empty seat, right-clicked: which agent to start there.
-  seatMenu(seat) {
-    openOverlay({ mod: "office", kind: "popup", width: 210, props: { seatMenu: true, seat, demo: !!this.demo } });
-  }
-
-  initMenu(cx) {
-    this.at = 0;
-    this.known = null;
-    this.handle = cx.focus_handle();
-    this.handle.focus();
-    const p = props();
-    if (p.seatMenu) cx.spawn(async (cx) => {
-      const s = spaceById(p.seat.space);
-      try { this.known = (await knownAgents({ on: s?.machine ?? null })).filter((k) => k.installed); } catch { this.known = []; }
-      cx.notify();
-    });
-  }
-
-  menuList() {
-    const p = props();
-    if (p.seatMenu) return [
-      ...(this.known ?? []).map((k) => ({ id: "start", label: `開 ${k.name}`, prog: k })),
-      { id: "startTask", label: "帶著任務開…" },
-    ];
-    return menuItems(p);
-  }
-
-  choose(i) {
-    const p = props();
-    const it = this.menuList()[i];
-    if (!it) return;
-    closeOverlay(p.overlay);
-    const terminal = p.menu, who = p.name || p.task || terminal;
-    const dialog = (width, extra) => openOverlay({ mod: "office", kind: "dialog", width, props: extra });
-    if (it.id === "focus") run("agent.focus", { terminal });
-    else if (it.id === "peek") run("terminal.peek", { terminal });
-    else if (it.id === "pin") run("terminal.pin", { terminal, pinned: !p.pinned });
-    else if (it.id === "rename") dialog(340, { rename: terminal, value: p.name ?? "", task: p.task });
-    else if (it.id === "dispatch") dialog(420, { dispatch: terminal, status: p.status, who, demo: p.demo });
-    else if (it.id === "interrupt" || it.id === "kill") dialog(380, { confirm: it.id, terminal, who, demo: p.demo });
-    else if (it.id === "start") startAgent({ ...p.seat, prog: it.prog, demo: p.demo });
-    else if (it.id === "startTask") dialog(420, { startTask: true, seat: p.seat, demo: p.demo });
-  }
-
-  renderMenu() {
-    const t = theme();
-    const p = props();
-    const list = this.menuList();
-    const head = p.seatMenu ? `在 ${p.seat.name} 開新的 Agent` : p.name || p.task;
-    return v_flex().id("office-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.5)
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at);
-        else if (e.key === "escape") closeOverlay(p.overlay);
-        else return;
-        cx.notify();
-      })
-      .when(!!head, (el) => el.child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(head)))
-      .when(p.seatMenu && this.known === null, (el) => el.child(div().px(8).h(28).flex().items_center().text_color(t.dim).child("找可以開的 Agent…")))
-      .when(p.seatMenu && this.known?.length === 0, (el) => el.child(div().px(8).h(28).flex().items_center().text_color(t.dim).child("沒有偵測到已安裝的 Agent")))
-      .children(list.map((it, i) => v_flex()
-        .when(it.danger && !list[i - 1]?.danger, (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-        .child(h_flex().id(`om-${i}`).h(30).px(8).rounded(7).items_center()
-          .text_color(it.danger ? t.blocked : t.foreground)
-          .when(i === this.at, (el) => el.bg(t.selected))
-          .hover((st) => st.bg(t.hover))
-          .on_click(() => this.choose(i))
-          .child(it.label))));
-  }
-
-  // The send dialog: one line for the agent, pasted into it with `hc send`; the office shows it
-  // as a bubble from your desk. Also the "start with a task" dialog for an empty seat.
-  initSend(cx) {
-    const p = props();
-    this.error = null;
-    this.input = InputState.new({ value: "", placeholder: p.startTask ? "例如：幫我看一下登入的 bug" : "要交代的事，按 Enter 送出" });
-    this.input.on("submit", (_e, cx) => this.send(cx));
-    this.input.focus();
-    cx.timer.after(300, () => this.input.focus());
-    this.handle = cx.focus_handle();
-  }
-
-  send(cx) {
-    const p = props();
-    const text = (this.input.value() ?? "").trim();
-    if (!text) { this.error = p.startTask ? "先寫下第一件要做的事" : "先寫下要交代的事"; return cx.notify(); }
-    if (p.demo) { this.error = "預覽模式裡的同事是假的，不會真的送出"; return cx.notify(); }
-    closeOverlay(p.overlay);
-    if (p.startTask) return startAgent({ ...p.seat, task: text });
-    cx.spawn(async () => {
-      try {
-        const r = await hc(["send", p.dispatch, text]);
-        if (r.code !== 0) throw new Error(r.stderr || r.stdout || `hc send 結束碼 ${r.code}`);
-        await logTalk({ at: Date.now(), from: "you", to: p.dispatch, text: text.slice(0, 120) });
-        // Large pastes in Codex/Claude/agy TUIs can fold into `[Pasted Content ...]` and swallow
-        // the immediate Enter of `hc send`; nudge Enter once if an idle/done agent stays resting.
-        if (p.status !== "working") {
-          await new Promise((ok) => setTimeout(ok, 450));
-          const cur = agents().find((a) => a.address === p.dispatch);
-          if (cur && (cur.status === "idle" || cur.status === "done")) await hc(["keys", p.dispatch, "enter"]);
-        }
-      } catch (e) {
-        notify({ title: "沒送出去", body: String(e?.message ?? e).slice(0, 200), level: "error" });
-      }
-    });
-  }
-
-  renderSend() {
-    const t = theme();
-    const p = props();
-    const title = p.startTask ? `在 ${p.seat.name} 開新的 Agent` : `${DISPATCH_TITLE[p.status] ?? "派工"}給「${p.who}」`;
-    const hint = p.startTask
-      ? "會開一個新分頁跑你最常用的 Agent，這句話是它收到的第一則訊息。它會走進來坐到你點的位子。"
-      : p.status === "working"
-        ? "它正在工作，這句話會排進它的輸入框，等它看到再處理。"
-        : "這句話會貼進它的輸入框並按下 Enter。";
-    return v_flex().id("office-send").track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
-      .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
-      .child(div().text_size(14).font_semibold().truncate().child(title))
-      .child(div().text_size(11.5).text_color(t.dim).child(hint))
-      .child(Input.new(this.input).w_full())
-      .when(!!this.error, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
-      .child(h_flex().pt(4).gap(8).justify_end()
-        .child(dialogButton(t, "send-cancel", "取消", false, () => closeOverlay(p.overlay)))
-        .child(dialogButton(t, "send-ok", p.startTask ? "開始" : "送出", true, (_e, cx) => this.send(cx))));
-  }
-
-  // Asking before work stops: 喊停 (press its stop key, it can go on later) or 收工 (end the
-  // terminal and its subagents).
-  initConfirm(cx) {
-    this.handle = cx.focus_handle();
-    this.handle.focus();
-    this.error = null;
-  }
-
-  confirmed(cx) {
-    const p = props();
-    if (p.demo) { this.error = "預覽模式裡的同事是假的，不會真的停下來"; return cx.notify(); }
-    closeOverlay(p.overlay);
-    if (p.confirm === "kill") return run("terminal.kill", { terminal: p.terminal });
-    cx.spawn(async () => {
-      try {
-        const r = await hc(["interrupt", p.terminal]);
-        if (r.code !== 0) throw new Error(r.stderr || r.stdout || `hc interrupt 結束碼 ${r.code}`);
-      } catch (e) {
-        notify({ title: "沒喊停成功", body: String(e?.message ?? e).slice(0, 200), level: "error" });
-      }
-    });
-  }
-
-  renderConfirm() {
-    const t = theme();
-    const p = props();
-    const kill = p.confirm === "kill";
-    return v_flex().id("office-confirm").track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (e.key === "enter") this.confirmed(cx);
-        else if (e.key === "escape") closeOverlay(p.overlay);
-        else return;
-        cx.stop_propagation();
-      })
-      .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
-      .child(div().text_size(14).font_semibold().truncate().child(kill ? `讓「${p.who}」收工？` : `叫「${p.who}」停下來？`))
-      .child(div().text_size(11.5).text_color(t.muted).child(kill
-        ? "會結束它的終端機和它開的子代理，正在做的事會中斷，沒辦法復原。"
-        : "會在它的終端機按下停止鍵，手上這一步會中斷。之後可以再派工叫它繼續。"))
-      .when(!!this.error, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
-      .child(h_flex().pt(4).gap(8).justify_end()
-        .child(dialogButton(t, "confirm-no", "取消", false, () => closeOverlay(p.overlay)))
-        .child(dialogButton(t, "confirm-yes", kill ? "收工" : "喊停", true, (_e, cx) => this.confirmed(cx), t.blocked)));
-  }
-
   // The free seats in the shown office, each a spot to click: start your usual agent there
   // (right-click: pick one, or give it a first task). A seat on a space's island starts it in that
   // space; one on an empty island, in the space Herdr shows.
@@ -415,74 +130,15 @@ export default class Office extends View {
       .child("你的桌子");
   }
 
-
   // ---------- errands ----------
 
   // Every couple of seconds: send errands home when they're over (or the agent got busy), and
   // now and then send an idle agent that has rested a while on a new one. A few at a time.
   errandTick(cx) {
-    const now = Date.now();
-    const list = this.people();
-    const byAddress = Object.fromEntries(list.map((a) => [a.address, a]));
-    let changed = false;
-    for (const [k, e] of Object.entries(this.errands)) {
-      if (e.until > now && byAddress[k]?.status === "idle") continue;
-      delete this.errands[k];
-      this.rested[k] = now;
-      changed = true;
-    }
-    for (const k of Object.keys(this.rested)) if (byAddress[k]?.status !== "idle") delete this.rested[k];
-    const idle = list.filter((a) => a.status === "idle");
-    for (const a of idle) this.rested[a.address] ??= now;
-    const out = Object.values(this.errands);
-    if (out.length < Math.max(1, Math.ceil(idle.length / 3)) && Math.random() < 0.3) {
-      const ready = idle.filter((a) => !this.errands[a.address] && now - this.rested[a.address] > ERRAND_MS.rest);
-      const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
-      const who = ready.length ? pick(ready) : null;
-      const office = (a) => this.officeOf?.[a.address] ?? 0;
-      // A chat is with someone working in the same office.
-      const working = who ? list.filter((a) => a.status === "working" && office(a) === office(who)) : [];
-      // One at the cooler and one with the cat at a time per office; the window has room for a few.
-      const taken = new Set(Object.entries(this.errands).filter(([k]) => byAddress[k] && who && office(byAddress[k]) === office(who)).map(([, e]) => e.kind));
-      const kinds = ["water", "window", "cat", "chat", "chat", "courtyard"].filter((k) =>
-        k === "window" || (k === "chat" ? working.length > 0 : !taken.has(k)));
-      if (who && kinds.length) {
-        const kind = pick(kinds);
-        if (kind === "courtyard") {
-          const area = pick(["walk", "walk", "terrace", "pond", "meadow", "tree"]);
-          const route = courtyardRoute(area, who.seq);
-          this.errands[who.address] = { kind, route, since: now, until: now + route.reduce((sum, step) => sum + step.duration, 0) };
-        } else {
-          this.errands[who.address] = {
-            kind, with: kind === "chat" ? pick(working).address : null,
-            until: now + WALK.duration + ERRAND_MS.min + Math.random() * (ERRAND_MS.max - ERRAND_MS.min),
-          };
-        }
-        changed = true;
-      }
-    }
+    const { changed, errands, rested } = stepErrands({ agents: this.people(), errands: this.errands, rested: this.rested, officeOf: this.officeOf, now: Date.now() });
+    this.errands = errands;
+    this.rested = rested;
     if (changed) cx.notify();
-  }
-
-  courtyardTrips(list, meeting) {
-    const now = Date.now();
-    const trips = {};
-    this.courtyardNext = Infinity;
-    const talking = new Set((this.talks ?? []).flatMap(({ from, to }) => [from, to]));
-    for (const a of list) {
-      const trip = this.errands[a.address];
-      if (trip?.kind !== "courtyard" || a.status !== "idle") continue;
-      if (meeting?.participants.includes(a.address) || talking.has(a.address)) {
-        delete this.errands[a.address];
-        this.rested[a.address] = now;
-        continue;
-      }
-      const step = courtyardStep(trip.route, now - trip.since);
-      if (!step) continue;
-      trips[a.address] = step;
-      this.courtyardNext = Math.min(this.courtyardNext, trip.since + step.end);
-    }
-    return trips;
   }
 
   // What an agent on an errand is up to, over its head once it gets there.
@@ -625,98 +281,6 @@ export default class Office extends View {
       .text_size(9.5).flex().items_center().child(`+${n}`);
   }
 
-  initMeetingSetup(cx) {
-    this.topic = InputState.new({ value: "", placeholder: "例如：這個專案下一步該先做什麼？" });
-    this.topic.focus();
-    cx.timer.after(300, () => this.topic.focus());
-    this.picked = new Set(this.people().filter((a) => a.status !== "blocked" && a.status !== "tired").map((a) => a.address));
-    this.rounds = 2;
-    this.error = null;
-    this.handle = cx.focus_handle();
-  }
-
-  startMeeting(cx) {
-    const p = props();
-    const topic = (this.topic.value() ?? "").trim();
-    const list = agents().filter((a) => this.picked.has(a.address));
-    if (!topic) { this.error = "請先寫下會議題目"; return cx.notify(); }
-    if (list.length < 2) { this.error = "至少要選兩位參加"; return cx.notify(); }
-    if (list.length > MEET_SEATS.length) { this.error = `會議室最多 ${MEET_SEATS.length} 位`; return cx.notify(); }
-    const names = this.names();
-    const d = new Date(), pad = (n) => String(n).padStart(2, "0");
-    const id = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-    const req = { id, topic, rounds: this.rounds, participants: list.map((a) => ({ address: a.address, name: names[a.address] ?? null, tool: toolOf(a) })) };
-    cx.spawn(async () => {
-      const dir = `${appHome()}/data/office/requests`;
-      try {
-        await fs.mkdir(dir, { recursive: true });
-        await fs.writeFile(`${dir}/${id}.json`, JSON.stringify(req));
-        await exec("hc", ["run", "--bg", "--name", `office-meeting-${id}`, "node", `${appHome()}/mods/office/meeting.mjs`, `${dir}/${id}.json`], { timeout: 20000 });
-      } catch (e) {
-        notify({ title: "會議沒開成", body: String(e?.message ?? e).slice(0, 200), level: "error" });
-      }
-    });
-    closeOverlay(p.overlay);
-  }
-
-  stopMeeting() {
-    const m = this.meeting;
-    if (!m) return;
-    const base = `${appHome()}/data/office`;
-    this.meeting = { ...m, status: "cancelled", speaker: null, updated_at: Date.now() };
-    fs.writeFile(`${base}/cancel-${m.id}`, "cancel").catch(() => {});
-    fs.writeFile(`${base}/meeting.json`, JSON.stringify(this.meeting)).catch(() => {});
-    if (m.runner) exec("hc", ["kill", m.runner]).catch(() => {});
-  }
-
-  openMinutes() {
-    const m = this.meeting;
-    if (!m?.dir) return;
-    const [cmd, args] = openFileCommand(herdrWindow().platform, m.dir, "transcript.md");
-    exec(cmd, args).catch((e) => notify({ title: "打不開會議紀錄", body: `${m.dir}：${String(e?.message ?? e).slice(0, 160)}`, level: "error" }));
-  }
-
-  renderMeetingSetup() {
-    const t = theme();
-    const p = props();
-    const names = this.names();
-    const list = this.people();
-    const button = (id, text, primary, action) => h_flex().id(id).h(30).px(14).items_center().rounded(7)
-      .border(1).border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).hover((st) => st.opacity(0.88)).on_click(action).child(text);
-    return v_flex().id("office-meeting-setup").track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
-      .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
-      .child(div().text_size(14).font_semibold().child("開會"))
-      .child(div().text_size(11.5).text_color(t.dim).child("參加的 Agent 會走進會議室，輪流發言、回應彼此，最後由一位整理結論。"))
-      .child(div().pt(4).text_size(11.5).text_color(t.dim).child("題目"))
-      .child(Input.new(this.topic).w_full())
-      .child(div().pt(4).text_size(11.5).text_color(t.dim).child("誰參加"))
-      .child(v_flex().gap(2).children(list.map((a) => {
-        const on = this.picked.has(a.address), busy = a.status === "blocked" || a.status === "tired";
-        return h_flex().id(`pick-${a.address}`).h(28).px(6).gap(8).items_center().rounded(6)
-          .hover((el) => el.bg(t.hover))
-          .on_click((_e, cx) => { if (on) this.picked.delete(a.address); else this.picked.add(a.address); cx.notify(); })
-          .child(div().w(14).h(14).rounded(3).border(1).border_color(on ? t.accent : t.input).bg(on ? t.accent : t.raised)
-            .flex().items_center().justify_center().text_size(10).text_color(t.accent_foreground).child(on ? "✓" : ""))
-          .child(image(`mods/office/img/head-${paletteOf(a.address)}.svg`).w(16).h(14).flex_none())
-          .child(div().flex_1().min_w(0).truncate().text_size(12)
-            .child(`${names[a.address] ? names[a.address] + " · " : ""}${toolOf(a)} · ${task(a) || a.space_name}`))
-          .when(busy, (el) => el.child(div().text_size(10.5).text_color(statusColor(t, a.status))
-            .child(a.status === "tired" ? "沒精神中" : "等你回覆中")));
-      })))
-      .child(h_flex().pt(4).gap(8).items_center()
-        .child(div().text_size(11.5).text_color(t.dim).child("發言幾輪"))
-        .children([1, 2, 3].map((n) => h_flex().id(`rounds-${n}`).w(30).h(24).rounded(6).justify_center().items_center().text_size(12)
-          .border(1).border_color(n === this.rounds ? t.accent : t.input).bg(n === this.rounds ? t.selected : t.raised)
-          .on_click((_e, cx) => { this.rounds = n; cx.notify(); })
-          .child(String(n)))))
-      .when(!!this.error, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
-      .child(h_flex().pt(6).gap(8).justify_end()
-        .child(button("meeting-cancel", "取消", false, () => closeOverlay(p.overlay)))
-        .child(button("meeting-start", "開始開會", true, (_e, cx) => this.startMeeting(cx))));
-  }
-
   // A speech bubble: what a character says right now.
   bubble(text, t) {
     return div().h(18).px(6).rounded(9).bg("#ffffff").border(1).border_color("#3a3a3c").text_color("#1c1c1e")
@@ -736,114 +300,14 @@ export default class Office extends View {
     return out;
   }
 
-  rename(a) {
-    openOverlay({ mod: "office", kind: "dialog", width: 340, props: { rename: a.address, value: this.names()[a.address] ?? "", task: task(a) || a.space_name } });
-  }
-
-  initRename(cx) {
-    const p = props();
-    this.input = InputState.new({ value: p.value ?? "", placeholder: "例如：小明" });
-    if (p.value) this.input.set_selected_range({ start: 0, end: p.value.length });
-    this.input.on("submit", (_e, cx) => this.saveName(cx));
-    this.input.focus();
-    cx.timer.after(300, () => this.input.focus());
-    this.handle = cx.focus_handle();
-  }
-
-  saveName(cx) {
-    const p = props();
-    const name = (this.input.value() ?? "").trim().slice(0, 20);
-    cx.spawn(async () => { try { await hc(["label", p.rename, `office.name=${name}`]); } catch { /* nothing to undo */ } });
-    closeOverlay(p.overlay);
-  }
-
-  renderRename() {
-    const t = theme();
-    const p = props();
-    const button = (id, text, primary, action) => h_flex().id(id).h(30).px(14).items_center().rounded(7)
-      .border(1).border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).hover((s) => s.opacity(0.88)).on_click(action).child(text);
-    return v_flex().id("office-rename").track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
-      .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
-      .child(div().text_size(14).font_semibold().child("幫這位同事取名字"))
-      .child(div().text_size(11.5).text_color(t.dim).truncate().child(p.task))
-      .child(Input.new(this.input).w_full())
-      .child(div().text_size(11).text_color(t.dim).child("留空就會拿掉名字。名字跟著這個終端機，關掉就不見。"))
-      .child(h_flex().pt(4).gap(8).justify_end()
-        .child(button("rename-cancel", "取消", false, () => closeOverlay(p.overlay)))
-        .child(button("rename-save", "儲存", true, (_e, cx) => this.saveName(cx))));
-  }
-
   refresh(cx) {
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("node", [`${appHome()}/mods/office/usage.mjs`], { timeout: 20000 });
+        const r = await runNode([`${appHome()}/mods/office/usage.mjs`], { timeout: 20000 });
         this.usage = JSON.parse(r.stdout);
       } catch { /* keep the last reading */ }
       cx.notify();
     });
-  }
-
-  // ---------- usage ----------
-
-  // One quota as a ring: the arc is what's left, the number in the middle too; details on hover.
-  gauge(id, label, used, resetsAt, t) {
-    const u = resetsAt && resetsAt * 1000 <= Date.now() ? 0 : used;
-    const rest = Math.max(0, Math.min(100, 100 - Math.round(u)));
-    const color = rest <= 15 ? t.blocked : rest <= 40 ? t.working : "#7cc47f";
-    const tip = `剩 ${rest}%（已用 ${Math.round(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
-    const D = 40;
-    return v_flex().id(id).gap(3).items_center().flex_none().tooltip(tip)
-      .child(div().relative().w(D).h(D)
-        .child(div().absolute().top(0).left(0).child(svg("mods/office/img/ring-track.svg").size(D).text_color(t.raised)))
-        .child(div().absolute().top(0).left(0).child(svg(`mods/office/img/ring-${rest}.svg`).size(D).text_color(color)))
-        .child(div().absolute().top(0).left(0).w(D).h(D).flex().items_center().justify_center()
-          .text_size(11).font_semibold().text_color(t.foreground).child(`${rest}%`)))
-      .child(div().text_size(10.5).text_color(t.muted).child(label));
-  }
-
-  provider(key, icon, tint, name, gauges, tip, t) {
-    return v_flex().id(`quota-${key}`).gap(6).flex_none()
-      .when(!!tip, (el) => el.tooltip(tip))
-      .child(h_flex().gap(6).items_center()
-        .child(tint ? svg(icon).size(13).flex_none().text_color(tint) : image(icon).w(13).h(13).flex_none())
-        .child(div().text_size(11.5).text_color(t.foreground).truncate().child(name)))
-      .child(h_flex().gap(12).children(gauges));
-  }
-
-  // Remaining plan quota as rings, one group per tool. Hover a ring for what's used and when it resets.
-  // A count where a tool gives no quota: the number in an empty ring, gray.
-  counter(id, value, label, tip, t) {
-    const D = 40;
-    return v_flex().id(id).gap(3).items_center().flex_none().when(!!tip, (el) => el.tooltip(tip))
-      .child(div().relative().w(D).h(D)
-        .child(div().absolute().top(0).left(0).child(svg("mods/office/img/ring-track.svg").size(D).text_color(t.raised)))
-        .child(div().absolute().top(0).left(0).w(D).h(D).flex().items_center().justify_center()
-          .text_size(12).font_semibold().text_color(t.muted).child(String(value))))
-      .child(div().text_size(10.5).text_color(t.muted).child(label));
-  }
-
-  // Every tool used in the last week (usage.mjs finds them), most recent first: rings for plan
-  // quota left, a plain count when the tool keeps no quota on disk.
-  usageStrip(t) {
-    const u = this.usage;
-    const list = u?.providers ?? [];
-    const groups = list.map((p) => {
-      const figures = p.windows?.length
-        ? p.windows.map((w, i) => this.gauge(`${p.id}-${i}`, w.label ?? windowName(w.minutes), w.used, w.resets_at, t))
-        : p.count
-          ? [this.counter(`${p.id}-count`, p.count.value, p.count.label, p.detail, t)]
-          : [div().h(40).flex().items_center().text_size(11).text_color(t.dim).child("沒有額度資料")];
-      const plan = p.plan ? ` · ${p.plan[0].toUpperCase()}${p.plan.slice(1)}` : "";
-      const tip = p.detail?.replace(/(\d{4,})/g, (n) => tokens(Number(n)));
-      return this.provider(p.id, p.icon, p.tint, `${p.name}${plan}`, figures, p.windows?.length ? tip : null, t);
-    });
-    const strip = h_flex().id("office-usage").flex_none().h(100).mx(10).mt(8).px(12).py(8).gap(14).items_start().overflow_x_scrollbar()
-      .rounded(8).bg(t.background).border(1).border_color(t.border);
-    if (!u) return strip.child(div().h(56).flex().items_center().text_size(11).text_color(t.dim).child("讀取用量中…"));
-    if (!groups.length) return strip.child(div().h(56).flex().items_center().text_size(11).text_color(t.dim).child("最近一週沒有偵測到 Claude Code、Codex 或 agy 的使用紀錄"));
-    return strip.children(groups.flatMap((g, i) => (i ? [div().w(1).h(68).bg(t.border), g] : [g])));
   }
 
   // ---------- room ----------
@@ -969,11 +433,6 @@ export default class Office extends View {
       .bg(styleOf().ui.label).border(1).border_color(styleOf().ui.labelBorder).text_color(styleOf().ui.text).text_size(10).font_semibold().flex().items_center().child(text);
   }
 
-  // Stacked: desks above, lounge below. Side by side: desks left, lounge right, a wall with a
-  // door between. Picks whichever lets the room be drawn bigger in the stage.
-  layoutFor(rows, meet) {
-    return pickLayout({ stageW: this.stageW, stageH: this.stageH, rows, meet, pref: layoutOf().id });
-  }
 
   // The room's floor plan: walls (with the sky of the hour), the floor under the desks, the
   // meeting room and the lounge. The desks themselves go on top, after the rugs (deskLayer).
@@ -1009,6 +468,33 @@ export default class Office extends View {
     return A;
   }
 
+  // One wake-up at the next visual/seat deadline. An earlier new deadline supersedes
+  // the old callback; no recurring animation timer remains once everything is still.
+  scheduleTick(cx = this.tickCx) {
+    if (!cx || checking()) return;
+    const now = Date.now(), held = shared("office.reserved") ?? [];
+    const due = Math.min(this.pendingSeats ? now : Infinity, ...Object.values(this.walking),
+      ...Object.values(this.entering).map((since) => since + 300), this.courtyardNext ?? Infinity,
+      ...held.map((r) => r.until));
+    if (!Number.isFinite(due) || (this.tickAt != null && this.tickAt <= due)) return;
+    const token = this.tickToken = (this.tickToken ?? 0) + 1;
+    this.tickAt = due;
+    cx.timer.after(Math.max(1, due - now), (cx) => {
+      if (token !== this.tickToken) return;
+      this.tickAt = null;
+      this.tickCx = cx;
+      const now = Date.now();
+      let changed = false;
+      for (const [id, until] of Object.entries(this.walking)) if (until <= now) { delete this.walking[id]; changed = true; }
+      for (const [id, since] of Object.entries(this.entering)) if (since + 300 <= now) { delete this.entering[id]; changed = true; }
+      if (this.courtyardNext <= now) { this.courtyardNext = Infinity; changed = true; }
+      if ((shared("office.reserved") ?? []).some((r) => r.until <= now)) changed = true;
+      this.saveSeats();
+      if (changed) cx.notify();
+      this.scheduleTick(cx);
+    });
+  }
+
   saveSeats() {
     if (checking()) return;
     const held = shared("office.reserved") ?? [];
@@ -1019,12 +505,6 @@ export default class Office extends View {
     setShared("office.seats", { ...(shared("office.seats") ?? {}), [p.key]: p.seats });
   }
 
-  // A color per space: the spaces in the order Herdr lists their agents.
-  spaceColors(list) {
-    const out = {};
-    for (const a of list) out[a.space] ??= RUGS[Object.keys(out).length % RUGS.length];
-    return out;
-  }
 
   // Each claimed pod's rug, in its space's color (drawn before the pods).
   rugs(owner, colors, s) {
@@ -1188,125 +668,18 @@ export default class Office extends View {
     }
   }
 
-  waterTree(id, cx) {
-    const at = Date.now();
-    const watered = shared("office.orchard.watered") ?? {};
-    setShared("office.orchard.watered", { ...watered, [id]: at });
-    this.watering = { id, at };
-    cx.notify();
-    cx.timer.after(2200, (cx) => {
-      // A second click starts a fresh animation and keeps its own completion timer.
-      if (this.watering?.at === at && this.watering.id === id) {
-        this.watering = null;
-        cx.notify();
-      }
-    });
-  }
-
-  orchardTree(x, y, fruit, s, art) {
-    const px = (n) => Math.round(n * s);
-    const id = `${x},${y}`;
-    const at = shared("office.orchard.watered")?.[id];
-    const wateredAt = Number.isFinite(at) && at > 0 ? new Date(at).toLocaleString("zh-TW") : "尚未澆水";
-    const watering = this.watering?.id === id;
-    const ui = styleOf().ui;
-    return div().id(`orchard-${id}`).absolute().left(px(x - 12)).top(px(y)).w(px(24)).h(px(28))
-      .tooltip(`${FRUIT_NAMES[fruit]}樹 · 點一下澆水\n上次澆水：${wateredAt}`)
-      .hover((el) => el.bg("#79c8e433").rounded(px(4)))
-      .on_click((_e, cx) => this.waterTree(id, cx))
-      .child(image(`mods/office/img/${art}/orchard-${fruit}.svg`).w(px(24)).h(px(28)))
-      .when(watering, (el) => el
-        .child(div().absolute().left(px(4)).top(px(25)).w(px(16)).h(Math.max(2, px(3))).rounded(px(4)).bg("#488da999"))
-        .children([4, 11, 18].map((dx, i) => div().id(`water-drop-${id}-${this.watering.at}-${i}`)
-          .absolute().left(px(dx)).top(px(5 + i * 3)).w(Math.max(2, px(2))).h(Math.max(3, px(4)))
-          .rounded(px(2)).bg("#91e1ff").loop("top", { from: px(5 + i * 3), to: px(23), period: 500 + i * 130 })))
-        .child(div().absolute().top(px(-11)).left(px(-6)).h(17).px(5).rounded(6)
-          .bg(ui.label).border(1).border_color(ui.labelBorder).text_color(ui.text).text_size(10).child("澆好水了")));
-  }
-
-  courtyard(list, t, P) {
-    const s = Math.max(0, Math.min((this.stageW - 2) / COURT_W, (this.stageH - 2) / COURT_H));
-    const px = (n) => Math.round(n * s);
-    const phase = phaseNow(this.demoHour ?? null);
-    const art = phase === "night" ? "night" : styleOf().id;
-    const key = `courtyard-${Math.round(s * 100)}`;
-    const names = this.names();
-    const visitors = list.flatMap((a) => P.trips[a.address]?.place ? [{ a, place: P.trips[a.address].place }] : []);
-    const interns = this.interns(visitors.map(({ a }) => a));
-    this.trackWalk(visitors, key);
-    const trees = ORCHARD.map(([x, y, fruit]) => ({ depth: y + 28,
-      element: this.orchardTree(x, y, fruit, s, art) }));
-    const actors = visitors.map(({ a, place }) => ({ depth: place[1] + (POSE_H[place[2]] ?? 21),
-      element: this.character(a, place, s, t, key, names[a.address]) }));
-    return div().relative().w(px(COURT_W)).h(px(COURT_H)).overflow_hidden()
-      .child(image(`mods/office/img/${art}/courtyard.svg`).w(px(COURT_W)).h(px(COURT_H)))
-      .when(phase === "dusk", (el) => el.child(div().absolute().size_full().bg("#d96a3426")))
-      .child(this.zone("點果樹澆水", 8, 8, s))
-      .children([...trees, ...actors].sort((a, b) => a.depth - b.depth).map(({ element }) => element))
-      .children(visitors.flatMap(({ a, place }) => (interns[a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, place, s, key, a))))
-      .children(visitors.filter(({ a }) => (interns[a.address] ?? []).length > 4).map(({ a, place }) => this.moreInterns(interns[a.address].length - 4, place, s)));
-  }
-
   scene(all, t, P) {
     const { A, floor } = P;
-    const base = floor * P.per;
     const m = P.meeting;
-    // A meeting is held on the first floor: its participants show there, whichever office is theirs.
-    const meets = (a) => !!m && m.participants.includes(a.address);
-    const list = all.filter((a) => (meets(a) ? floor === 0 : P.officeOf[a.address] === floor));
-    const local = (a) => (P.officeOf[a.address] === floor ? A.seats[a.address] - base : null);
-    const owner = {};
-    for (const [pod, space] of Object.entries(A.owner)) if (Math.floor(Number(pod) / P.cap) === floor) owner[Number(pod) - floor * P.cap] = space;
-    const rows = Math.max(1, Math.ceil(Math.max(0, ...Object.keys(owner).map((p) => Number(p) + 1)) / PODS_PER_ROW));
-    const seats = m ? m.participants.filter((x) => list.some((a) => a.address === x)) : [];
-    const L = this.layoutFor(rows, seats.length > 0), s = L.s, lo = L.lo, mo = L.mo;
-    const phase = phaseNow(this.demoHour ?? null);
-    const count = { working: 0, blocked: 0, done: 0, tired: 0, idle: 0 };
-    const placed = list.map((a) => {
-      const seat = local(a);
-      const chair = seats.indexOf(a.address);
-      if (chair >= 0) {
-        const [x, y, pose] = MEET_SEATS[chair];
-        return { a, seat, meeting: true, place: [mo.x + x, mo.y + y, pose] };
-      }
-      const key = a.status in count ? a.status : "idle";
-      const place = spot({ ...a, status: key }, seat, count[key]++, lo);
-      const trip = P.trips[a.address];
-      return { a, seat, place: trip ? [DOOR[0], DOOR[1], "stand"] : place, trip };
+    const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, base, gateOpen, farPlates } = buildSceneFrame({
+      all, floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips: P.trips,
+      talks: this.talks, errands: this.errands, entering: this.entering, stageW: this.stageW, stageH: this.stageH, pref: layoutOf().id,
     });
-    const inside = placed.filter((p) => !p.trip?.place);
-    // Whoever just messaged a teammate walks over and stands beside it.
-    const talkOf = {};
-    for (const x of this.talks ?? []) talkOf[x.from] = x;
-    const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
-    for (const p of inside) {
-      const x = talkOf[p.a.address], to = x && at[x.to];
-      if (!to || p.meeting || to === p) continue;
-      p.talk = x;
-      p.place = [Math.min(to.place[0] + 17, L.w - 9), to.place[1] - (to.place[2] === "type" ? 2 : 3), "stand"];
-    }
-    // Idle agents out on an errand. Their sofa stays theirs, so nobody else shuffles over.
-    let atWindow = 0;
-    for (const p of inside) {
-      const e = this.errands?.[p.a.address];
-      if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
-      const place = errandSpot(e.kind, lo, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
-      if (!place) continue;
-      p.place = [Math.min(place[0], L.w - 9), place[1], place[2]];
-      p.errand = e;
-    }
-    // Newcomers start in the doorway.
-    for (const p of inside) if (this.entering[p.a.address] && !p.meeting) p.place = [DOOR[0], DOOR[1], "stand"];
-    // Same layout and scale as last time and a new spot: the agent walks there.
+    const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(this.demoHour ?? null);
     const key = `${floor}-${L.wide ? "w" : "t"}${Math.round(s * 100)}`;
     this.trackWalk(inside, key);
     const names = this.names();
     const interns = this.interns(list);
-    const colors = this.spaceColors(all);
-    const counts = {};
-    for (const a of list) counts[a.space] = (counts[a.space] ?? 0) + 1;
-    const legend = [...new Map(list.map((a) => [a.space, a.space_name])).entries()];
-    const spaceNames = Object.fromEntries(all.map((a) => [a.space, a.space_name]));
     const extra = (p) => {
       if (p.meeting && m.speaker === p.a.address) return this.speaking(m.status === "summarizing" ? "整理結論中" : "發言中", t);
       if (p.meeting) return false; // in the meeting only the speaker gets a sign
@@ -1317,11 +690,8 @@ export default class Office extends View {
     const npods = rows * PODS_PER_ROW;
     // A far seat's plate sits on its monitor's back, where its owner's face would be: shown only
     // while the owner is away from the desk.
-    const seated = (p) => (p.place[2] === "typeFront" || p.place[2] === "slumpFront") && !this.walking[p.a.address];
-    const farPlates = placed.filter((p) => p.seat != null && seatAt(p.seat).north && !seated(p));
     // Farther back draws first, so nearer characters overlap them.
     const byDepth = [...inside].sort((p, q) => p.place[1] - q.place[1]);
-    const gateOpen = inside.some((p) => p.trip);
     return div().relative().w(Math.round(L.w * s)).h(Math.round(L.h * s)).overflow_hidden()
       .child(this.room(L, rows, s, phase))
       .when(gateOpen, (el) => el.child(div().absolute().left(Math.round(89 * s)).top(Math.round(4 * s))
@@ -1342,7 +712,7 @@ export default class Office extends View {
       .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t))
       .children(byDepth.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p))))
       .children(this.pods(npods, s, true))
-      .children(farPlates.map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
+      .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
       .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)));
   }
@@ -1384,37 +754,6 @@ export default class Office extends View {
               .child(div().w(6).h(6).rounded(3).bg(color))
               .child(STATUS[a.status]?.label ?? a.status));
         })));
-  }
-
-  // The popup behind the header button: pick a style and a layout; the room follows at once.
-  renderSettings() {
-    const t = theme();
-    const row = (title, items, current, key) => v_flex().gap(6)
-      .child(div().text_size(11).text_color(t.dim).child(title))
-      .child(h_flex().gap(4).p(3).rounded(8).bg(t.raised)
-        .children(items.map((it) => h_flex().id(`${key}-${it.id}`).flex_1().h(26).rounded(6).justify_center().items_center()
-          .text_size(12).text_color(it.id === current ? t.foreground : t.muted)
-          .when(it.id === current, (el) => el.bg(t.popover).border(1).border_color(t.border))
-          .when(it.id !== current, (el) => el.hover((st) => st.text_color(t.foreground)))
-          .on_click(() => setShared(key, it.id))
-          .child(it.label))));
-    // The floating window stays inside Herdr; the desktop window can go on another screen.
-    const windowButton = (id, text, action) => h_flex().id(id).h(28).px(10).rounded(8).justify_center().items_center()
-      .bg(t.raised).border(1).border_color(t.border).text_size(12).text_color(t.foreground)
-      .hover((st) => st.bg(t.hover))
-      .on_click(() => {
-        action();
-        if (props()?.overlay) closeOverlay(props().overlay);
-      })
-      .child(text);
-    return v_flex().size_full().p(12).gap(12).bg(t.popover)
-      .child(row("風格", STYLES, styleOf().id, "office.style"))
-      .child(row("佈局", LAYOUTS, layoutOf().id, "office.layout"))
-      .child(row("日夜", DAYNIGHT, daynightOf().id, "office.daynight"))
-      .child(v_flex().gap(6)
-        .child(div().text_size(11).text_color(t.dim).child("視窗"))
-        .child(windowButton("office-popout", "以浮動視窗開啟（在 Herdr 裡）", () => run("mod.open", { name: "office" })))
-        .child(windowButton("office-desktop", "開成桌面視窗（可拖到其他螢幕）", () => openDesktop())));
   }
 
   // Start a meeting; while one runs, its progress and a stop button; after, its minutes.
@@ -1472,7 +811,7 @@ export default class Office extends View {
     this.arrivals(list);
     const P = this.plan(list);
     // The room takes whatever height is left and scales to fit it both ways.
-    return v_flex().size_full().overflow_hidden().bg(t.surface)
+    const view = v_flex().size_full().overflow_hidden().bg(t.surface)
       .child(this.header(list, t, P))
       .child(this.usageStrip(t))
       .child(this.officeTabs(list, P, t))
@@ -1487,5 +826,9 @@ export default class Office extends View {
       .when(list.length === 0, (el) => el.child(v_flex().flex_none().p(16).gap(4).items_center().text_size(12).text_color(t.muted)
         .child("辦公室還沒有人上班")
         .child("在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來")));
+    this.scheduleTick();
+    return view;
   }
 }
+
+Object.assign(Office.prototype, overlays, usageView, courtyardView);

@@ -22,6 +22,10 @@ function Invoke-StatusLine([switch]$Preview) {
 }
 # Preview first, so a broken settings.json stops the install before anything is copied.
 if ($StatusLine) { Invoke-StatusLine -Preview }
+$envArgs = @((Join-Path $root 'scripts\setup-env.mjs'))
+if ($DryRun) { $envArgs += '--dry-run' }
+& $nodeCommand.Source @envArgs
+if ($LASTEXITCODE -ne 0) { throw 'Executable path setup failed.' }
 Write-Host '[mod] mirror mods/office into the Herdr app'
 if (-not $DryRun) {
     & $nodeCommand.Source (Join-Path $root 'scripts\sync.mjs')

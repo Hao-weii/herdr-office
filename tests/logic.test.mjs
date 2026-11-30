@@ -5,8 +5,84 @@ import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
   paletteOf, task, spot, windowName, tokens, resetsIn, pickLayout, meetingOn, toolOf,
   menuItems, nextInQueue, DESK_PAD, tagWidth, packTags, seatAt, seatPlace, podRect, assignSeats, podsPerOffice, demoAgents, errandSpot, WINDOW_X, phaseAt, clockText, DEMO,
-  openFileCommand, isQuotaError,
+  openFileCommand, isQuotaError, stepErrands, buildSceneFrame, ERRAND_MS, WALK, DOOR, STYLES, FRUIT_NAMES,
 } from "../mods/office/logic.js";
+
+test("shared errands clean stale work, track rest and choose every destination deterministically", () => {
+  const agents = [{ address: "a", status: "idle", seq: 1 }, { address: "b", status: "working" }];
+  const errands = { gone: { until: 999999 }, b: { until: 999999 } }, rested = { gone: 1, b: 1 };
+  const cleaned = stepErrands({ agents, errands, rested, now: 100, rng: () => 1 });
+  assert.equal(cleaned.changed, true);
+  assert.deepEqual(cleaned.errands, {});
+  assert.deepEqual(cleaned.rested, { a: 100 });
+  assert.deepEqual(rested, { gone: 1, b: 1 });
+  assert.ok(errands.gone);
+  assert.equal(stepErrands({ agents, ...cleaned, now: 101, rng: () => 0 }).changed, false);
+  for (const [index, kind] of ["water", "window", "cat", "chat", "chat", "courtyard"].entries()) {
+    const errands = {}, rested = { a: 0 }, now = ERRAND_MS.rest + 1;
+    const random = [0, 0, (index + 0.1) / 6, 0, 0];
+    const result = stepErrands({ agents, errands, rested, officeOf: { a: 0, b: 0 }, now, rng: () => random.shift() ?? 0 });
+    assert.equal(result.changed, true);
+    const e = result.errands.a;
+    assert.equal(e.kind, kind);
+    assert.deepEqual(errands, {});
+    if (kind === "chat") assert.equal(e.with, "b");
+    if (kind === "courtyard") {
+      assert.equal(e.since, now);
+      assert.equal(e.until, now + e.route.reduce((sum, s) => sum + s.duration, 0));
+    } else assert.equal(e.until, now + WALK.duration + ERRAND_MS.min);
+  }
+  // Working agents on a different floor cannot become chat targets.
+  const e = {};
+  const random = [0, 0, 0.99, 0];
+  const next = stepErrands({ agents, errands: e, rested: { a: 0 }, officeOf: { a: 0, b: 1 }, now: ERRAND_MS.rest + 1, rng: () => random.shift() ?? 0 });
+  assert.equal(next.errands.a.kind, "courtyard");
+  assert.ok(STYLES.every((style) => style.label && style.ui.label));
+  assert.equal(FRUIT_NAMES.apple, "蘋果");
+});
+
+test("scene composition preserves outside desk plates, floor ownership, meeting and entrances", () => {
+  const all = [
+    { address: "a", status: "idle", space: "s", space_name: "One" },
+    { address: "b", status: "working", space: "s", space_name: "One" },
+    { address: "c", status: "idle", space: "remote", space_name: "Two" },
+  ];
+  const args = { all, floor: 0, per: 8, cap: 2, seatsMap: { a: 2, b: 0, c: 8 }, ownerMap: { 0: "s", 2: "remote" },
+    trips: { a: { place: [40, 80, "stand"] } }, stageW: 400, stageH: 700, pref: "tall" };
+  const before = structuredClone(args), frame = buildSceneFrame(args);
+  assert.deepEqual(args, before);
+  assert.deepEqual(frame.list.map((a) => a.address), ["a", "b"]);
+  assert.deepEqual(frame.owner, { 0: "s" });
+  assert.equal(frame.rows, 1);
+  assert.deepEqual(frame.inside.map((p) => p.a.address), ["b"]);
+  assert.equal(frame.farPlates[0].a.address, "a");
+  assert.equal(frame.gateOpen, true);
+  assert.deepEqual(frame.counts, { s: 2 });
+  assert.equal(Object.keys(frame.colors).length, 2);
+  assert.deepEqual(frame.legend, [["s", "One"]]);
+  const meeting = { participants: ["b", "c"] };
+  const first = buildSceneFrame({ ...args, meeting });
+  assert.equal(first.placed.find((p) => p.a.address === "c").seat, null);
+  assert.equal(first.L.meet, true);
+  assert.equal(buildSceneFrame({ ...args, floor: 1, meeting }).list.length, 0);
+  const incoming = buildSceneFrame({ ...args, trips: {}, entering: { a: 0 } });
+  assert.deepEqual(incoming.at.a.place, [...DOOR, "stand"]);
+});
+
+test("scene composition gives meetings and conversations precedence over errands", () => {
+  const all = [{ address: "a", status: "idle", space: "s" }, { address: "b", status: "working", space: "s" }];
+  const args = { all, per: 8, cap: 2, seatsMap: { a: 0, b: 1 }, ownerMap: { 0: "s" }, stageW: 400, stageH: 700 };
+  const errands = { a: { kind: "cat" } };
+  const frame = buildSceneFrame({ ...args, errands });
+  assert.equal(frame.at.a.errand.kind, "cat");
+  const talk = buildSceneFrame({ ...args, errands, talks: [{ from: "a", to: "b", text: "hello" }] });
+  assert.equal(talk.at.a.talk.text, "hello");
+  assert.equal(talk.at.a.errand, undefined);
+  assert.equal(talk.at.a.place[0], talk.at.b.place[0] + 17);
+  const meeting = buildSceneFrame({ ...args, errands, talks: [{ from: "a", to: "b" }], meeting: { participants: ["a", "b"] } });
+  assert.equal(meeting.at.a.meeting, true);
+  assert.equal(meeting.at.a.talk, undefined);
+});
 
 test("meeting minutes open with each platform's own opener", () => {
   assert.deepEqual(openFileCommand("windows", "C:\\Users\\a b\\meetings\\1\\", "transcript.md"),

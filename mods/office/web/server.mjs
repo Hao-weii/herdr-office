@@ -8,13 +8,14 @@
 // It stops on its own once no window has asked for the office in a few minutes.
 
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { readFile, readdir, writeFile, rename } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD } from "../logic.js";
+import { createBinResolver } from "../bins.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MOD = join(HERE, "..");
@@ -34,6 +35,53 @@ const readJson = async (path, fallback) => {
   try { return JSON.parse((await readFile(path, "utf8")).replace(/^﻿/, "")); } catch { return fallback; }
 };
 
+const bin = createBinResolver({ readConfig: () => readJson(join(DATA, "env.json"), {}),
+  exists: (path) => statSync(path).isFile(), platform: process.platform, home: homedir(),
+  localAppData: process.env.LOCALAPPDATA, path: (process.env.PATH ?? "").split(delimiter), execPath: process.execPath });
+const runHc = async (args) => run(await bin("hc"), args);
+const runHerdrApp = async (args) => run(await bin("herdr-app"), args);
+
+// Only changed terminals are refreshed. Keep the full get response, including titles,
+// labels and parents absent from ls, until a status signal changes or the TTL expires.
+export function createTerminalCache(fetchTerminal, ttl = 15000) {
+  const entries = new Map();
+  return {
+    entries,
+    async getAll(live, ls, now = Date.now()) {
+      const panel = new Map();
+      for (const space of ls.spaces ?? []) for (const tab of space.tabs ?? []) for (const t of tab.terminals ?? []) {
+        panel.set(t.terminal, { status: t.status, title: t.title, app: t.app });
+      }
+      const addresses = new Set(live.map((t) => t.address));
+      for (const address of entries.keys()) if (!addresses.has(address)) entries.delete(address);
+      const results = await Promise.all(live.map(async (t) => {
+        const signature = JSON.stringify({ status: t.status, title: t.title, labels: t.labels, parent: t.parent, state: t.state, panel: panel.get(t.address) });
+        const old = entries.get(t.address);
+        if (old && old.signature === signature && now - old.fetchedAt < ttl) return old.pending ?? old.value;
+        const entry = { signature, fetchedAt: now, status: t.status, title: old?.title, labels: old?.labels, parent: old?.parent };
+        entries.set(t.address, entry);
+        entry.pending = Promise.resolve().then(() => fetchTerminal(t.address)).then((value) => {
+          Object.assign(entry, { value, title: value?.title, labels: value?.labels, parent: value?.parent });
+          return value;
+        }).catch(() => {
+          // Retry failures next time, while still displaying the last usable metadata.
+          if (entries.get(t.address) === entry) entries.delete(t.address);
+          return old?.value ?? null;
+        }).finally(() => { delete entry.pending; });
+        return entry.pending;
+      }));
+      return Object.fromEntries(results.filter(Boolean).map((g) => [g.address, g]));
+    },
+  };
+}
+
+const terminalCache = createTerminalCache((address) => runHc(["get", address, "--json"]).then(JSON.parse));
+export function stateSignature(value) {
+  const { at, ...content } = value;
+  return JSON.stringify(content);
+}
+export const shouldExitIdle = (activeStreams, lastSeen, now = Date.now()) => !activeStreams && now - lastSeen > IDLE_MS;
+
 const STATUSES = new Set(["working", "blocked", "done", "tired", "idle"]);
 const statusOf = (s, term = null) => (isQuotaError(term) ? "tired" : s === "error" ? "blocked" : STATUSES.has(s) ? s : "idle");
 
@@ -43,7 +91,7 @@ let usage = null, usageAt = 0, usageRunning = false;
 function refreshUsage() {
   if (usageRunning || Date.now() - usageAt < 60000) return;
   usageRunning = true;
-  run(process.execPath, [join(MOD, "usage.mjs")], 20000)
+  bin("node").then((node) => run(node, [join(MOD, "usage.mjs")], 20000))
     .then((out) => { usage = JSON.parse(out); usageAt = Date.now(); })
     .catch(() => { usageAt = Date.now(); /* keep the last reading */ })
     .finally(() => { usageRunning = false; });
@@ -96,11 +144,10 @@ async function collect() {
   }
 
   const [ls, live] = await Promise.all([
-    run("herdr-app", ["ls"]).then(JSON.parse),
-    run("hc", ["ls", "--json"]).then((out) => JSON.parse(out).terminals ?? []).catch(() => []),
+    runHerdrApp(["ls"]).then(JSON.parse),
+    runHc(["ls", "--json"]).then((out) => JSON.parse(out).terminals ?? []).catch(() => []),
   ]);
-  const gets = await Promise.all(live.map((t) => run("hc", ["get", t.address, "--json"]).then(JSON.parse).catch(() => null)));
-  const info = Object.fromEntries(gets.filter(Boolean).map((g) => [g.address, g]));
+  const info = await terminalCache.getAll(live, ls);
 
   const agents = [];
   for (const space of ls.spaces ?? []) {
@@ -214,6 +261,25 @@ function waterTree(tree) {
 }
 
 function serve() {
+  const streams = new Map();
+  let publishing = false;
+  async function publish() {
+    if (publishing || !streams.size) return;
+    publishing = true;
+    try {
+      const value = await state(), signature = stateSignature(value), now = Date.now();
+      for (const [res, client] of streams) {
+        if (client.signature !== signature) {
+          res.write(`data: ${JSON.stringify(value)}\n\n`);
+          client.signature = signature;
+        }
+        if (now - client.keptAt >= 15000) { res.write(": keepalive\n\n"); client.keptAt = now; }
+      }
+    } catch {
+      // Closing the stream lets the browser switch to the polling error/recovery path.
+      for (const res of streams.keys()) res.end();
+    } finally { publishing = false; }
+  }
   const server = createServer(async (req, res) => {
     // Only this machine's own pages: refuse other hosts (DNS rebinding) and other origins.
     const host = req.headers.host ?? "";
@@ -222,6 +288,17 @@ function serve() {
     const p = url.pathname;
     try {
       if (p === "/api/ping") return send(res, 200, "office");
+      if (p === "/api/events" && req.method === "GET") {
+        const origin = req.headers.origin;
+        if (origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, "forbidden");
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
+        res.write(": keepalive\n\n");
+        streams.set(res, { signature: null, keptAt: Date.now() });
+        res.on("close", () => { streams.delete(res); lastSeen = Date.now(); });
+        lastSeen = Date.now();
+        void publish();
+        return;
+      }
       if (p === "/api/state") {
         lastSeen = Date.now();
         return send(res, 200, JSON.stringify(await state()), TYPES[".json"]);
@@ -239,7 +316,7 @@ function serve() {
         }
         const { terminal } = body ?? {};
         if (!/^[A-Za-z0-9_-]{1,32}$/.test(terminal ?? "")) return send(res, 400, "bad terminal");
-        await run("herdr-app", ["do", "agent.focus", "--terminal", terminal]);
+        await runHerdrApp(["do", "agent.focus", "--terminal", terminal]);
         return send(res, 200, "ok");
       }
       if (p === "/" || p === "/index.html") return sendFile(res, join(HERE, "index.html"));
@@ -255,7 +332,8 @@ function serve() {
   });
   server.listen(PORT, "127.0.0.1", () => console.log(`[office] ${URL_BASE}`));
   // Close the last window and the server goes too.
-  setInterval(() => { if (Date.now() - lastSeen > IDLE_MS) process.exit(0); }, 30000).unref();
+  setInterval(() => { void publish(); }, 1000).unref();
+  setInterval(() => { if (shouldExitIdle(streams.size, lastSeen)) process.exit(0); }, 30000).unref();
 }
 
 // ---------- --open ----------

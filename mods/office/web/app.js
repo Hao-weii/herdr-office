@@ -5,22 +5,10 @@
 // Supports orchard watering and showing an agent in Herdr: the right-click menus, naming, starting agents
 // and meetings stay in the Herdr panel.
 
-import {
-  SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, MEET_SEATS, POSE_H, STATUS, ORDER, WALK, ERRANDS, ERRAND_MS,
-  POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DOOR, DESK_PAD,
-  COURT_W, COURT_H, ORCHARD, courtyardRoute, courtyardStep,
-  toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, pickLayout,
-  seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, errandSpot, phaseAt, clockText, nextInQueue,
-} from "/logic.js";
+import { SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
-const STYLES = [
-  { id: "modern", ui: { label: "#ffffffe6", labelBorder: "#d1d1d6", text: "#3a3a3c", plate: "#ffffff", wall: "#d6e8efd9", wallBorder: "#a7adb4" } },
-  { id: "cozy", ui: { label: "#fffaf0e6", labelBorder: "#3b2a1e", text: "#5b4330", plate: "#fffaf0", wall: "#a8794e", wallBorder: "#3b2a1e" } },
-  { id: "night", ui: { label: "#1c1c1ee6", labelBorder: "#4a4f5a", text: "#d8d8dc", plate: "#2c2c2e", wall: "#2a3a55d9", wallBorder: "#4a4f5a" } },
-];
-const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
 // The roster at its tallest (five rows, then it scrolls), and the office tabs row.
 const ROSTER_MAX = 5 * 28 + 12;
 // The night style is always night; the others follow the clock unless the person turned it off.
@@ -44,7 +32,7 @@ let clock = clockText();
 const last = {}, walking = {};
 // Idle agents' errands (address -> { kind, with, until }), since when each has rested, and who is
 // in which office (for errands, tabs and the roster).
-const errands = {}, rested = {};
+let errands = {}, rested = {};
 let officeOf = {};
 // Newcomers standing in the doorway (address -> since); everyone in at the first look just is.
 const entering = {};
@@ -320,56 +308,12 @@ function renderScene(d, P) {
   const style = (STYLES.find((x) => x.id === d.style) ?? STYLES[0]).id;
   const ui = (STYLES.find((x) => x.id === style)).ui;
   const { A } = P;
-  const base = P.floor * P.per;
   const m = meetingOn(d.meeting) ? d.meeting : null;
-  // A meeting is held on the first floor: its participants show there, whichever office is theirs.
-  const meets = (a) => !!m && m.participants.includes(a.address);
-  const list = all.filter((a) => (meets(a) ? P.floor === 0 : officeOf[a.address] === P.floor));
-  const local = (a) => (officeOf[a.address] === P.floor ? A.seats[a.address] - base : null);
-  const owner = {};
-  for (const [pod, space] of Object.entries(A.owner)) if (Math.floor(Number(pod) / P.cap) === P.floor) owner[Number(pod) - P.floor * P.cap] = space;
-  const rows = Math.max(1, Math.ceil(Math.max(0, ...Object.keys(owner).map((p) => Number(p) + 1)) / PODS_PER_ROW));
-  const chairs = m ? m.participants.filter((x) => list.some((a) => a.address === x)) : [];
-  const L = pickLayout({ stageW, stageH, rows, meet: chairs.length > 0, pref: d.layout ?? "auto" });
-  const s = L.s, lo = L.lo, mo = L.mo;
-  const phase = phaseNow(style, d.daynight, d.demoHour);
-  const count = { working: 0, blocked: 0, done: 0, tired: 0, idle: 0 };
-  const placed = list.map((a) => {
-    const seat = local(a);
-    const chair = chairs.indexOf(a.address);
-    if (chair >= 0) {
-      const [x, y, pose] = MEET_SEATS[chair];
-      return { a, seat, meeting: true, place: [mo.x + x, mo.y + y, pose] };
-    }
-    const key = a.status in count ? a.status : "idle";
-    const trip = trips[a.address];
-    const place = spot({ ...a, status: key }, seat, count[key]++, lo);
-    return { a, seat, trip, place: trip ? [DOOR[0], DOOR[1], "stand"] : place };
+  const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, gateOpen, farPlates } = buildSceneFrame({
+    all, floor: P.floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips,
+    talks: d.talks, errands, entering, stageW, stageH, pref: d.layout ?? "auto",
   });
-  const inside = placed.filter((p) => !p.trip?.place);
-  // Whoever just messaged a teammate walks over and stands beside it.
-  const talkOf = {};
-  for (const x of d.talks ?? []) talkOf[x.from] = x;
-  const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
-  for (const p of inside) {
-    const x = talkOf[p.a.address], to = x && at[x.to];
-    if (!to || p.meeting || to === p) continue;
-    p.talk = x;
-    p.place = [Math.min(to.place[0] + 17, L.w - 9), to.place[1] - (to.place[2] === "type" ? 2 : 3), "stand"];
-  }
-  // Idle agents out on an errand. Their sofa stays theirs, so nobody else shuffles over.
-  let atWindow = 0;
-  for (const p of inside) {
-    const e = errands[p.a.address];
-    if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
-    const place = errandSpot(e.kind, lo, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
-    if (!place) continue;
-    p.place = [Math.min(place[0], L.w - 9), place[1], place[2]];
-    p.errand = e;
-  }
-  // Newcomers start in the doorway.
-  for (const p of inside) if (entering[p.a.address] && !p.meeting) p.place = [DOOR[0], DOOR[1], "stand"];
-  // Same layout, scale and office as last time and a new spot: the agent walks there.
+  const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(style, d.daynight, d.demoHour);
   const key = `${L.wide ? "w" : "t"}${R(s * 100)}f${P.floor}`;
   const now = Date.now();
   for (const p of inside) {
@@ -380,18 +324,9 @@ function renderScene(d, P) {
   }
   const names = d.names ?? {};
   const interns = d.interns ?? {};
-  const colors = {};
-  for (const a of all) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
-  const counts = {};
-  for (const a of list) counts[a.space] = (counts[a.space] ?? 0) + 1;
-  const legend = [...new Map(list.map((a) => [a.space, a.space_name])).entries()];
-  const spaceNames = Object.fromEntries(all.map((a) => [a.space, a.space_name]));
   const npods = rows * PODS_PER_ROW;
   const podLabel = Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]));
   // A far seat's plate sits on its monitor's back, shown only while its owner is away from it.
-  const seated = (p) => !p.trip?.place && (p.place[2] === "typeFront" || p.place[2] === "slumpFront") && !walking[p.a.address];
-  const farPlates = placed.filter((p) => p.seat != null && seatAt(p.seat).north && !seated(p));
-
   const scene = $("scene");
   scene.style.width = `${R(L.w * s)}px`;
   scene.style.height = `${R(L.h * s)}px`;
@@ -399,7 +334,7 @@ function renderScene(d, P) {
   if (!scene.firstChild) scene.innerHTML = ["floor", "props", "labels", "actors", "front", "interns"].map((id) => `<div id="${id}"></div>`).join("");
 
   setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
-    + (placed.some((p) => p.trip) ? `<img class="abs" src="/img/${phase === "night" ? "night" : style}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
+    + (gateOpen ? `<img class="abs" src="/img/${phase === "night" ? "night" : style}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
     + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, inside, style));
   setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screen(p.a, p.seat, s)).join("")
     + placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
@@ -449,7 +384,7 @@ function renderScene(d, P) {
   });
   prune(layer, seenNow);
 
-  setHtml($("front"), pods(npods, s, style, true) + farPlates.map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
+  setHtml($("front"), pods(npods, s, style, true) + [...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && walking[p.a.address])])].map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
 
   // Subagents: smaller characters beside whoever started them; hover for the task.
   const ilayer = $("interns"), iseen = new Set();
@@ -532,40 +467,10 @@ function renderRoster(list, P) {
 // with someone working in the same office, one at the cooler and one with the cat per office.
 function errandTick() {
   if (!data) return;
-  const now = Date.now();
-  const list = data.agents;
-  const byAddress = Object.fromEntries(list.map((a) => [a.address, a]));
-  let changed = false;
-  for (const [k, e] of Object.entries(errands)) {
-    if (e.until > now && byAddress[k]?.status === "idle") continue;
-    delete errands[k];
-    rested[k] = now;
-    changed = true;
-  }
-  for (const k of Object.keys(rested)) if (byAddress[k]?.status !== "idle") delete rested[k];
-  const idle = list.filter((a) => a.status === "idle");
-  for (const a of idle) rested[a.address] ??= now;
-  if (Object.keys(errands).length < Math.max(1, Math.ceil(idle.length / 3)) && Math.random() < 0.3) {
-    const ready = idle.filter((a) => !errands[a.address] && now - rested[a.address] > ERRAND_MS.rest);
-    const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
-    const who = ready.length ? pick(ready) : null;
-    const office = (a) => officeOf[a.address] ?? 0;
-    const working = who ? list.filter((a) => a.status === "working" && office(a) === office(who)) : [];
-    const taken = new Set(Object.entries(errands).filter(([k]) => byAddress[k] && who && office(byAddress[k]) === office(who)).map(([, e]) => e.kind));
-    const kinds = ["water", "window", "cat", "chat", "chat", "courtyard"].filter((k) => k === "window" || (k === "chat" ? working.length > 0 : !taken.has(k)));
-    if (who && kinds.length) {
-      const kind = pick(kinds);
-      if (kind === "courtyard") {
-        const route = courtyardRoute(pick(["walk", "walk", "terrace", "pond", "meadow", "tree"]), who.seq);
-        errands[who.address] = { kind, route, since: now, until: now + route.reduce((sum, step) => sum + step.duration, 0) };
-      } else errands[who.address] = {
-        kind, with: kind === "chat" ? pick(working).address : null,
-        until: now + WALK.duration + ERRAND_MS.min + Math.random() * (ERRAND_MS.max - ERRAND_MS.min),
-      };
-      changed = true;
-    }
-  }
-  if (changed) render();
+  const next = stepErrands({ agents: data.agents, errands, rested, officeOf, now: Date.now() });
+  errands = next.errands;
+  rested = next.rested;
+  if (next.changed) render();
 }
 
 function courtyardTrips(list, meeting) {
@@ -599,8 +504,6 @@ async function waterTree(id) {
     setTimeout(() => { if (watering === current) { watering = null; render(); } }, 2200);
   } catch (e) { showError(e.message); }
 }
-
-const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
 
 function renderCourtyard(d) {
   const s = Math.max(0, Math.min((stageW - 2) / COURT_W, (stageH - 2) / COURT_H));
@@ -734,5 +637,24 @@ setInterval(errandTick, 2000);
 // The wall clock, and the sky when the hour turns.
 setInterval(() => { const c = clockText(); if (c !== clock) { clock = c; render(); } }, 10000);
 
-poll();
-setInterval(poll, 1500);
+// Stream first; a failed/unsupported EventSource uses the same polling recovery path.
+let events = null, pollTimer = null;
+function startPolling() {
+  if (pollTimer !== null) return;
+  events?.close();
+  events = null;
+  poll();
+  pollTimer = setInterval(poll, 1500);
+}
+function connectEvents() {
+  if (typeof EventSource === "undefined") return startPolling();
+  try {
+    events = new EventSource("/api/events");
+    events.onmessage = (event) => {
+      try { data = JSON.parse(event.data); showError(null); render(); }
+      catch { startPolling(); }
+    };
+    events.onerror = startPolling;
+  } catch { startPolling(); }
+}
+connectEvents();

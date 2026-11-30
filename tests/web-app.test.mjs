@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import * as logic from "../mods/office/logic.js";
 
-function browser() {
-  const ids = new Map(), requests = [], timers = [];
+function browser({ EventSource } = {}) {
+  const ids = new Map(), requests = [], timers = [], intervals = [];
   class Element {
     constructor() { this.style = {}; this.dataset = {}; this.children = []; this.events = {}; }
     set innerHTML(html) {
@@ -31,7 +31,8 @@ function browser() {
   const context = createContext({
     ...logic, Date: Clock, console, CSS: { escape: (s) => s },
     document: { getElementById: (id) => ids.get(id), createElement: () => new Element() },
-    ResizeObserver: class { observe() {} }, setInterval() {},
+    ResizeObserver: class { observe() {} }, EventSource,
+    setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
     setTimeout(fn, ms) { timers.push({ fn, ms }); },
     fetch: async (url, options) => {
       requests.push({ url, options });
@@ -41,8 +42,28 @@ function browser() {
   });
   const source = readFileSync(new URL("../mods/office/web/app.js", import.meta.url), "utf8").replace(/import\s*\{[\s\S]*?\}\s*from "\/logic.js";/, "");
   runInContext(source, context);
-  return { ids, context, requests, timers, run: (js) => runInContext(js, context), tick(ms) { now += ms; } };
+  return { ids, context, requests, timers, intervals, run: (js) => runInContext(js, context), tick(ms) { now += ms; } };
 }
+
+test("EventSource renders updates and falls back once on a broken stream", () => {
+  const sources = [];
+  class Source {
+    constructor(url) { this.url = url; sources.push(this); }
+    close() { this.closed = true; }
+  }
+  const b = browser({ EventSource: Source });
+  assert.equal(sources[0].url, "/api/events");
+  assert.equal(b.requests.length, 0);
+  sources[0].onmessage({ data: JSON.stringify({ agents: [], names: {}, watered: {} }) });
+  assert.match(b.ids.get("roster").innerHTML, /還沒有人上班/);
+  sources[0].onerror();
+  sources[0].onerror();
+  assert.equal(sources[0].closed, true);
+  assert.equal(b.requests.filter((r) => r.url === "/api/state").length, 1);
+  assert.equal(b.intervals.filter((timer) => timer.ms === 1500).length, 1);
+  const unsupported = browser();
+  assert.equal(unsupported.requests[0].url, "/api/state");
+});
 
 test("desktop courtyard follows trips, tabs, roster, focus and watering", async () => {
   const b = browser();

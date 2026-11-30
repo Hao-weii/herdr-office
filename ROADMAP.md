@@ -25,34 +25,35 @@
     2. 新增本機 API：`POST /api/dispatch`（呼叫 `hc send` 並寫入 `talk.jsonl`）、`POST /api/water`（更新 `shared.json` 澆水時間）、`POST /api/start-agent`、`POST /api/rename`、`POST /api/interrupt`。
 
 ### 2. 將「場景狀態合成器」下沉至共用模組
-- [ ] **抽離共用的 Scene Frame 計算**
+- [x] **抽離共用的 Scene Frame 計算**
   - **現況**：`STYLES`、`RUGS`、`errandTick`、以及角色座標／會議座位／對話泡泡／遠端桌牌（`farPlates`）的合成邏輯，在 `main.js`（`scene()`）與 `web/app.js`（`renderScene()`）重複實作。
-  - **做法**：在 `mods/office/logic.js`（或拆分為 `mods/office/core/`）實作純函式 `buildSceneFrame(state)` 與 `stepErrands(state, now, rng)`，輸出標準化的渲染清單，讓 `main.js` 與 `web/app.js` 退化為單純的 Thin Renderer。
+  - **做法**：在 `mods/office/logic.js` 實作純函式 `buildSceneFrame(state)` 與 `stepErrands(state)`，輸出標準化的渲染清單，讓 `main.js` 與 `web/app.js` 退化為單純的 Thin Renderer。
 
 ### 3. 模組化拆分 `mods/office/main.js`
-- [ ] **依職責拆檔（目前約 1,480 行）**
+- [x] **依職責拆檔（由約 1,480 行精簡拆分為清晰模組）**
   - **現況**：單一 `Office` 類別同時承載主場景、中庭、用量條、成員清單，以及 6 種 Overlay 彈窗（`rename`、`settings`、`meetingSetup`、`menu`、`send`、`confirm`）。
   - **做法**：拆分為：
     - `overlays.js`：右鍵選單、派工對話框、取名、確認喊停／收工、會議設定、齒輪設定
     - `usage-view.js`：上方額度圓環與計數器渲染
     - `courtyard-view.js`：中庭與果樹互動渲染
-    - `main.js`：面板主骨架、計時器協調與房間渲染
+    - `view-support.js` / `bins.js`：共用狀態、執行檔解析與輔助動作
+    - `main.js`：面板主骨架、按需計時器協調與房間渲染
 
 ---
 
 ## P1：效能、I/O 與跨環境穩健度
 
 ### 1. 消除 `web/server.mjs` 的 `N+1` 子程序風暴並改用 SSE
-- [ ] **快取終端機資訊，減少 `hc get` 呼叫次數**
+- [x] **快取終端機資訊，減少 `hc get` 呼叫次數**
   - **現況**：`web/app.js` 每 1.5 秒輪詢 `/api/state`，[`server.mjs`](./mods/office/web/server.mjs) 的 `collect()` 每次都會執行 `herdr-app ls` + `hc ls --json`，再對**每一個** live terminal 並發 `execFile("hc", ["get", addr, "--json"])`。開啟 10 個以上終端機時，Windows 每秒需建立十多個短命子程序，容易造成 CPU 波動。
-  - **做法**：以終端機 `address` + `status` / `updated` 為鍵快取 `hc get` 結果（標題、labels、`parent`、`created_ms` 很少每秒變動），僅在新終端機出現、狀態改變或低頻週期（如每 10~15 秒）時重新查詢。
-- [ ] **以 SSE（Server-Sent Events）取代前端輪詢**
-  - **做法**：新增 `GET /api/events` 長連線，當狀態簽章（signature）有變化時才推送給瀏覽器，閒置時網路與序列化開銷趨近於零，且關掉視窗時可透過連線中斷更精準地判斷伺服器自動退場時機。
+  - **做法**：以終端機 `address` + 狀態簽章快取 `hc get` 結果（`createTerminalCache`），僅在新終端機出現、狀態改變或超過 15 秒 TTL 時重新查詢。
+- [x] **以 SSE（Server-Sent Events）取代前端輪詢**
+  - **做法**：新增 `GET /api/events` 長連線，當狀態簽章（`stateSignature`）有變化時才推送給瀏覽器，閒置時網路與序列化開銷趨近於零，且維持活躍連線期間伺服器不會誤退場；前端支援 `EventSource` 失敗時自動退回 `/api/state` 輪詢。
 
 ### 2. 將面板的 `300ms` 常駐計時器改為按需排程
-- [ ] **靜止時零喚醒**
+- [x] **靜止時零喚醒**
   - **現況**：[`main.js`](./mods/office/main.js) 在 `init()` 註冊了 `cx.timer.every(300, ...)`，即使沒有人正在走路（`walking` 為空）、沒有新進人員（`entering` 為空）、也沒有中庭散步行程，仍每秒觸發 3.3 次檢查與 `saveSeats()`。
-  - **做法**：改用單次排程輔助函式 `scheduleNextTick(cx)`，計算 `walking`、`entering` 與 `courtyardNext` 的最近到期時間，只在需要時排程 `cx.timer.after(delay, ...)`；`saveSeats()` 改在 `pendingSeats` 產生或 `reserved` 有未過期項目時才執行。
+  - **做法**：改用單次排程函式 `scheduleTick(cx)`，計算 `walking`、`entering`、`courtyardNext` 與未過期 `reserved` 的最近到期時間，只在需要時排程 `cx.timer.after(delay, ...)`；靜止時零背景喚醒。
 
 ### 3. 像素 SVG 橫向合併（Run-Length Merging）
 - [x] **縮減 SVG 體積與節點數（實測 137 張圖減少約 43.3% 體積，像素 100% 一致）**
@@ -69,7 +70,7 @@
 - [x] **`hc send` 長文字折疊吞 Enter 防護與 `hc` 路徑自動解析**
   - **現況**：Codex CLI、Claude Code、agy 等 TUI 收到長文字貼上時會折疊為 `[Pasted Content N chars]` 並可能吞掉 `hc send` 緊接的 Enter，導致訊息停在輸入框未送出；且子執行環境（如 Codex 沙盒）可能精簡 `PATH` 導致找不到 `hc`。
   - **做法**：在 `tell.mjs`、`meeting.mjs` 與 `main.js` 加入送出後狀態檢查（若原為 `idle`／`done` 且未進入 `working` 或推進 `turn`，自動補送 `hc keys <addr> enter`），並補上 `%LOCALAPPDATA%\Programs\herdr-core\hc.exe` 等預設安裝路徑 fallback。
-- [ ] **解決 macOS 從 Dock 啟動找不到 `node` 的問題**
+- [x] **解決 macOS 從 Dock 啟動找不到 `node` 的問題**
   - **現況**：macOS GUI App 不一定繼承 shell（nvm / Homebrew / Volta）的 `PATH`，導致面板 `exec("node", ...)` 或 `exec("hc", ...)` 可能失敗。
   - **做法**：在 `install.sh` / `install.ps1` 安裝時將當下偵測到的 `node` 與 `hc` 絕對路徑寫入 `~/.config/herdr-app/data/office/env.json`（並加入常見路徑 `/opt/homebrew/bin`、`~/.local/bin` fallback），供 `main.js` 與 `server.mjs` 優先呼叫。
 

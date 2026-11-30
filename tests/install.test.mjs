@@ -7,6 +7,50 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readlinkSync } from "node:fs";
 import { setupSidebar, patchTabsSource } from "../scripts/sidebar.mjs";
 import { setupStatusLine, statusLineCommand } from "../scripts/setup-statusline.mjs";
+import { setupEnv } from "../scripts/setup-env.mjs";
+import { createBinResolver, executableCandidates } from "../mods/office/bins.js";
+
+test("executable setup records absolute paths and dry-run leaves no files", () => {
+  const base = mkdtempSync(join(tmpdir(), "herdr-office-env-"));
+  const appDir = join(base, "app"), local = join(base, "Local"), bin = join(local, "Programs", "herdr-core");
+  try {
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "hc.exe"), "fixture");
+    const options = { appDir, platform: "win32", home: base, env: { PATH: "", LOCALAPPDATA: local }, log() {} };
+    const preview = setupEnv({ ...options, dryRun: true });
+    assert.equal(preview.node, process.execPath);
+    assert.equal(resolve(preview.hc), join(bin, "hc.exe"));
+    assert.equal(existsSync(appDir), false);
+    setupEnv(options);
+    const file = join(appDir, "data", "office", "env.json");
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), preview);
+    assert.equal(existsSync(`${file}.tmp`), false);
+    const before = readFileSync(file, "utf8");
+    setupEnv({ ...options, dryRun: true, env: { PATH: "" } });
+    assert.equal(readFileSync(file, "utf8"), before);
+    const script = resolve("scripts/setup-env.mjs");
+    execFileSync(process.execPath, [script, "--app-dir", join(base, "preview"), "--dry-run"], { stdio: "pipe" });
+    assert.equal(existsSync(join(base, "preview")), false);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("runtime executable resolution prefers env.json, caches it and falls back safely", async () => {
+  let reads = 0;
+  const configured = createBinResolver({
+    readConfig: async () => { reads++; return { node: "/custom/node", hc: "/custom/hc" }; },
+    exists: (path) => path.startsWith("/custom/"), platform: "macos", execPath: "/other/node",
+  });
+  assert.equal(await configured("node"), "/custom/node");
+  assert.equal(await configured("hc"), "/custom/hc");
+  assert.equal(await configured("hc"), "/custom/hc");
+  assert.equal(reads, 1);
+  const fallback = createBinResolver({ readConfig: () => { throw new Error("missing"); }, exists: (p) => p === "/opt/homebrew/bin/hc", platform: "macos" });
+  assert.equal(await fallback("hc"), "/opt/homebrew/bin/hc");
+  assert.equal(await fallback("node"), "node");
+  assert.ok(executableCandidates("hc", { platform: "windows", localAppData: "C:/Users/test/AppData/Local" }).includes("C:/Users/test/AppData/Local/Programs/herdr-core/hc.exe"));
+  assert.ok(executableCandidates("node", { platform: "linux", home: "/home/test" }).includes("/home/test/.local/bin/node"));
+  assert.ok(!executableCandidates("hc", { configured: { hc: "relative/hc" } }).includes("relative/hc"));
+});
 
 test("tabs patch rejects missing anchors unless already configured", () => {
   assert.throws(() => patchTabsSource("unknown format"), /syncPanel anchor/);
