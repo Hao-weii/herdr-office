@@ -38,7 +38,7 @@
     font: 12px/1.35 "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", system-ui, sans-serif;
     user-select: none;
   }
-  img { display: block; image-rendering: pixelated; }
+  img { display: block; image-rendering: pixelated; -webkit-user-drag: none; }
 
   header { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--border); }
   header b { font-size: 13px; font-weight: 650; letter-spacing: 0.02em; }
@@ -61,7 +61,7 @@
   .icon { position: relative; width: 13px; height: 13px; flex: none; }
   .sep { flex: none; width: 1px; height: 68px; background: var(--border); }
 
-  #stage { flex: 1; min-height: 0; padding: 8px 10px 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  #stage { position: relative; cursor: grab; touch-action: none; flex: 1; min-height: 0; padding: 8px 10px 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   #scene { position: relative; overflow: hidden; border-radius: 10px; border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,0.35); }
   #scene .abs, #scene .char, #scene .intern { position: absolute; }
   .row { display: flex; }
@@ -224,6 +224,15 @@
     #inspector { display: flex; flex-direction: column; grid-column: 3; grid-row: 2 / 4; }
     #error { position: fixed; top: 40px; left: 286px; right: 330px; z-index: 900; margin: 0; }
   }
+
+  #stage-canvas { display: flex; flex: none; width: max-content; height: max-content; align-items: center; justify-content: center; gap: 12px; transform-origin: center center; transition: transform 120ms ease-out; }
+  #stage-canvas > #scene, #stage-canvas > #courtyard-scene { flex: none; cursor: grab; transition: transform 120ms ease-out; }
+  #stage .char, #stage .intern, #stage .plate[data-addr], #stage .seat-spot, #stage .orchard, #stage #your-desk, #stage .zone.link { cursor: pointer; }
+  #stage.dragging, #stage.dragging * { cursor: grabbing !important; }
+  #stage.dragging #stage-canvas, #stage.dragging #scene, #stage.dragging #courtyard-scene { transition: none; }
+  #stage-tools { position: absolute; right: 12px; bottom: 12px; z-index: 1000; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 18px; background: color-mix(in srgb, var(--popover) 92%, transparent); backdrop-filter: blur(12px); box-shadow: 0 4px 16px #0004; cursor: default; }
+  #stage-tools button { height: 25px; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
+  #stage-tools button:hover { background: var(--hover); }
 </style>
 </head>
 <body>
@@ -231,7 +240,7 @@
   <div id="error"></div>
   <aside id="sidebar"><div id="usage"><div class="note">讀取用量中…</div></div><div id="roster"></div></aside>
   <div id="tabs"></div>
-  <main id="stage"><div id="scene"></div><div id="courtyard-scene" hidden></div></main>
+  <main id="stage"><div id="stage-canvas"><div id="scene"></div><div id="courtyard-scene" hidden></div></div><div id="stage-tools" aria-label="舞台視角控制"><button type="button" data-stage-op="out" title="縮小">−</button><button type="button" data-stage-op="one" id="stage-zoom" title="恢復 100%">100%</button><button type="button" data-stage-op="in" title="放大">＋</button><button type="button" data-stage-op="reset" id="stage-reset" hidden>重置位置</button></div></main>
   <aside id="inspector" aria-label="同事檢視器">
     <nav id="inspector-tabs" aria-label="檢視器分頁"><button data-inspector-tab="live" aria-pressed="true">即時檢視</button><button data-inspector-tab="history" aria-pressed="false">對話時間軸</button></nav>
     <section id="inspector-live">

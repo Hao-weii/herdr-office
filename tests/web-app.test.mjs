@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import * as logic from "../mods/office/logic.js";
 
-function browser({ EventSource, failStyle = false, failDispatch = false, width = 440, peekReply } = {}) {
-  const ids = new Map(), requests = [], timers = [], intervals = [], documentEvents = {};
+function browser({ EventSource, failStyle = false, failDispatch = false, width = 440, peekReply, storage } = {}) {
+  const ids = new Map(), requests = [], timers = [], intervals = [], documentEvents = {}, observed = [];
   class Element {
     constructor() {
       this.style = {}; this.dataset = {}; this.children = []; this.events = {};
@@ -34,7 +34,9 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
     close() { this.open = false; this.events.close?.(); }
     contains(target) { return target === this || this.children.includes(target); }
     remove() { this.parent.children = this.parent.children.filter((el) => el !== this); }
-    addEventListener(event, handler) { this.events[event] = handler; }
+    addEventListener(event, handler, options) { this.events[event] = handler; (this.listenerOptions ??= {})[event] = options; }
+    setPointerCapture(id) { (this.captured ??= []).push(id); }
+    releasePointerCapture(id) { (this.released ??= []).push(id); }
     setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
     querySelector(selector) {
       if (this.controls?.has(selector)) return this.controls.get(selector);
@@ -44,7 +46,7 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
     querySelectorAll(selector) { return selector === 'input:checked' ? this.inputs.filter((x) => x.checked) : []; }
     append(el) { this.appendChild(el); if (el.id) ids.set(el.id, el); }
   }
-  for (const [, id] of readFileSync(new URL("../mods/office/web/index.html", import.meta.url), "utf8").matchAll(/id="([^"]+)"/g)) ids.set(id, new Element());
+  for (const [, id] of readFileSync(new URL("../mods/office/web/index.html", import.meta.url), "utf8").matchAll(/id="([^"]+)"/g)) { const el = new Element(); el.id = id; ids.set(id, el); }
   const doc = { activeElement: null, getElementById: (id) => ids.get(id), createElement: () => new Element(), querySelector: () => ({ content: "fixture-token" }), addEventListener: (event, fn) => { documentEvents[event] = fn; } };
   doc.body = new Element();
   doc.querySelectorAll = () => ['actors', 'court-actors', 'roster'].flatMap((id) => ids.get(id)?.children ?? []).filter((el) => el.dataset.addr);
@@ -52,8 +54,8 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
   class Clock extends Date { static now() { return now; } }
   const context = createContext({
     ...logic, meetingOn: (m) => logic.meetingOn(m && { ...m, updated_at: Date.now() - (now - m.updated_at) }), quotaPacing: (args) => logic.quotaPacing({ ...args, now }), recoveryText: (a, usage) => logic.recoveryText(a, usage, now), Date: Clock, console, CSS: { escape: (s) => s },
-    document: doc, window: { innerWidth: width, innerHeight: 800, addEventListener: (event, handler) => { documentEvents['window-' + event] = handler; } },
-    ResizeObserver: class { observe() {} }, EventSource,
+    localStorage: storage, document: doc, window: { innerWidth: width, innerHeight: 800, addEventListener: (event, handler) => { documentEvents['window-' + event] = handler; } },
+    ResizeObserver: class { observe(el) { observed.push(el.id); } }, EventSource,
     setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
     setTimeout(fn, ms) { timers.push({ fn, ms }); },
     fetch: async (url, options) => {
@@ -67,7 +69,7 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
   });
   const source = readFileSync(new URL("../mods/office/web/app.js", import.meta.url), "utf8").replace(/import\s*\{[\s\S]*?\}\s*from "\/logic.js";/, "");
   runInContext(source, context);
-  return { ids, context, requests, timers, intervals, documentEvents, run: (js) => runInContext(js, context), tick(ms) { now += ms; } };
+  return { ids, context, requests, timers, intervals, documentEvents, observed, run: (js) => runInContext(js, context), tick(ms) { now += ms; } };
 }
 
 test("EventSource renders updates and falls back once on a broken stream", () => {
@@ -371,4 +373,102 @@ test('inline Enter dispatch keeps a failed draft, respects blocked/demo targets 
   assert.equal(b.requests.filter(r=>r.url==='/api/action/dispatch').length,n);
   b.ids.get('inspector-actions').events.click({target:{closest:()=>({dataset:{inspectorAction:'kill'}})}});
   assert.equal(b.ids.get('action-dialog').open,true); assert.match(b.ids.get('action-title').textContent,/收工/);
+});
+
+function stageTarget(b, { card, interactive } = {}) {
+  return { closest(selector) {
+    if (selector === '#scene, #courtyard-scene') return card ? b.ids.get(card) : null;
+    if (interactive && selector.includes(interactive)) return { id: interactive };
+    return null;
+  } };
+}
+const pointer = (target, x, y, button = 0) => ({ target, clientX:x, clientY:y, pointerId:7, button, preventDefault(){this.prevented=true;}, stopImmediatePropagation(){this.stopped=true;} });
+function stageDemo(b) {
+  b.run(`data={agents:[],spaces:[],names:{},interns:{},talks:[],watered:{},demo:true};dualScene=true;render();`);
+}
+
+test('dual scene cards drag independently with delayed pointer capture and inverse zoom movement', () => {
+  const b=browser({width:1280}); stageDemo(b);
+  const stage=b.ids.get('stage'), office=stageTarget(b,{card:'scene'}), court=stageTarget(b,{card:'courtyard-scene'});
+  const seats=b.run('JSON.stringify(ownSeats)'), size=b.run('[stageW,stageH].join()');
+  stage.events.pointerdown(pointer(office,10,20));
+  assert.equal(stage.captured,undefined);
+  stage.events.pointermove(pointer(office,13,24)); // exactly five pixels is still a click
+  assert.equal(stage.captured,undefined);
+  assert.equal(b.ids.get('scene').style.transform,'translate(0px, 0px)');
+  stage.events.pointermove(pointer(office,30,50));
+  assert.deepEqual(stage.captured,[7]); assert.ok(stage.classList.contains('dragging'));
+  assert.equal(b.ids.get('scene').style.transform,'translate(20px, 30px)');
+  assert.equal(b.ids.get('courtyard-scene').style.transform,'translate(0px, 0px)');
+  stage.events.pointerup(pointer(office,30,50)); assert.equal(stage.classList.contains('dragging'),false);
+  b.run('zoomStage(2)');
+  stage.events.pointerdown(pointer(court,100,100)); stage.events.pointermove(pointer(court,160,60)); stage.events.pointerup(pointer(court,160,60));
+  assert.equal(b.ids.get('courtyard-scene').style.transform,'translate(30px, -20px)');
+  assert.equal(b.ids.get('scene').style.transform,'translate(20px, 30px)');
+  assert.equal(b.ids.get('courtyard-scene').style.zIndex,'2'); assert.equal(b.ids.get('scene').style.zIndex,'1');
+  assert.equal(b.run('JSON.stringify(ownSeats)'),seats); assert.equal(b.run('[stageW,stageH].join()'),size);
+  assert.deepEqual(b.observed,['stage']);
+  b.run('render()'); assert.equal(b.ids.get('courtyard-scene').style.transform,'translate(30px, -20px)');
+});
+
+test('blank stage and middle button pan the canvas; zoom controls clamp and reset every offset', () => {
+  const b=browser({width:1280}); stageDemo(b);
+  const stage=b.ids.get('stage'), blank=stageTarget(b);
+  stage.events.pointerdown(pointer(blank,0,0)); stage.events.pointermove(pointer(blank,40,-30)); stage.events.pointerup(pointer(blank,40,-30));
+  assert.equal(b.ids.get('stage-canvas').style.transform,'translate(40px, -30px) scale(1)');
+  const char=stageTarget(b,{card:'scene',interactive:'.char'});
+  const down=pointer(char,100,100,1); stage.events.pointerdown(down); assert.ok(down.prevented);
+  stage.events.pointermove(pointer(char,110,120,1)); stage.events.pointerup(pointer(char,110,120,1));
+  assert.equal(b.ids.get('stage-canvas').style.transform,'translate(50px, -10px) scale(1)');
+  const op=(stageOp)=>b.ids.get('stage-tools').events.click({target:{closest:()=>({dataset:{stageOp}})}});
+  op('in'); assert.equal(b.ids.get('stage-zoom').textContent,'115%');
+  op('out'); assert.equal(b.ids.get('stage-zoom').textContent,'100%');
+  const wheel={deltaY:-100000,preventDefault(){this.prevented=true;}};stage.events.wheel(wheel);
+  assert.ok(wheel.prevented); assert.equal(b.ids.get('stage-zoom').textContent,'220%');
+  stage.events.wheel({deltaY:100000,preventDefault(){}}); assert.equal(b.ids.get('stage-zoom').textContent,'55%');
+  op('one'); assert.equal(b.ids.get('stage-zoom').textContent,'100%');
+  assert.equal(b.ids.get('stage-reset').hidden,false);
+  op('reset'); assert.equal(b.ids.get('stage-reset').hidden,true);
+  assert.equal(b.ids.get('stage-canvas').style.transform,'translate(0px, 0px) scale(1)');
+  assert.equal(b.ids.get('scene').style.transform,'translate(0px, 0px)');
+  assert.equal(b.ids.get('courtyard-scene').style.transform,'translate(0px, 0px)');
+  assert.equal(stage.listenerOptions.wheel.passive,false); assert.equal(stage.listenerOptions.click.capture,true);
+  b.run('stagePan.x=30;applyStageView()'); stage.events.dblclick(pointer(blank,0,0));
+  assert.equal(b.ids.get('stage-reset').hidden,true);
+});
+
+test('interactive clicks and context menus remain untouched; only a completed drag suppresses one click', async () => {
+  const b=browser({width:1280}); stageDemo(b); const stage=b.ids.get('stage');
+  for (const interactive of ['.char','.intern','.plate[data-addr]','.seat-spot','.orchard','#your-desk','.zone.link','#stage-tools','button']) {
+    const target=stageTarget(b,{card:'scene',interactive});
+    stage.events.pointerdown(pointer(target,0,0)); stage.events.pointermove(pointer(target,40,40)); stage.events.pointerup(pointer(target,40,40));
+    assert.equal(stage.captured,undefined,interactive);
+    const click=pointer(target,40,40); stage.events.click(click); assert.equal(click.stopped,undefined);
+  }
+  const office=stageTarget(b,{card:'scene'});
+  stage.events.pointerdown(pointer(office,0,0)); stage.events.pointerup(pointer(office,0,0));
+  let click=pointer(office,0,0); stage.events.click(click); assert.equal(click.stopped,undefined);
+  stage.events.pointerdown(pointer(office,0,0)); stage.events.pointermove(pointer(office,20,20)); stage.events.pointerup(pointer(office,20,20));
+  click=pointer(office,20,20); stage.events.click(click); assert.ok(click.stopped && click.prevented);
+  click=pointer(office,20,20); stage.events.click(click); assert.equal(click.stopped,undefined);
+  const right=pointer(office,0,0,2); stage.events.pointerdown(right); assert.equal(b.run('stageDrag'),null);
+  const nativeDrag={preventDefault(){this.prevented=true;}}; stage.events.dragstart(nativeDrag); assert.ok(nativeDrag.prevented);
+  // Original orchard click still calls its existing watering endpoint.
+  b.run('showCourtyard=true;dualScene=false;render()');
+  const tree=b.ids.get('court-actors').children.find(el=>el.dataset.id==='tree-28,52');
+  await tree.events.click(); assert.ok(b.requests.some(r=>r.url==='/api/water'));
+});
+
+test('card offsets restore safely from storage and cancellation releases drag without eating a new click', () => {
+  const values=new Map(), storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+  const b=browser({width:1280,storage}); stageDemo(b); const stage=b.ids.get('stage'), court=stageTarget(b,{card:'courtyard-scene'});
+  stage.events.pointerdown(pointer(court,0,0)); stage.events.pointermove(pointer(court,12,28)); stage.events.pointercancel(pointer(court,12,28));
+  assert.equal(stage.classList.contains('dragging'),false);
+  const click=pointer(court,12,28); stage.events.click(click); assert.equal(click.stopped,undefined);
+  const restored=browser({storage}); assert.equal(restored.ids.get('courtyard-scene').style.transform,'translate(12px, 28px)');
+  assert.equal(restored.ids.get('stage-canvas').style.transform,'translate(0px, 0px) scale(1)');
+  restored.run('resetStage()'); const clean=browser({storage}); assert.equal(clean.ids.get('courtyard-scene').style.transform,'translate(0px, 0px)');
+  assert.doesNotThrow(()=>browser({storage:{getItem(){throw Error('denied');},setItem(){throw Error('denied');}}}).run('resetStage()'));
+  const malformed=browser({storage:{getItem:()=>'{"scene":{"x":"bad","y":0},"courtyard":{"x":null,"y":null}}',setItem(){}}});
+  assert.equal(malformed.ids.get('scene').style.transform,'translate(0px, 0px)');
 });

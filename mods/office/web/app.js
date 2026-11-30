@@ -49,6 +49,114 @@ const dualOn = () => isWide() && dualScene;
 const sceneWidth = () => dualOn() ? Math.max(0, (stageW - 12) / 2) : stageW;
 const sceneLayout = () => dualOn() ? 'tall' : data?.layout ?? 'auto';
 
+const CARD_STORAGE = 'office.stage.cards.v1';
+let stagePan = { x: 0, y: 0 }, stageZoom = 1;
+let cardOffsets = { scene: { x: 0, y: 0 }, courtyard: { x: 0, y: 0 } };
+let stageDrag = null, frontCard = 'scene', suppressedClickAt = null;
+try {
+  if (typeof localStorage !== 'undefined') {
+    const saved = JSON.parse(localStorage.getItem(CARD_STORAGE));
+    for (const key of ['scene', 'courtyard']) if (Number.isFinite(saved?.[key]?.x) && Number.isFinite(saved?.[key]?.y)) {
+      cardOffsets[key] = { x: saved[key].x, y: saved[key].y };
+    }
+  }
+} catch { /* private browsing, malformed data or storage unavailable */ }
+
+function saveCardOffsets() {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(CARD_STORAGE, JSON.stringify(cardOffsets)); } catch { /* storage is optional */ }
+}
+
+function applyStageView() {
+  $('stage-canvas').style.transform = `translate(${stagePan.x}px, ${stagePan.y}px) scale(${stageZoom})`;
+  for (const [key, id] of [['scene', 'scene'], ['courtyard', 'courtyard-scene']]) {
+    $(id).style.transform = `translate(${cardOffsets[key].x}px, ${cardOffsets[key].y}px)`;
+    $(id).style.zIndex = frontCard === key ? '2' : '1';
+  }
+  $('stage-zoom').textContent = `${Math.round(stageZoom * 100)}%`;
+  $('stage-reset').hidden = stageZoom === 1 && stagePan.x === 0 && stagePan.y === 0
+    && Object.values(cardOffsets).every((point) => point.x === 0 && point.y === 0);
+}
+
+function zoomStage(value) {
+  if (!Number.isFinite(value)) return;
+  stageZoom = Math.round(Math.max(0.55, Math.min(2.2, value)) * 1000) / 1000;
+  applyStageView();
+}
+
+function resetStage() {
+  stagePan = { x: 0, y: 0 }; stageZoom = 1;
+  cardOffsets = { scene: { x: 0, y: 0 }, courtyard: { x: 0, y: 0 } };
+  frontCard = 'scene'; saveCardOffsets(); applyStageView();
+}
+
+const STAGE_INTERACTIVE = '.char, .intern, .plate[data-addr], .seat-spot, .orchard, #your-desk, .zone.link, #stage-tools, button';
+const isStageInteractive = (target) => !!target.closest?.(STAGE_INTERACTIVE);
+
+function finishStageDrag(event, suppress = false) {
+  if (!stageDrag || event.pointerId !== stageDrag.pointerId) return;
+  const drag = stageDrag; stageDrag = null;
+  $('stage').classList.toggle('dragging', false);
+  if (drag.active) {
+    if (suppress && drag.button === 0) suppressedClickAt = Date.now();
+    try { $('stage').releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
+    saveCardOffsets();
+  }
+}
+
+$('stage').addEventListener('dragstart', (event) => event.preventDefault());
+$('stage').addEventListener('pointerdown', (event) => {
+  if (stageDrag || ![0, 1].includes(event.button) || event.button === 0 && isStageInteractive(event.target)) return;
+  const card = event.button === 0 ? event.target.closest?.('#scene, #courtyard-scene') : null;
+  const key = card ? card.id === 'courtyard-scene' ? 'courtyard' : 'scene' : null;
+  const point = key ? cardOffsets[key] : stagePan;
+  stageDrag = { pointerId: event.pointerId, button: event.button, key, active: false, startX: event.clientX, startY: event.clientY, x: point.x, y: point.y };
+  if (event.button === 1) event.preventDefault(); // prevent native middle-button autoscroll
+});
+$('stage').addEventListener('pointermove', (event) => {
+  if (!stageDrag || stageDrag.pointerId !== event.pointerId) return;
+  const drag = stageDrag, dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+  if (!drag.active) {
+    if (Math.hypot(dx, dy) <= 5) return;
+    drag.active = true;
+    if (drag.key) frontCard = drag.key;
+    $('stage').classList.toggle('dragging', true);
+    try { $('stage').setPointerCapture?.(event.pointerId); } catch { /* unsupported host */ }
+  }
+  event.preventDefault();
+  const divisor = drag.key ? stageZoom : 1;
+  const point = { x: drag.x + dx / divisor, y: drag.y + dy / divisor };
+  if (drag.key) cardOffsets[drag.key] = point; else stagePan = point;
+  applyStageView();
+});
+$('stage').addEventListener('pointerup', (event) => finishStageDrag(event, true));
+$('stage').addEventListener('pointercancel', (event) => finishStageDrag(event));
+$('stage').addEventListener('lostpointercapture', (event) => finishStageDrag(event));
+window.addEventListener('pointerup', (event) => finishStageDrag(event, true));
+$('stage').addEventListener('click', (event) => {
+  const pending = suppressedClickAt; suppressedClickAt = null;
+  if (pending !== null && Date.now() - pending < 500 && event.detail !== 0 && !event.target.closest?.('#stage-tools')) {
+    event.preventDefault(); event.stopImmediatePropagation();
+  }
+}, { capture: true });
+$('stage').addEventListener('auxclick', (event) => { if (event.button === 1) event.preventDefault(); });
+$('stage').addEventListener('wheel', (event) => {
+  event.preventDefault();
+  if (stageDrag?.active) return;
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stageH : 1);
+  zoomStage(stageZoom * Math.exp(-delta * 0.0015));
+}, { passive: false });
+$('stage').addEventListener('dblclick', (event) => {
+  if (!isStageInteractive(event.target) && !event.target.closest?.('#scene, #courtyard-scene')) { event.preventDefault(); resetStage(); }
+});
+$('stage-tools').addEventListener('click', (event) => {
+  const op = event.target.closest?.('[data-stage-op]')?.dataset.stageOp;
+  if (op === 'reset') resetStage();
+  else if (op === 'one') zoomStage(1);
+  else if (op === 'in') zoomStage(stageZoom * 1.15);
+  else if (op === 'out') zoomStage(stageZoom / 1.15);
+});
+applyStageView();
+
 async function setStyle(style) {
   if (stylePending || !data || !STYLES.some((s) => s.id === style)) return;
   stylePending = true; render();
