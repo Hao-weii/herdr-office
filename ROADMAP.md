@@ -113,8 +113,8 @@
 
 - [x] **強化 [`scripts/sidebar.mjs`](./scripts/sidebar.mjs) 的錨點檢查**
   - 目前 `patchTabsSource()` 依賴固定字串替換 Herdr 的 `tabs` Mod；若未來 Herdr 改動原始碼格式找不到 anchor，目前會回傳 `changed: false` 並印出 `already configured` 靜默跳過。應改為「既未包含 `office` 按鈕、又找不到替換錨點時明確拋錯提示」。
-- [ ] **GitHub Actions 加入 Windows 測試矩陣**
+- [x] **GitHub Actions 加入 Windows 測試矩陣**
   - 在 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 將 `runs-on` 擴充為 `ubuntu-latest` 與 `windows-latest` matrix，自動驗證 `install.ps1`、Windows 路徑處理與目錄連結邏輯。
-- [ ] **自動產生無敏感資訊的 `preview.png`**
+- [x] **自動產生無敏感資訊的 `preview.png`**
   - 寫一支開發腳本啟動 `demo` 模式與 `web/server.mjs`，透過無頭瀏覽器固定視窗尺寸自動截取乾淨的辦公室預覽圖，方便發佈至 `herdr.dev/mods`。
-- [ ] **補齊 `LICENSE` 授權條款檔案**
+- [x] **補齊 `LICENSE` 授權條款檔案**

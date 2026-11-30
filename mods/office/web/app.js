@@ -880,6 +880,7 @@ function startPolling() {
   pollTimer = setInterval(poll, 1500);
 }
 function connectEvents() {
+  if (typeof location === "object" && /(?:^\?|&)snapshot=1(?:&|$)/.test(location.search ?? "")) return poll();
   if (typeof EventSource === "undefined") return startPolling();
   try {
     events = new EventSource("/api/events");

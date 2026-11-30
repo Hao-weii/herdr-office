@@ -138,6 +138,43 @@ test("install.sh installs the mod, links the skill and sets the status line on m
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+test('install.ps1 dry run, isolated Windows installation and repeat installation', { skip: process.platform !== 'win32' }, () => {
+  const base = mkdtempSync(join(tmpdir(), 'herdr-office-ps-'));
+  const home = join(base, 'User With Spaces'), app = join(home, '.config', 'herdr-app'), bin = join(base, 'bin');
+  mkdirSync(home); mkdirSync(bin);
+  writeFileSync(join(bin, 'herdr-app.cmd'), '@echo off\r\nexit /b 0\r\n');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: app, PATH: `${bin};${process.env.PATH}` };
+  const run = (...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('install.ps1'), ...args],
+    { env, encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const snapshot = (dir) => readdirSync(dir).sort().flatMap((name) => {
+    const path = join(dir, name), s = lstatSync(path);
+    return s.isSymbolicLink() ? [[path, 'junction', resolve(readlinkSync(path))]] : s.isDirectory() ? snapshot(path) : [[path, readFileSync(path).toString('base64')]];
+  });
+  const skill = resolve('skills/herdr-team');
+  const links = ['.claude/skills', '.codex/skills', '.gemini/config/skills'].map((d) => join(home, d, 'herdr-team'));
+  try {
+    const before = snapshot(base);
+    assert.match(run('-DryRun', '-StatusLine'), /Dry run only/);
+    assert.deepEqual(snapshot(base), before, 'dry run must not create or change any files');
+    run('-StatusLine');
+    for (const file of ['main.js', 'meeting.mjs', 'web/server.mjs', 'img/modern/wall.svg']) {
+      assert.deepEqual(readFileSync(join(app, 'mods/office', file)), readFileSync(resolve('mods/office', file)));
+    }
+    for (const link of links) {
+      assert.equal(lstatSync(link).isSymbolicLink(), true);
+      assert.equal(resolve(readlinkSync(link)), skill);
+    }
+    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
+    assert.equal(settings.statusLine.command, statusLineCommand(home));
+    const config = JSON.parse(readFileSync(join(app, 'data/office/env.json'), 'utf8'));
+    assert.equal(resolve(config.home), home); assert.equal(resolve(config.node), resolve(process.execPath));
+    const installed = snapshot(base), again = run('-StatusLine');
+    assert.match(again, /\[claude\] ok +herdr-team/); assert.match(again, /already configured/);
+    assert.deepEqual(snapshot(base), installed, 'reinstallation must preserve content and junction targets');
+    run('-DryRun', '-StatusLine'); assert.deepEqual(snapshot(base), installed);
+  } finally { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+});
+
 test("sidebar setup clones when missing, patches layout and tabs, and is idempotent", () => {
   const appDir = mkdtempSync(join(tmpdir(), "herdr-office-sidebar-"));
   const layoutDir = join(appDir, "layouts");

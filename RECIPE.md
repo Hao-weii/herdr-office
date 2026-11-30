@@ -2,7 +2,7 @@
 
 A pixel-art office in a side panel: each coding agent running in Herdr is a person at work. Working agents type at their own desk, agents waiting for the person or done queue at the person's desk, idle ones rest in the lounge. Above the room, rings show each tool's remaining plan quota. Agents can message each other and hold meetings, and the office draws it.
 
-<!-- ![Office](preview.png) — to be added -->
+![Office](preview.png)
 
 ## What you see
 

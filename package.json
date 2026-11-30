@@ -9,6 +9,7 @@
     "test": "node --test \"tests/*.test.mjs\"",
     "check": "node scripts/check.mjs",
     "art": "node mods/office/art/generate.mjs",
+    "preview": "node scripts/preview.mjs",
     "sync": "node scripts/sync.mjs",
     "dev": "node scripts/sync.mjs --watch"
   }

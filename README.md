@@ -4,6 +4,8 @@ Herdr 桌面 App 的像素辦公室面板。每個在 Herdr 裡跑的 coding age
 
 ## 功能
 
+![辦公室示範預覽（使用虛構資料）](preview.png)
+
 | 功能 | 說明 |
 |---|---|
 | 辦公室場景 | 開放式辦公區、你的桌子、休息區，開會時多一間會議室。狀態一變，人會走到對應的區域 |
@@ -155,7 +157,7 @@ mods/office/
   art/generate.mjs 用程式畫所有像素圖
   img/             產生出來的圖（三種風格的房間、角色、圓環）
 skills/herdr-team/ 讓 Agent 學會互相傳話的 Skill，scripts/tell.mjs 負責送訊息和記錄
-scripts/           sync.mjs（同步到 Herdr）、check.mjs（語法檢查）、setup-statusline.mjs（設定狀態列）、sidebar.mjs（右側邊欄）
+scripts/           sync.mjs（同步到 Herdr）、check.mjs（語法檢查）、preview.mjs（乾淨示範預覽）、setup-statusline.mjs（設定狀態列）、sidebar.mjs（右側邊欄）
 install.ps1        Windows 安裝腳本
 install.sh         macOS、Linux 安裝腳本
 tests/             單元測試，usage 和 web 的測試用假的家目錄
@@ -168,7 +170,13 @@ ROADMAP.md         架構盤點與後續優化藍圖
 
 ## CI
 
-GitHub Actions（`.github/workflows/ci.yml`）每次推送都會跑：語法檢查、單元測試，並重新產圖確認 `img/` 跟產圖程式一致。`herdr-app check` 需要 Herdr 桌面 App 和畫面，沒辦法在 CI 裡跑，發布前在本機跑。
+GitHub Actions（`.github/workflows/ci.yml`）在 Ubuntu 與 Windows 執行語法檢查、單元測試，並重新產圖確認 `img/` 跟產圖程式一致。安裝測試依平台分別驗證 `install.sh` 與 `install.ps1`。`herdr-app check` 需要 Herdr 桌面 App 和畫面，沒辦法在 CI 裡跑，發布前在本機跑。
+
+## 產生乾淨預覽
+
+執行 `npm run preview`，由 `scripts/preview.mjs` 自動尋找 Chrome、Edge 或 Chromium，以無頭模式輸出專案根目錄的 `preview.png`（440 × 860）。不需安裝 npm 套件。
+
+產圖使用暫存的假 HOME、HERDR_APP_HOME 與獨立瀏覽器設定檔，內含九位假同事、示範額度、傳話與簡易工具圖示，不讀取真實專案或帳號資料。完成後會清除暫存資料並驗證 PNG 格式與大小。若環境禁止啟動瀏覽器，腳本會明確報錯；請在可啟動瀏覽器的環境重新執行。
 
 ## 已知限制
 
@@ -176,9 +184,8 @@ GitHub Actions（`.github/workflows/ci.yml`）每次推送都會跑：語法檢�
 - 子代理偵測共用 `subagents.mjs`：Claude 優先用狀態列對應，沒有對應時依 cwd 找近期 session；agy 讀取近期 transcript 的 invoke_subagent 與結束回報；Codex 讀取今天與昨天的 session_meta 及結束事件。`hc run` 的子代理仍以 parent 關係顯示。
 - 檔案偵測只接受最近 20 分鐘有更新的紀錄與執行中的父 Agent；同工具多個終端機共用 cwd 時，無明確歸屬的子代理不顯示，避免誤認。日誌格式改變、缺少 cwd、超過讀取範圍或子代理長時間未寫日誌時可能漏判，並非程序層級的存活保證。
 - 只在 Windows 實機測過。macOS、Linux 的安裝腳本、桌面視窗和開會議紀錄都有處理，`install.sh` 也在 CI 的 Linux 上自動測試，但還沒在實機的 Herdr 上跑過
-- 需要 `herdr-app`、`hc`、`node` 都在 PATH 上。macOS 從 Dock 開的 App 不一定讀得到終端機的 PATH，Herdr 裡讀用量、開會、開桌面視窗可能因此找不到 `node`
+- 安裝時需要 `herdr-app`、`hc`、`node` 在 PATH 上。`install.ps1` 與 `install.sh` 會透過 `scripts/setup-env.mjs` 將執行檔絕對路徑寫入 `data/office/env.json`（並由 `mods/office/bins.js` 提供 `/opt/homebrew/bin` 等常見安裝路徑保底），降低 macOS／Linux 從圖形介面啟動 Herdr 時遺失終端機 PATH 的影響
 
-## 待補
+## 授權
 
-- `preview.png`：分享到 herdr.dev/mods 需要。要用不含公司專案名稱的畫面重截
-- 授權條款（LICENSE）
+本專案採用 [MIT License](LICENSE)，Copyright (c) 2026 Hao-weii。
