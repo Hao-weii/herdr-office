@@ -5,10 +5,14 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import * as logic from "../mods/office/logic.js";
 
-function browser({ EventSource } = {}) {
+function browser({ EventSource, failStyle = false } = {}) {
   const ids = new Map(), requests = [], timers = [], intervals = [], documentEvents = {};
   class Element {
-    constructor() { this.style = {}; this.dataset = {}; this.children = []; this.events = {}; }
+    constructor() {
+      this.style = {}; this.dataset = {}; this.children = []; this.events = {};
+      const classes = new Set();
+      this.classList = { toggle: (name, on) => on ? classes.add(name) : classes.delete(name), contains: (name) => classes.has(name) };
+    }
     set innerHTML(html) {
       this.html = html;
       this.children = [];
@@ -19,6 +23,7 @@ function browser({ EventSource } = {}) {
       // Boolean data attributes and quoted role attributes.
       for (const key of ['data-send', 'data-file', 'data-close']) if (html.includes(key)) this.controls.set(`[${key}]`, new Element());
       this.inputs = [...html.matchAll(/<input type="checkbox" value="(\d+)" checked>/g)].map(([, value]) => ({ value, checked: true, disabled: false }));
+      for (const [, address] of html.matchAll(/<div class="agent[^"]*" data-addr="([^"]+)"/g)) { const row = new Element(); row.dataset.addr = address; this.children.push(row); }
     }
     get innerHTML() { return this.html ?? ""; }
     get firstChild() { return this.html || this.children[0]; }
@@ -41,6 +46,7 @@ function browser({ EventSource } = {}) {
   for (const [, id] of readFileSync(new URL("../mods/office/web/index.html", import.meta.url), "utf8").matchAll(/id="([^"]+)"/g)) ids.set(id, new Element());
   const doc = { activeElement: null, getElementById: (id) => ids.get(id), createElement: () => new Element(), querySelector: () => ({ content: "fixture-token" }), addEventListener: (event, fn) => { documentEvents[event] = fn; } };
   doc.body = new Element();
+  doc.querySelectorAll = () => ['actors', 'court-actors', 'roster'].flatMap((id) => ids.get(id)?.children ?? []).filter((el) => el.dataset.addr);
   let now = 100000;
   class Clock extends Date { static now() { return now; } }
   const context = createContext({
@@ -52,6 +58,7 @@ function browser({ EventSource } = {}) {
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (url === "/api/state") throw new TypeError("poll disabled in fixture");
+      if (url === '/api/set-style') return { ok: !failStyle, text: async () => 'style update failed', json: async () => ({ ok: true, style: JSON.parse(options.body).style }) };
       return { ok: true, json: async () => url === "/api/known-agents" ? [{ key: "codex", name: "Codex", run: ["codex"] }] : url === '/api/dispatch-minutes' ? { sent: [0], failed: [] } : ({ watered: { "28,52": now } }) };
     },
   });
@@ -179,7 +186,7 @@ test("desktop courtyard follows trips, tabs, roster, focus and watering", async 
   assert.equal(b.timers.at(-1).ms, 2200);
   b.timers.at(-1).fn();
   assert.doesNotMatch(tree.innerHTML, /water-drop/);
-  b.ids.get("tabs").events.click({ target: { closest: () => ({ dataset: { floor: "0" } }) } });
+  b.ids.get("tabs").events.click({ target: { closest: (selector) => selector === '.tab' ? ({ dataset: { floor: "0" } }) : null } });
   assert.equal(b.run("showCourtyard"), false);
   assert.ok(b.ids.get("scene").innerHTML.includes('id="floor"'));
   // While the agent is outside in the courtyard, its indoor desk keeps its nameplate and the door stays open.
@@ -252,4 +259,45 @@ test('desktop worlds preserve dedicated art, activity colors and rack alerts; on
   b.run(`data.agents=data.agents.map(a=>({...a,status:'idle'}));render();`);
   assert.match(b.ids.get('labels').innerHTML, /data-alert="false"/);
   assert.match(b.ids.get('labels').innerHTML, /全員正常運作/);
+});
+
+test('world switcher posts authenticated style changes and roster hover links both surfaces', async () => {
+  const b=browser();
+  b.run(`data={agents:[{address:'t1',app:'claude-code',status:'working',title:'npm test',space:'s',space_name:'Demo',seq:1}],spaces:[],names:{},interns:{},talks:[],watered:{},style:'modern'};render();`);
+  const tabs=b.ids.get('tabs').innerHTML;
+  assert.equal((tabs.match(/data-style=/g)??[]).length,5);
+  for(const label of ['現代','木質','夜間','公會','星際']) assert.ok(tabs.includes(label));
+  await b.ids.get('tabs').events.click({target:{closest:(selector)=>selector==='[data-style]'?{dataset:{style:'guild'}}:null}});
+  const request=b.requests.find(r=>r.url==='/api/set-style');
+  assert.deepEqual(JSON.parse(request.options.body),{style:'guild'});
+  assert.equal(request.options.headers['x-office-token'],'fixture-token');
+  assert.equal(b.run('data.style'),'guild');
+  assert.match(b.ids.get('tabs').innerHTML,/class="on" data-style="guild" aria-pressed="true"/);
+  assert.match(b.ids.get('floor').innerHTML,/\/guild\/wall\.svg/);
+  const roster=b.ids.get('roster');
+  assert.match(roster.innerHTML,/class="tool-tag">Claude/);
+  assert.match(roster.innerHTML,/class="activity">執行指令/);
+  const row=roster.children.find(x=>x.dataset.addr==='t1'), actor=b.ids.get('actors').children.find(x=>x.dataset.addr==='t1');
+  roster.events.pointerover({target:{closest:()=>row}});
+  assert.ok(row.classList.contains('linked')); assert.ok(actor.classList.contains('linked'));
+  roster.events.pointerout({relatedTarget:null});
+  assert.equal(actor.classList.contains('linked'),false);
+  b.ids.get('scene').events.pointerover({target:{closest:()=>actor}});
+  assert.ok(row.classList.contains('linked')); assert.ok(actor.classList.contains('linked'));
+  b.ids.get('scene').events.pointerout({relatedTarget:null});
+  assert.equal(row.classList.contains('linked'),false);
+});
+
+test('failed style changes retain the selected world; rack has only breathing LED and warning halo', async () => {
+  const b=browser({failStyle:true});
+  b.run(`data={agents:[],spaces:[],names:{},interns:{},talks:[],watered:{},style:'cozy'};render();`);
+  await b.run(`setStyle('space')`);
+  assert.equal(b.run('data.style'),'cozy');
+  assert.match(b.ids.get('tabs').innerHTML,/class="on" data-style="cozy"/);
+  assert.equal(b.ids.get('error').textContent,'style update failed');
+  const warning=b.run(`rackLight([{status:'blocked'},{status:'tired'}],{x:0,y:200},1)`);
+  assert.match(warning,/class="rack-halo"/); assert.match(warning,/title="1 位需要處理 · 1 位額度耗盡"/);
+  assert.doesNotMatch(warning,/>注意<|>正常<|<span/);
+  const normal=b.run(`rackLight([{status:'working'}],{x:0,y:200},1)`);
+  assert.doesNotMatch(normal,/class="rack-halo"|<span/); assert.match(normal,/#79c99a/);
 });

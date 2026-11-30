@@ -31,7 +31,7 @@ import { overlays } from "./overlays.js";
 import { usageView } from "./usage-view.js";
 import { courtyardView } from "./courtyard-view.js";
 
-const ROSTER_MAX = 5 * 28 + 12, TABS_H = 30;
+const ROSTER_MAX = 5 * 30 + 12, TABS_H = 36;
 
 export default class Office extends View {
   init(_props, cx) {
@@ -354,11 +354,12 @@ export default class Office extends View {
 
   rackLight(list, lo, s) {
     const state = rackStatus(list), px = (n) => Math.round(n * s);
-    return div().id('rack-status').absolute().left(px(lo.x + RACK.x)).top(px(lo.y + RACK.y)).w(px(RACK.w)).h(px(RACK.h + 8))
+    return div().id('rack-status').absolute().left(px(lo.x + RACK.x)).top(px(lo.y + RACK.y)).w(px(RACK.w)).h(px(RACK.h))
       .tooltip(state.text)
+      .when(state.alert, (el) => el.child(div().id('rack-halo').absolute().left(px(RACK.ledX - RACK.x - 3)).top(px(RACK.ledY - RACK.y - 3)).w(Math.max(7, px(7))).h(Math.max(7, px(7))).rounded(8).bg('#f16d6538')
+        .loop('opacity', { from: 0.25, to: 0.8, period: 1000 })))
       .child(div().absolute().left(px(RACK.ledX - RACK.x - 1)).top(px(RACK.ledY - RACK.y - 1)).w(Math.max(3, px(3))).h(Math.max(3, px(3))).rounded(3).bg(state.color)
-        .loop('opacity', { from: state.alert ? 0.2 : 0.65, to: 1, period: state.alert ? 800 : 2200 }))
-      .child(div().absolute().top(px(RACK.h + 1)).left(-3).text_size(8).text_color(state.color).child(state.alert ? '注意' : '正常'));
+        .loop('opacity', { from: state.alert ? 0.2 : 0.65, to: 1, period: state.alert ? 800 : 2200 }));
   }
 
   // `key` changes with the layout and scale, so a resize starts the characters afresh where
@@ -390,6 +391,7 @@ export default class Office extends View {
       .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
       .when(picked, (el) => el.child(div().absolute().left(-3).bottom(-2).w(w + 6).h(Math.max(3, Math.round(3 * s))).rounded(4).bg(`${t.accent}88`)))
       .child(this.figure(pose, pal, s))
+      .when(hovered, (el) => el.child(div().id(`linked-${a.address}`).absolute().left(-3).top(-3).w(w + 6).h(h + 6).rounded(5).border(1).border_color(t.accent)))
       .when(!!label, (el) => el.child(h_flex().id(`label-${a.address}`).absolute().top(hovered ? -36 : queue?.top ?? -22).left(!hovered && queue ? Math.round(queue.x - (x * s - w / 2)) : -60).w(!hovered && queue ? queue.width : w + 120).justify_center().child(label)))
       .when(picked, (el) => el.child(h_flex().absolute().top(label ? -36 : -14).left(-20).w(w + 40).justify_center()
         .child(div().text_size(11).text_color(t.accent).child("▼"))));
@@ -651,7 +653,7 @@ export default class Office extends View {
   officeTabs(list, P, t) {
     const by = Array.from({ length: P.offices }, () => ({ n: 0, blocked: 0 }));
     for (const a of list) { const o = by[P.officeOf[a.address]]; if (!o) continue; o.n++; if (a.status === "blocked") o.blocked++; }
-    const tab = (id, label, on) => h_flex().id(id).h(22).px(8).gap(5).items_center().rounded(6).flex_none()
+    const tab = (id, label, on) => h_flex().id(id).h(24).px(9).gap(5).items_center().rounded(8).flex_none()
       .bg(on ? t.selected : t.raised).border(1).border_color(on ? t.accent : t.border)
       .text_size(11.5).text_color(on ? t.foreground : t.muted)
       .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
@@ -736,26 +738,29 @@ export default class Office extends View {
     const interns = this.interns(list);
     const locations = P.offices > 1 || Object.values(P.trips).some((step) => step.place);
     // Compact rows; past five agents the list scrolls on its own, the room stays put.
-    return div().id("office-roster").flex_none().max_h(ROSTER_MAX).overflow_y_scrollbar()
-      .child(v_flex().px(10).py(6)
+    return div().id("office-roster").flex_none().mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).max_h(ROSTER_MAX).overflow_y_scrollbar()
+      .child(v_flex().p(5)
         .children(sorted.map((a) => {
           const color = statusColor(t, a.status);
           const name = names[a.address];
           const outside = !!P.trips[a.address]?.place;
           const here = outside ? this.showCourtyard : !this.showCourtyard && P.officeOf[a.address] === P.floor;
           const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
-          return h_flex().id(`row-${a.address}`).h(28).px(6).gap(8).items_center().rounded(6)
+          return h_flex().id(`row-${a.address}`).h(30).px(6).gap(6).items_center().rounded(7)
             .tooltip(tip)
-            .when(a.focused, (el) => el.bg(t.raised))
+            .when(a.focused || this.hovered === a.address, (el) => el.bg(t.raised))
             .hover((el) => el.bg(t.hover))
+            .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
             .on_click((_e, cx) => { run("agent.focus", { terminal: a.address }); this.goTo(a.address, P, cx); })
             .on_mouse_down("right", (_e, cx) => { this.menu(a); cx.stop_propagation(); })
             .child(image(`mods/office/img/head-${paletteOf(a.address)}.svg`).w(18).h(16).flex_none())
             .when(locations, (el) => el.child(div().flex_none().w(25).text_size(10.5).font_semibold()
               .text_color(here ? t.foreground : t.dim).child(outside ? "中庭" : `${P.officeOf[a.address] + 1}F`)))
+            .child(div().id(`tool-${a.address}`).flex_none().px(5).py(2).rounded(8).bg(t.raised).text_size(9).text_color(t.muted).child(toolOf(a).replace(" Code", "")))
             .child(h_flex().flex_1().min_w(0).gap(6).items_center()
               .when(!!name, (el) => el.child(div().flex_none().text_size(12).font_semibold().text_color(t.foreground).child(name)))
               .child(div().flex_1().min_w(0).text_size(12).text_color(name ? t.muted : t.foreground).truncate().child(task(a) || a.space_name))
+              .when(a.status === "working", (el) => el.child(div().id(`activity-${a.address}`).flex_none().max_w(64).text_size(9).text_color(t.dim).truncate().child(inferActivity(a).label)))
               .when((interns[a.address] ?? []).length > 0, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised)
                 .text_size(10.5).text_color(t.muted).tooltip((interns[a.address] ?? []).map((x) => `${x.type}：${x.text}`).join("\n"))
                 .child(`子代理 ${interns[a.address].length}`))))
@@ -772,7 +777,7 @@ export default class Office extends View {
   // Start a meeting; while one runs, its progress and a stop button; after, its minutes.
   meetingControl(t) {
     const m = this.meeting;
-    const chip = (id, text, tip, action, color) => h_flex().id(id).h(22).px(8).gap(4).items_center().rounded(6).flex_none()
+    const chip = (id, text, tip, action, color) => h_flex().id(id).h(24).px(9).gap(4).items_center().rounded(12).flex_none()
       .bg(t.raised).border(1).border_color(color ?? t.border).text_size(11.5).text_color(t.foreground)
       .hover((st) => st.bg(t.hover)).when(!!tip, (el) => el.tooltip(tip)).on_click(action).child(text);
     if (meetingOn(m)) {
@@ -793,16 +798,16 @@ export default class Office extends View {
     const overlay = props()?.overlay;
     // With more than one office, a status count takes you to the office of the first one in it.
     const jump = (s) => (P.offices > 1 || this.showCourtyard) && s !== "idle";
-    return h_flex().h(34).px(12).gap(10).items_center().flex_none().border_b(1).border_color(t.border)
+    return h_flex().h(38).px(12).gap(8).items_center().flex_none().border_b(1).border_color(t.border)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("辦公室"))
-      .child(h_flex().flex_1().gap(8).children(["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
-        h_flex().id(`count-${s}`).gap(4).px(3).rounded(4).items_center().text_size(11).text_color(t.muted)
+      .child(h_flex().flex_1().gap(5).children(["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
+        h_flex().id(`count-${s}`).h(22).gap(4).px(6).rounded(11).bg(t.raised).items_center().text_size(11).text_color(t.muted)
           .when(jump(s), (el) => el.hover((st) => st.bg(t.hover)).tooltip(`到${STATUS[s].label}的人所在的辦公室`)
             .on_click((_e, cx) => this.goTo(list.find((a) => a.status === s)?.address, P, cx)))
           .child(div().w(6).h(6).rounded(3).bg(statusColor(t, s)))
           .child(`${STATUS[s].label} ${count(s)}`))))
       .child(this.meetingControl(t))
-      .child(h_flex().id("office-history").h(22).px(8).items_center().rounded(6).bg(t.raised)
+      .child(h_flex().id("office-history").h(24).px(9).items_center().rounded(12).bg(t.raised)
         .text_size(11.5).text_color(t.foreground).tooltip("最近 30 筆傳話與派工")
         .on_click(() => openOverlay({ mod: "office", kind: "dialog", width: 440, props: { talkHistory: true } }))
         .child("對話"))

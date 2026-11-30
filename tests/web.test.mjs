@@ -183,7 +183,7 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   assert.match(token, /^[a-f0-9]{48}$/);
   assert.ok((await get("/index.html")).body.includes(token));
   const auth = { "x-office-token": token };
-  for (const path of ["ping", "state", "events", "known-agents", "focus", "water", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent"]) {
+  for (const path of ["ping", "state", "events", "known-agents", "focus", "water", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent", "set-style"]) {
     for (const headers of [{}, { "x-office-token": "wrong" }]) assert.equal((await fetch(`${BASE}/api/${path}`, { method: "POST", body: "{}", headers })).status, 403);
   }
   const post = (body, origin) => fetch(`${BASE}/api/focus`, { method: "POST", body, headers: { ...auth, ...(origin ? { origin } : {}) } });
@@ -242,7 +242,13 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   try {
     await readUntil(() => seen.some((frame) => frame.agents));
     assert.ok(seen.some((frame) => frame.keepalive));
-    writeFileSync(join(home, "shared.json"), JSON.stringify({ ...shared, "office.style": "cozy" }));
+    const setStyle = (body, headers = auth) => fetch(`${BASE}/api/set-style`, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal((await setStyle({ style: 'cozy' }, { ...auth, origin: 'https://evil.example' })).status, 403);
+    assert.equal((await setStyle({ style: 'unknown' })).status, 400);
+    assert.deepEqual(JSON.parse(readFileSync(join(home, 'shared.json'), 'utf8')), shared);
+    const changed = await setStyle({ style: 'cozy' });
+    assert.equal(changed.status, 200); assert.deepEqual(await changed.json(), { ok: true, style: 'cozy' });
+    assert.deepEqual(JSON.parse(readFileSync(join(home, 'shared.json'), 'utf8')), { ...shared, 'office.style': 'cozy' });
     await readUntil(() => seen.some((frame) => frame.style === "cozy"));
     const signatures = seen.filter((frame) => frame.agents).map(stateSignature);
     assert.equal(new Set(signatures).size, signatures.length);
@@ -280,4 +286,22 @@ test('meeting action dispatch validates membership, skips unavailable agents and
   assert.equal(talks.length,1); assert.equal(talks[0].from,'you'); assert.equal(talks[0].to,'t1');
   await action('open-minutes',{id:'m1'}); assert.deepEqual(opened,['m1']);
   state.demo=true; await assert.rejects(action('dispatch-minutes',{id:'m1',indices:[0]}), /預覽模式/);
+});
+
+test('set-style accepts exactly five worlds, preserves settings and invalidates only after saving', async () => {
+  const shared = { unrelated: { keep:true } }, events=[];
+  const action = createOfficeActions({
+    readState: async()=>{ throw Error('style does not need to touch live agents'); },
+    updateShared:async(fn)=>{ fn(shared); events.push('saved'); }, invalidate:()=>events.push('invalidated')
+  });
+  for(const style of ['modern','cozy','night','guild','space']) {
+    assert.deepEqual(await action('set-style',{style}),{ok:true,style});
+    assert.equal(shared['office.style'],style);
+    assert.deepEqual(events.slice(-2),['saved','invalidated']);
+    assert.deepEqual(shared.unrelated,{keep:true});
+  }
+  const before = JSON.stringify(shared), n=events.length;
+  for(const style of ['unknown','__proto__','../night',null,{},['guild'],42]) await assert.rejects(action('set-style',{style}), /bad style/);
+  await assert.rejects(action('set-style',{}), /bad style/);
+  assert.equal(JSON.stringify(shared),before); assert.equal(events.length,n);
 });

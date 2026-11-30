@@ -41,6 +41,25 @@ const ownSeats = {};
 const sessionToken = document.querySelector('meta[name="office-token"]')?.content ?? "";
 const seatLocations = new Map();
 let currentMenu = null, actionDialog = null, knownPrograms = null, returnFocus = null;
+let stylePending = false, linkedAddress = null;
+
+async function setStyle(style) {
+  if (stylePending || !data || !STYLES.some((s) => s.id === style)) return;
+  stylePending = true; render();
+  try {
+    const result = await post('set-style', { style });
+    data.style = result.style;
+    showError(null);
+  } catch (e) { showError(e.message); }
+  finally { stylePending = false; render(); }
+}
+
+function highlightAgent(address) {
+  linkedAddress = address;
+  for (const el of document.querySelectorAll('#scene .char[data-addr], #roster .agent[data-addr]')) {
+    el.classList.toggle('linked', !!address && el.dataset.addr === address);
+  }
+}
 
 async function post(action, body) {
   const response = await fetch(`/api/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-office-token": sessionToken }, body: JSON.stringify(body) });
@@ -256,9 +275,9 @@ function sign(a) {
 
 function rackLight(list, lo, s) {
   const state = rackStatus(list);
-  return `<div id="rack-status" class="abs" data-alert="${state.alert}" title="${esc(state.text)}" style="left:${R((lo.x + RACK.x) * s)}px;top:${R((lo.y + RACK.y) * s)}px;width:${R(RACK.w*s)}px;height:${R((RACK.h+8)*s)}px">`
-    + `<i class="${state.alert ? 'pulse' : ''}" style="position:absolute;left:${R((RACK.ledX-RACK.x-1)*s)}px;top:${R((RACK.ledY-RACK.y-1)*s)}px;width:${Math.max(3,R(3*s))}px;height:${Math.max(3,R(3*s))}px;border-radius:3px;background:${state.color};box-shadow:0 0 5px ${state.color}"></i>`
-    + `<span style="position:absolute;top:${R((RACK.h+1)*s)}px;left:-3px;font-size:8px;color:${state.color}">${state.alert ? '注意' : '正常'}</span></div>`;
+  return `<div id="rack-status" class="abs" data-alert="${state.alert}" title="${esc(state.text)}" style="left:${R((lo.x + RACK.x) * s)}px;top:${R((lo.y + RACK.y) * s)}px;width:${R(RACK.w*s)}px;height:${R(RACK.h*s)}px">`
+    + (state.alert ? `<i class="rack-halo" style="left:${R((RACK.ledX-RACK.x-3)*s)}px;top:${R((RACK.ledY-RACK.y-3)*s)}px;width:${Math.max(7,R(7*s))}px;height:${Math.max(7,R(7*s))}px"></i>` : '')
+    + `<i class="rack-led ${state.alert ? 'pulse' : ''}" style="left:${R((RACK.ledX-RACK.x-1)*s)}px;top:${R((RACK.ledY-RACK.y-1)*s)}px;width:${Math.max(3,R(3*s))}px;height:${Math.max(3,R(3*s))}px;background:${state.color};box-shadow:0 0 5px ${state.color}"></i></div>`;
 }
 
 const chip = (ui) => `background:${ui.label};border:1px solid ${ui.labelBorder};color:${ui.text}`;
@@ -452,7 +471,8 @@ function renderTabs(list, P) {
   const outside = Object.values(trips).filter((step) => step.place).length;
   setHtml(el, `<div class="tab${showCourtyard ? " on" : ""}" data-courtyard="true"><b>中庭</b>${outside ? `<span>${outside}</span>` : ""}</div>`
     + by.map((o, i) => `<div class="tab${!showCourtyard && i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
-    + `<b>${P.offices === 1 ? "辦公室" : `${i + 1}F`}</b><span>${o.n}</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join(""));
+    + `<b>${P.offices === 1 ? "辦公室" : `${i + 1}F`}</b><span>${o.n}</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join("")
+    + `<div class="world-switcher" role="group" aria-label="世界風格" aria-busy="${stylePending}">${STYLES.map((s) => `<button type="button" class="${s.id === (data.style ?? 'modern') ? 'on' : ''}" data-style="${s.id}" aria-pressed="${s.id === (data.style ?? 'modern')}"${stylePending ? ' disabled' : ''}>${esc(s.label)}</button>`).join('')}</div>`);
 }
 
 // Newcomers walk in through the door: on the first render they stand in the doorway, a moment
@@ -648,8 +668,10 @@ function renderRoster(list, P) {
     const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
     return `<div class="agent${a.focused ? " focused" : ""}" data-addr="${esc(a.address)}" title="${esc(tip)}">`
       + `<img src="/img/head-${paletteOf(a.address)}.svg" style="width:18px;height:16px;flex:none" alt="">${where}`
+      + `<span class="tool-tag">${esc(toolOf(a).replace(' Code', ''))}</span>`
       + `<div class="who">${name ? `<span class="nm">${esc(name)}</span>` : ""}`
       + `<span class="task" style="color:var(--${name ? "muted" : "foreground"})">${esc(task(a) || a.space_name)}</span>`
+      + (a.status === 'working' ? `<span class="activity">${esc(inferActivity(a).label)}</span>` : '')
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
       + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名">✎</button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
   }).join(""));
@@ -770,6 +792,7 @@ function render() {
   if (showCourtyard) renderCourtyard(data);
   else renderScene(data, P);
   renderRoster(list, P);
+  highlightAgent(linkedAddress);
   if ($("history-drawer").open) renderHistory();
 }
 
@@ -805,9 +828,21 @@ $("roster").addEventListener("click", (e) => {
   if (row) { focusAgent(row.dataset.addr); goTo(row.dataset.addr); }
 });
 $("tabs").addEventListener("click", (e) => {
+  const world = e.target.closest('[data-style]');
+  if (world) return setStyle(world.dataset.style);
   const tab = e.target.closest(".tab");
   if (tab) { showCourtyard = !!tab.dataset.courtyard; if (!showCourtyard) floor = Number(tab.dataset.floor); render(); }
 });
+for (const id of ['scene', 'roster']) {
+  $(id).addEventListener('pointerover', (event) => {
+    const target = event.target.closest('.agent[data-addr], .char[data-addr]');
+    if (target) highlightAgent(target.dataset.addr);
+  });
+  $(id).addEventListener('pointerout', (event) => {
+    const next = event.relatedTarget?.closest('.agent[data-addr], .char[data-addr]');
+    highlightAgent(next?.dataset.addr ?? null);
+  });
+}
 $("counts").addEventListener("click", (e) => {
   const c = e.target.closest(".count");
   if (!c || !data || c.dataset.status === "idle") return;

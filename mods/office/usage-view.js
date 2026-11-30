@@ -11,7 +11,7 @@ export const usageView = {
     const color = rest <= 15 ? t.blocked : rest <= 40 ? t.working : "#7cc47f";
     const warning = quotaPacing({ used: u, minutes, resetsAt });
     const tip = warning + (warning ? "，" : "") + `剩 ${rest}%（已用 ${Math.round(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
-    const D = 40;
+    const D = 36;
     return v_flex().id(id).gap(3).items_center().flex_none().tooltip(tip)
       .child(div().relative().w(D).h(D)
         .child(div().absolute().top(0).left(0).child(svg("mods/office/img/ring-track.svg").size(D).text_color(t.raised)))
@@ -27,11 +27,11 @@ export const usageView = {
       .child(h_flex().gap(6).items_center()
         .child(tint ? svg(icon).size(13).flex_none().text_color(tint) : image(icon).w(13).h(13).flex_none())
         .child(div().text_size(11.5).text_color(t.foreground).truncate().child(name)))
-      .child(h_flex().gap(12).children(gauges));
+      .child(h_flex().gap(8).children(gauges));
   },
 
   counter(id, value, label, tip, t) {
-    const D = 40;
+    const D = 36;
     return v_flex().id(id).gap(3).items_center().flex_none().when(!!tip, (el) => el.tooltip(tip))
       .child(div().relative().w(D).h(D)
         .child(div().absolute().top(0).left(0).child(svg("mods/office/img/ring-track.svg").size(D).text_color(t.raised)))
@@ -53,8 +53,8 @@ export const usageView = {
       const tip = p.detail?.replace(/(\d{4,})/g, (n) => tokens(Number(n)));
       return this.provider(p.id, p.icon, p.tint, `${p.name}${plan}`, figures, p.windows?.length ? tip : null, t);
     });
-    const strip = h_flex().id("office-usage").flex_none().h(100).mx(10).mt(8).px(12).py(8).gap(14).items_start().overflow_x_scrollbar()
-      .rounded(8).bg(t.background).border(1).border_color(t.border);
+    const strip = h_flex().id("office-usage").flex_none().h(102).mx(10).mt(8).px(12).py(9).gap(10).items_start().overflow_x_scrollbar()
+      .rounded(10).bg(t.background).border(1).border_color(t.border);
     if (!u) return strip.child(div().h(56).flex().items_center().text_size(11).text_color(t.dim).child("讀取用量中…"));
     if (!groups.length) return strip.child(div().h(56).flex().items_center().text_size(11).text_color(t.dim).child("最近一週沒有偵測到 Claude Code、Codex 或 agy 的使用紀錄"));
     return strip.children(groups.flatMap((g, i) => (i ? [div().w(1).h(68).bg(t.border), g] : [g])));

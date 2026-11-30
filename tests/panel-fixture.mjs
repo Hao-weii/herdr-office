@@ -17,6 +17,7 @@ function element() {
     if (key === "when") return (condition, fn) => condition ? fn(proxy) : proxy;
     if (key === "id") return (id) => { ids.add(id); nodes.set(id, node); return proxy; };
     if (key === "on_click") return (handler) => { node.events.click = handler; return proxy; };
+    if (key === 'on_hover') return (handler) => { node.events.hover = handler; return proxy; };
     if (key === "child") return (value) => { if (typeof value === "string") text.push(value); return proxy; };
     return (...args) => { node.attrs[key] = args.length > 1 ? args : args[0]; return proxy; };
   } });
@@ -171,3 +172,23 @@ for (const [status, index] of [['blocked',0], ['blocked',1], ['done',0], ['done'
     assert.ok(place[0] - 8 + label.attrs.left + label.attrs.w <= 200);
   }
 }
+
+// Refined shell stays within the established GPUI contract.
+text.length = 0; nodes.delete('rack-halo');
+visual.rackLight([{status:'blocked'}],lo,1);
+assert.ok(nodes.has('rack-halo'));
+assert.ok(!text.includes('注意') && !text.includes('正常'));
+nodes.delete('rack-halo'); visual.rackLight([{status:'working'}],lo,1);
+assert.equal(nodes.has('rack-halo'),false);
+assert.equal(nodes.get('rack-status').attrs.tooltip,'全員正常運作');
+const rosterPlan={offices:1,floor:0,officeOf:Object.fromEntries(logic.DEMO.map(a=>[a.address,0])),trips:{}};
+visual.roster(logic.DEMO,t,rosterPlan);
+assert.ok(nodes.has('tool-demo0')); assert.ok(nodes.has('activity-demo0'));
+assert.equal(nodes.get('row-demo0').attrs.h,30);
+assert.ok(text.includes('Codex')); assert.ok(text.includes('Claude')); assert.ok(text.includes('撰寫程式'));
+nodes.get('row-demo0').events.hover(true,cx); assert.equal(visual.hovered,'demo0');
+visual.character(logic.DEMO[0],logic.seatPlace(0),1,t,'hover','',null);
+assert.ok(nodes.has('linked-demo0'));
+nodes.get('row-demo0').events.hover(false,cx); assert.equal(visual.hovered,null);
+visual.usageStrip(t); assert.equal(nodes.get('office-usage').attrs.rounded,10);
+visual.officeTabs(logic.DEMO,rosterPlan,t); assert.equal(nodes.get('office-tabs').attrs.h,36);

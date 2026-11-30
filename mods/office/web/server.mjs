@@ -292,7 +292,9 @@ const officeAction = createOfficeActions({ hc: runHc, herdr: runHerdrApp, readSt
     const [cmd, args] = openFileCommand(platform, directory, "transcript.md");
     await run(cmd, args);
   },
-  invalidate: (terminal) => { terminalCache.entries.delete(terminal); last = null; } });
+  // Preference actions have no terminal; invalidating the snapshot makes the next
+  // SSE publication include the atomically saved world selection for every window.
+  invalidate: (terminal) => { if (terminal) terminalCache.entries.delete(terminal); last = null; } });
 
 function serve() {
   const streams = new Map();

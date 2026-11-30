@@ -1,5 +1,6 @@
 // All command arguments come from validated fields or the server's own installed-tool list.
 // Dependencies are injected so tests never launch or interrupt real terminals.
+import { STYLES } from '../logic.js';
 const addressOK = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(value);
 function fail(message, status = 400) { throw Object.assign(new Error(message), { status }); }
 
@@ -17,6 +18,12 @@ export async function dispatchText(terminal, text, hc, pause = (ms) => new Promi
 export function createOfficeActions({ hc, herdr, readState, knownAgents, updateShared, writeTalk, invalidate, pause, openMinutes }) {
   return async (action, body) => {
     if (!body || typeof body !== "object" || Array.isArray(body)) fail("bad body");
+    if (action === 'set-style') {
+      if (typeof body.style !== 'string' || !STYLES.some((style) => style.id === body.style)) fail('bad style');
+      await updateShared((shared) => { shared['office.style'] = body.style; });
+      invalidate();
+      return { ok: true, style: body.style };
+    }
     if (action === "open-minutes" || action === "dispatch-minutes") {
       const state = await readState(), m = state.meeting;
       if (state.demo) fail("預覽模式不會操作真的 Agent", 409);
