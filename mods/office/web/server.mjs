@@ -8,14 +8,16 @@
 // It stops on its own once no window has asked for the office in a few minutes.
 
 import { execFile, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { readFile, readdir, writeFile, rename } from "node:fs/promises";
+import { readFile, readdir, writeFile, rename, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD } from "../logic.js";
-import { createBinResolver } from "../bins.js";
+import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory } from "../logic.js";
+import { createBinResolver, executableCandidates } from "../bins.js";
+import { createOfficeActions } from "./actions.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MOD = join(HERE, "..");
@@ -24,6 +26,8 @@ const DATA = join(HOME, "data", "office");
 const PORT = Number(process.env.OFFICE_WEB_PORT) || 7421;
 const URL_BASE = `http://127.0.0.1:${PORT}`;
 const IDLE_MS = 5 * 60000;
+const TOKEN = process.env.OFFICE_WEB_TOKEN || randomBytes(24).toString("hex");
+const escapeAttr = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 function run(cmd, args, timeout = 8000) {
   return new Promise((ok, fail) => {
@@ -40,6 +44,16 @@ const bin = createBinResolver({ readConfig: () => readJson(join(DATA, "env.json"
   localAppData: process.env.LOCALAPPDATA, path: (process.env.PATH ?? "").split(delimiter), execPath: process.execPath });
 const runHc = async (args) => run(await bin("hc"), args);
 const runHerdrApp = async (args) => run(await bin("herdr-app"), args);
+
+export function discoverKnownAgents({ platform = process.platform, env = process.env, home = homedir(), exists = (path) => statSync(path).isFile() } = {}) {
+  const pathDirs = [...(env.PATH ?? "").split(delimiter), ...(platform === "win32" ? [env.APPDATA && join(env.APPDATA, "npm"), home && join(home, "AppData", "Roaming", "npm")] : [])].filter(Boolean);
+  return [{ key: "claude", name: "Claude Code" }, { key: "codex", name: "Codex" }, { key: "agy", name: "agy" }].flatMap((program) => {
+    const candidates = executableCandidates(program.key, { platform, home, localAppData: env.LOCALAPPDATA, path: pathDirs });
+    if (platform === "win32") candidates.push(...candidates.map((path) => path.replace(/\.exe$/, ".cmd")));
+    const command = candidates.find((path) => { try { return exists(path); } catch { return false; } });
+    return command ? [{ ...program, run: [command] }] : [];
+  });
+}
 
 // Only changed terminals are refreshed. Keep the full get response, including titles,
 // labels and parents absent from ls, until a status signal changes or the TTL expires.
@@ -130,6 +144,10 @@ async function collect() {
     watered: shared["office.orchard.watered"] ?? {},
   };
   refreshUsage();
+  let talkText = "";
+  try { talkText = await readFile(join(DATA, "talk.jsonl"), "utf8"); } catch { /* no history yet */ }
+  const history = parseTalkHistory(talkText, 100);
+  const talkHistory = history.slice(0, 30);
   // A file named `demo` in the data folder swaps in the made-up office, as the panel does:
   // "agents=30" for a crowd, "hour=18" to pin the clock, "floor=2" to show the second office.
   let demo = null;
@@ -138,7 +156,7 @@ async function collect() {
     const hour = demo.match(/hour=(\d+)/)?.[1], floor = demo.match(/floor=(\d+)/)?.[1];
     const size = Math.min(60, Number(demo.match(/agents=(\d+)/)?.[1] ?? DEMO.length));
     return {
-      agents: demoAgents(size), names: {}, interns: {}, talks: [], meeting: null, usage, ...settings, demo: true,
+      agents: demoAgents(size), spaces: [], names: {}, interns: {}, talks: [], talkHistory, meeting: null, usage, ...settings, demo: true,
       demoHour: hour === undefined ? null : Number(hour) % 24, demoFloor: floor === undefined ? null : Number(floor), at: Date.now(),
     };
   }
@@ -167,6 +185,7 @@ async function collect() {
           space: space.id,
           space_name: space.name,
           focused: !!(space.active && tab.active),
+          pinned: !!(g?.pinned ?? t.pinned),
           seq: g?.created_ms ?? 0,
         });
       }
@@ -189,14 +208,10 @@ async function collect() {
   }
 
   const now = Date.now();
-  let talks = [];
-  try {
-    talks = (await readFile(join(DATA, "talk.jsonl"), "utf8")).trim().split("\n")
-      .map((l) => { try { return JSON.parse(l); } catch { return null; } })
-      .filter((x) => x && now - x.at < TALK_MS);
-  } catch { /* no talk yet */ }
+  const talks = history.filter((x) => now - x.at < TALK_MS).reverse();
+  const spaces = (ls.spaces ?? []).map(({ id, name, active, folder }) => ({ id, name, active: !!active, folder }));
   const meeting = await readJson(join(DATA, "meeting.json"), null);
-  return { agents, names, interns, talks, meeting, usage, ...settings, demo: false, demoHour: null, demoFloor: null, at: now };
+  return { agents, spaces, names, interns, talks, talkHistory, meeting, usage, ...settings, demo: false, demoHour: null, demoFloor: null, at: now };
 }
 
 // Several windows polling at once share one reading.
@@ -232,33 +247,64 @@ function send(res, code, body, type = "text/plain; charset=utf-8") {
 }
 
 function readBody(req) {
-  return new Promise((ok) => {
+  return new Promise((ok, fail) => {
     let text = "";
-    req.on("data", (c) => { text += c; if (text.length > 4096) req.destroy(); });
+    let tooLarge = false;
+    req.on("data", (c) => {
+      if (tooLarge) return;
+      text += c;
+      if (text.length > 16384) { tooLarge = true; fail(Object.assign(new Error("body too large"), { status: 413 })); }
+    });
+    req.on("error", fail);
     req.on("end", () => ok(text));
   });
 }
 
 let lastSeen = Date.now();
-let waterQueue = Promise.resolve();
+let sharedQueue = Promise.resolve();
 
-function waterTree(tree) {
-  const task = waterQueue.then(async () => {
+function updateShared(update) {
+  const task = sharedQueue.then(async () => {
     const path = join(HOME, "shared.json");
     // A malformed file must not erase unrelated settings.
     let shared;
     try { shared = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, "")); }
     catch (e) { if (e.code !== "ENOENT") throw e; shared = {}; }
-    const watered = { ...shared["office.orchard.watered"], [tree]: Date.now() };
-    shared["office.orchard.watered"] = watered;
-    await writeFile(`${path}.tmp`, JSON.stringify(shared) + "\n");
-    await rename(`${path}.tmp`, path);
+    update(shared);
+    await atomicWrite(path, JSON.stringify(shared) + "\n");
     last = null;
-    return { watered };
+    return shared;
   });
-  waterQueue = task.catch(() => {});
+  sharedQueue = task.catch(() => {});
   return task;
 }
+
+async function atomicWrite(path, content) {
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, content);
+  await rename(tmp, path);
+}
+
+export function createTalkWriter(directory) {
+  let queue = Promise.resolve();
+  return (entry) => {
+    const task = queue.then(async () => {
+      await mkdir(directory, { recursive: true });
+      let text = "";
+      try { text = await readFile(join(directory, "talk.jsonl"), "utf8"); } catch (e) { if (e.code !== "ENOENT") throw e; }
+      const lines = text.split("\n").filter(Boolean);
+      lines.push(JSON.stringify(entry));
+      await atomicWrite(join(directory, "talk.jsonl"), lines.slice(-100).join("\n") + "\n");
+    });
+    queue = task.catch(() => {});
+    return task;
+  };
+}
+const writeTalk = createTalkWriter(DATA);
+
+const officeAction = createOfficeActions({ hc: runHc, herdr: runHerdrApp, readState: state,
+  knownAgents: async () => discoverKnownAgents(), updateShared, writeTalk,
+  invalidate: (terminal) => { terminalCache.entries.delete(terminal); last = null; } });
 
 function serve() {
   const streams = new Map();
@@ -287,7 +333,14 @@ function serve() {
     const url = new URL(req.url, URL_BASE);
     const p = url.pathname;
     try {
+      if (p.startsWith("/api/") && req.method === "POST") {
+        const origin = req.headers.origin;
+        if (origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, "forbidden");
+        if (req.headers["x-office-token"] !== TOKEN) return send(res, 403, "forbidden");
+        lastSeen = Date.now();
+      }
       if (p === "/api/ping") return send(res, 200, "office");
+      if (p === "/api/known-agents" && req.method === "GET") return send(res, 200, JSON.stringify(discoverKnownAgents()), TYPES[".json"]);
       if (p === "/api/events" && req.method === "GET") {
         const origin = req.headers.origin;
         if (origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, "forbidden");
@@ -303,23 +356,22 @@ function serve() {
         lastSeen = Date.now();
         return send(res, 200, JSON.stringify(await state()), TYPES[".json"]);
       }
-      if ((p === "/api/focus" || p === "/api/water") && req.method === "POST") {
-        const origin = req.headers.origin;
-        if (origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, "forbidden");
+      if (p.startsWith("/api/") && req.method === "POST") {
         let body;
         try { body = JSON.parse((await readBody(req)) || "{}"); }
         catch { return send(res, 400, "bad JSON"); }
         if (p === "/api/water") {
           const tree = body?.tree;
           if (typeof tree !== "string" || !ORCHARD.some(([x, y]) => tree === `${x},${y}`)) return send(res, 400, "bad tree");
-          return send(res, 200, JSON.stringify(await waterTree(tree)), TYPES[".json"]);
+          const shared = await updateShared((shared) => { shared["office.orchard.watered"] = { ...shared["office.orchard.watered"], [tree]: Date.now() }; });
+          return send(res, 200, JSON.stringify({ watered: shared["office.orchard.watered"] }), TYPES[".json"]);
         }
-        const { terminal } = body ?? {};
-        if (!/^[A-Za-z0-9_-]{1,32}$/.test(terminal ?? "")) return send(res, 400, "bad terminal");
-        await runHerdrApp(["do", "agent.focus", "--terminal", terminal]);
-        return send(res, 200, "ok");
+        return send(res, 200, JSON.stringify(await officeAction(p.slice(5), body)), TYPES[".json"]);
       }
-      if (p === "/" || p === "/index.html") return sendFile(res, join(HERE, "index.html"));
+      if (p === "/" || p === "/index.html") {
+        const html = await readFile(join(HERE, "index.html"), "utf8");
+        return send(res, 200, html.replace("</head>", `<meta name="office-token" content="${escapeAttr(TOKEN)}">\n</head>`), TYPES[".html"]);
+      }
       if (p === "/app.js") return sendFile(res, join(HERE, "app.js"));
       if (p === "/logic.js") return sendFile(res, join(MOD, "logic.js"));
       if (p === "/favicon.svg") return sendFile(res, join(MOD, "icon.svg"));
@@ -327,7 +379,7 @@ function serve() {
       if (p.startsWith("/herdr/icons/")) return sendFile(res, inside(join(HOME, "icons"), p.slice(13)));
       return send(res, 404, "not found");
     } catch (e) {
-      return send(res, 500, String(e?.message ?? e));
+      return send(res, e.status ?? 500, String(e?.message ?? e));
     }
   });
   server.listen(PORT, "127.0.0.1", () => console.log(`[office] ${URL_BASE}`));

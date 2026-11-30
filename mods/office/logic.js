@@ -41,6 +41,26 @@ export const STYLES = [
 export const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
 export const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
 
+export function agoText(at, now) {
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return "";
+  const elapsed = Math.max(0, now - at);
+  if (elapsed < 60000) return "剛剛";
+  if (elapsed < 3600000) return `${Math.floor(elapsed / 60000)} 分鐘前`;
+  if (elapsed < 86400000) return `${Math.floor(elapsed / 3600000)} 小時前`;
+  const date = new Date(at), pad = (n) => String(n).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function parseTalkHistory(text, limit = 30) {
+  return String(text ?? "").split("\n").flatMap((line) => {
+    try {
+      const value = JSON.parse(line);
+      return value && Number.isFinite(value.at) && typeof value.to === "string" && typeof value.text === "string"
+        && (typeof value.from === "string" || value.from === null) ? [value] : [];
+    } catch { return []; }
+  }).sort((a, b) => b.at - a.at).slice(0, limit);
+}
+
 // Deterministic with supplied time/randomness. Return new state maps without mutating
 // the input; `changed` means a visible errand changed, rather than just a rest timestamp.
 export function stepErrands({ agents, errands: previousErrands, rested: previousRested, officeOf = {}, now, rng = Math.random }) {

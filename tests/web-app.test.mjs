@@ -6,7 +6,7 @@ import { createContext, runInContext } from "node:vm";
 import * as logic from "../mods/office/logic.js";
 
 function browser({ EventSource } = {}) {
-  const ids = new Map(), requests = [], timers = [], intervals = [];
+  const ids = new Map(), requests = [], timers = [], intervals = [], documentEvents = {};
   class Element {
     constructor() { this.style = {}; this.dataset = {}; this.children = []; this.events = {}; }
     set innerHTML(html) {
@@ -18,6 +18,10 @@ function browser({ EventSource } = {}) {
     get firstChild() { return this.html || this.children[0]; }
     replaceChildren() { this.html = ""; this.children = []; }
     appendChild(el) { this.children.push(el); el.parent = this; }
+    focus() { doc.activeElement = this; }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.events.close?.(); }
+    contains(target) { return target === this || this.children.includes(target); }
     remove() { this.parent.children = this.parent.children.filter((el) => el !== this); }
     addEventListener(event, handler) { this.events[event] = handler; }
     querySelector(selector) {
@@ -25,24 +29,25 @@ function browser({ EventSource } = {}) {
       return this.children.find((el) => el.dataset.id === id) ?? null;
     }
   }
-  for (const id of ["scene", "stage", "roster", "tabs", "counts", "meeting", "usage", "error"]) ids.set(id, new Element());
+  for (const [, id] of readFileSync(new URL("../mods/office/web/index.html", import.meta.url), "utf8").matchAll(/id="([^"]+)"/g)) ids.set(id, new Element());
+  const doc = { activeElement: null, getElementById: (id) => ids.get(id), createElement: () => new Element(), querySelector: () => ({ content: "fixture-token" }), addEventListener: (event, fn) => { documentEvents[event] = fn; } };
   let now = 100000;
   class Clock extends Date { static now() { return now; } }
   const context = createContext({
     ...logic, Date: Clock, console, CSS: { escape: (s) => s },
-    document: { getElementById: (id) => ids.get(id), createElement: () => new Element() },
+    document: doc, window: { innerWidth: 1024, innerHeight: 800 },
     ResizeObserver: class { observe() {} }, EventSource,
     setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
     setTimeout(fn, ms) { timers.push({ fn, ms }); },
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (url === "/api/state") throw new TypeError("poll disabled in fixture");
-      return { ok: true, json: async () => ({ watered: { "28,52": now } }) };
+      return { ok: true, json: async () => url === "/api/known-agents" ? [{ key: "codex", name: "Codex", run: ["codex"] }] : ({ watered: { "28,52": now } }) };
     },
   });
   const source = readFileSync(new URL("../mods/office/web/app.js", import.meta.url), "utf8").replace(/import\s*\{[\s\S]*?\}\s*from "\/logic.js";/, "");
   runInContext(source, context);
-  return { ids, context, requests, timers, intervals, run: (js) => runInContext(js, context), tick(ms) { now += ms; } };
+  return { ids, context, requests, timers, intervals, documentEvents, run: (js) => runInContext(js, context), tick(ms) { now += ms; } };
 }
 
 test("EventSource renders updates and falls back once on a broken stream", () => {
@@ -63,6 +68,77 @@ test("EventSource renders updates and falls back once on a broken stream", () =>
   assert.equal(b.intervals.filter((timer) => timer.ms === 1500).length, 1);
   const unsupported = browser();
   assert.equal(unsupported.requests[0].url, "/api/state");
+});
+
+test("desktop menus, dialogs, vacant seats and history use authenticated operations", async () => {
+  const b = browser();
+  b.run(`data = { agents: [{ address: "t1", status: "idle", seq: 1, space: "s", space_name: "Test" }], spaces: [{ id: "s", name: "Test", active: true }], names: { t1: "小明" }, talks: [], interns: { t1: [{ id: "t2", kind: "hc", status: "working", type: "Codex", text: "child" }] }, watered: {}, talkHistory: [{ from: "you", to: "t1", at: Date.now(), text: "<script>alert(1)</script>" }] }; render();`);
+  assert.match(b.ids.get("roster").innerHTML, /data-rename="t1"/);
+  assert.match(b.ids.get("roster").innerHTML, /幫 Agent 取名/);
+  assert.match(b.ids.get("props").innerHTML, /data-addr="t1"/);
+  assert.ok(b.run("seatLocations.size") > 0);
+  const eventFor = (node, selector = "[data-addr]") => ({ target: { closest: (s) => s === selector ? node : null }, clientX: 30, clientY: 40, preventDefault() {} });
+  await b.ids.get("scene").events.contextmenu(eventFor({ dataset: { addr: "t1" } }));
+  assert.match(b.ids.get("context-menu").innerHTML, /派工/);
+  const key = (key) => b.ids.get("context-menu").events.keydown({ key, preventDefault() {} });
+  key("ArrowUp");
+  assert.equal(b.run("currentMenu.items[currentMenu.index].id"), "kill");
+  key("ArrowDown");
+  assert.equal(b.run("currentMenu.index"), 0);
+  key("Enter");
+  assert.equal(b.ids.get("action-dialog").open, true);
+  assert.match(b.ids.get("action-title").textContent, /派工/);
+  const submit = () => b.ids.get("action-form").events.submit({ preventDefault() {} });
+  b.ids.get("action-input").value = " ";
+  await submit();
+  assert.match(b.ids.get("action-error").textContent, /先寫下/);
+  b.ids.get("action-input").value = "請處理登入問題";
+  await submit();
+  const dispatch = b.requests.find((r) => r.url === "/api/dispatch");
+  assert.equal(dispatch.options.headers["x-office-token"], "fixture-token");
+  assert.equal(JSON.parse(dispatch.options.body).text, "請處理登入問題");
+  assert.equal(b.ids.get("action-dialog").open, false);
+  b.ids.get("roster").events.click(eventFor({ dataset: { rename: "t1" } }, "[data-rename]"));
+  assert.equal(b.ids.get("action-input").value, "小明");
+  b.ids.get("action-input").value = "新名字";
+  await submit();
+  assert.equal(JSON.parse(b.requests.at(-1).options.body).name, "新名字");
+  for (const action of ["interrupt", "kill"]) {
+    const count = b.requests.length;
+    b.run(`openActionDialog('${action}', targetAgent('t1'));`);
+    assert.equal(b.requests.length, count, "confirmation precedes the request");
+    await submit();
+    assert.equal(b.requests.at(-1).url, `/api/${action}`);
+  }
+  const seat = b.run("[...seatLocations.keys()][0]");
+  await b.ids.get("scene").events.contextmenu(eventFor({ dataset: { seat } }, "[data-seat]"));
+  assert.match(b.ids.get("context-menu").innerHTML, /開 Codex/);
+  await b.run("chooseMenu(0)");
+  const start = b.requests.at(-1);
+  assert.equal(start.url, "/api/start-agent");
+  assert.equal(JSON.parse(start.options.body).key, "codex");
+  b.run("openActionDialog('startTask', [...seatLocations.values()][0]);");
+  b.ids.get("action-input").value = "第一件任務";
+  await submit();
+  assert.equal(JSON.parse(b.requests.at(-1).options.body).task, "第一件任務");
+  const intern = b.ids.get("interns").children.find((el) => el.dataset.intern === "true");
+  assert.equal(intern.dataset.addr, "t2");
+  await b.ids.get("scene").events.contextmenu(eventFor(intern));
+  assert.match(b.ids.get("context-menu").innerHTML, /偷看一下/);
+  await b.run("chooseMenu(0)");
+  assert.equal(b.requests.at(-1).url, "/api/peek");
+  assert.equal(JSON.parse(b.requests.at(-1).options.body).terminal, "t2");
+  await b.ids.get("roster").events.contextmenu(eventFor({ dataset: { addr: "t1" } }));
+  key("Escape");
+  assert.equal(b.run("currentMenu"), null);
+  b.ids.get("history-button").events.click();
+  assert.equal(b.ids.get("history-drawer").open, true);
+  assert.match(b.ids.get("history-list").innerHTML, /你 → 小明/);
+  assert.match(b.ids.get("history-list").innerHTML, /&lt;script&gt;/);
+  assert.doesNotMatch(b.ids.get("history-list").innerHTML, /<script>/);
+  b.ids.get("history-list").events.click(eventFor({ dataset: { history: "0" } }, "[data-history]"));
+  assert.equal(b.ids.get("history-drawer").open, false);
+  assert.equal(b.requests.at(-1).url, "/api/focus");
 });
 
 test("desktop courtyard follows trips, tabs, roster, focus and watering", async () => {
@@ -86,6 +162,7 @@ test("desktop courtyard follows trips, tabs, roster, focus and watering", async 
   assert.equal(b.ids.get("court-interns").children.length, 1);
   await tree.events.click();
   assert.equal(b.requests.at(-1).url, "/api/water");
+  assert.equal(b.requests.at(-1).options.headers["x-office-token"], "fixture-token");
   assert.match(tree.innerHTML, /water-drop/);
   assert.match(tree.innerHTML, /澆好水了/);
   assert.doesNotMatch(tree.title, /尚未澆水/);

@@ -2,10 +2,9 @@
 // four-seat islands, one office per screenful (tabs when there are more), newcomers walking in at
 // the door, idle errands, the clock and the sky. Geometry and seating come from logic.js; the
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
-// Supports orchard watering and showing an agent in Herdr: the right-click menus, naming, starting agents
-// and meetings stay in the Herdr panel.
+// Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -39,6 +38,160 @@ const entering = {};
 let seen = null;
 // Seats for an office size the panel hasn't saved: kept here while the window is open.
 const ownSeats = {};
+const sessionToken = document.querySelector('meta[name="office-token"]')?.content ?? "";
+const seatLocations = new Map();
+let currentMenu = null, actionDialog = null, knownPrograms = null, returnFocus = null;
+
+async function post(action, body) {
+  const response = await fetch(`/api/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-office-token": sessionToken }, body: JSON.stringify(body) });
+  if (!response.ok) throw new Error((await response.text()).slice(0, 200) || `操作失敗（${response.status}）`);
+  return response.json();
+}
+
+async function perform(action, body) {
+  try { await post(action, body); showError(null); }
+  catch (e) { showError(e.message); }
+}
+
+function targetAgent(address, intern = false) {
+  if (intern) {
+    const sub = Object.values(data?.interns ?? {}).flat().find((x) => x.id === address && x.kind === "hc");
+    return sub ? { address, status: sub.status, intern: true, name: sub.text || address } : null;
+  }
+  const a = data?.agents.find((a) => a.address === address);
+  return a ? { ...a, name: data.names?.[address] ?? "" } : null;
+}
+
+async function getPrograms() {
+  if (!knownPrograms) {
+    const response = await fetch("/api/known-agents");
+    if (!response.ok) throw new Error("讀不到可用的 Agent");
+    knownPrograms = await response.json();
+  }
+  return knownPrograms;
+}
+
+function seatSpots(d, P, owner, spaceNames, npods, s) {
+  seatLocations.clear();
+  const taken = new Set(d.agents.map((a) => P.A.seats[a.address]));
+  for (const r of d.reserved ?? []) if (r.cap === P.cap && r.until > Date.now()) taken.add(r.seat);
+  const active = d.spaces?.find((space) => space.active), base = P.floor * P.per;
+  let html = "";
+  for (let seat = 0; seat < npods * SEATS_PER_POD; seat++) {
+    if (taken.has(base + seat)) continue;
+    const space = owner[Math.floor(seat / SEATS_PER_POD)] ?? active?.id;
+    if (!space) continue;
+    const q = seatAt(seat), id = `${P.floor}:${seat}`, name = spaceNames[space] ?? d.spaces?.find((s) => s.id === space)?.name ?? space;
+    seatLocations.set(id, { space, seat: base + seat, cap: P.cap, name });
+    html += `<button class="seat-spot" data-seat="${id}" title="在 ${esc(name)} 開新的 Agent（右鍵：選擇要開哪個）" aria-label="在 ${esc(name)} 開新的 Agent" style="left:${R((q.x - 12) * s)}px;top:${R((q.north ? q.top + 2 : q.top + 56) * s)}px;width:${R(24 * s)}px;height:${R((q.north ? 12 : 16) * s)}px"></button>`;
+  }
+  return html;
+}
+
+async function startAt(seat, key, task) {
+  if (!seat) return;
+  if (data?.demo) return showError("預覽模式不會操作真的 Agent");
+  try {
+    const programs = await getPrograms();
+    if (!programs.length) throw new Error("沒有偵測到可用的 Agent");
+    await post("start-agent", { space: seat.space, seat: seat.seat, cap: seat.cap, key: key ?? programs[0].key, ...(task ? { task } : {}) });
+    showError(null);
+  } catch (e) { showError(e.message); }
+}
+
+function closeMenu() {
+  currentMenu = null;
+  $("context-menu").hidden = true;
+}
+
+function renderMenu() {
+  const menu = $("context-menu"), state = currentMenu;
+  if (!state) return;
+  setHtml(menu, state.items.map((item, i) => `<button role="menuitem" data-choice="${i}" class="menu-item${i === state.index ? " selected" : ""}${item.danger ? " danger" : ""}">${esc(item.label)}</button>`).join(""));
+}
+
+async function openMenu(event, target, seat = null) {
+  event.preventDefault();
+  closeMenu();
+  const state = currentMenu = { target, seat, index: 0, items: seat ? [] : menuItems(target) };
+  const menu = $("context-menu");
+  menu.hidden = false;
+  menu.style.left = `${Math.max(0, Math.min(event.clientX ?? 10, window.innerWidth - 225))}px`;
+  menu.style.top = `${Math.max(0, Math.min(event.clientY ?? 10, window.innerHeight - 290))}px`;
+  if (seat) {
+    setHtml(menu, '<div class="menu-note">找可以開的 Agent…</div>');
+    try {
+      const programs = await getPrograms();
+      if (currentMenu !== state) return;
+      state.items = [...programs.map((p) => ({ id: "start", label: `開 ${p.name}`, key: p.key })), { id: "startTask", label: "帶著任務開…" }];
+    } catch (e) { closeMenu(); return showError(e.message); }
+  }
+  if (currentMenu !== state) return;
+  renderMenu();
+  menu.focus();
+}
+
+function chooseMenu(index) {
+  const state = currentMenu, item = state?.items[index];
+  if (!item) return;
+  closeMenu();
+  if (item.id === "start") return startAt(state.seat, item.key);
+  if (item.id === "startTask") return openActionDialog("startTask", state.seat);
+  const target = state.target, terminal = target.address;
+  if (item.id === "focus") { goTo(terminal); return focusAgent(terminal); }
+  if (["rename", "dispatch", "interrupt", "kill"].includes(item.id)) return openActionDialog(item.id, target);
+  return perform(item.id, { terminal, ...(item.id === "pin" ? { pinned: !target.pinned } : {}) });
+}
+
+function openActionDialog(kind, target) {
+  if (!target) return;
+  closeMenu();
+  returnFocus = document.activeElement;
+  actionDialog = { kind, target };
+  const title = kind === "rename" ? "幫 Agent 取名" : kind === "startTask" ? `在 ${target.name} 開新的 Agent`
+    : kind === "dispatch" ? `${DISPATCH_TITLE[target.status] ?? "派工"}給「${target.name || task(target) || target.address}」`
+    : `${kind === "kill" ? "讓" : "叫"}「${target.name || task(target) || target.address}」${kind === "kill" ? "收工" : "停下來"}？`;
+  $("action-title").textContent = title;
+  const input = ["rename", "dispatch", "startTask"].includes(kind);
+  $("action-label").textContent = kind === "rename" ? "名稱（留空移除）" : "要交代的事";
+  $("action-input").hidden = !input;
+  $("action-label").hidden = !input;
+  $("action-input").value = kind === "rename" ? target.name ?? "" : "";
+  $("action-input").maxLength = kind === "rename" ? 20 : 3000;
+  $("action-input").rows = kind === "rename" ? 1 : 4;
+  $("action-hint").textContent = kind === "kill" ? "會結束終端機和它的子代理，進行中的工作會中斷。"
+    : kind === "interrupt" ? "會送出停止鍵；之後可以再派工。" : kind === "dispatch" && target.status === "working" ? "它正在工作，這句話會排進它的輸入框。" : "";
+  $("action-error").textContent = "";
+  $("action-submit").disabled = false;
+  $("action-submit").className = kind === "kill" || kind === "interrupt" ? "danger-btn" : "";
+  $("action-submit").textContent = kind === "rename" ? "儲存" : kind === "startTask" ? "開始" : kind === "dispatch" ? "送出" : kind === "kill" ? "收工" : "喊停";
+  $("action-dialog").showModal();
+  (input ? $("action-input") : $("action-cancel")).focus();
+}
+
+async function submitAction(event) {
+  event.preventDefault();
+  if (!actionDialog || $("action-submit").disabled) return;
+  const state = actionDialog, { kind, target } = state, value = $("action-input").value.trim();
+  if (["dispatch", "startTask"].includes(kind) && !value) { $("action-error").textContent = "先寫下要交代的事"; return; }
+  $("action-submit").disabled = true;
+  try {
+    if (kind === "startTask") {
+      const programs = await getPrograms();
+      if (!programs.length) throw new Error("沒有可用的 Agent");
+      await post("start-agent", { space: target.space, seat: target.seat, cap: target.cap, key: programs[0].key, task: value });
+    } else await post(kind, { terminal: target.address, ...(kind === "rename" ? { name: value } : kind === "dispatch" ? { text: value } : {}) });
+    if (actionDialog === state) $("action-dialog").close();
+    showError(null);
+  } catch (e) { if (actionDialog === state) $("action-error").textContent = e.message; }
+  finally { if (actionDialog === state) $("action-submit").disabled = false; }
+}
+
+function renderHistory() {
+  const label = (address) => address === "you" ? "你" : data?.names?.[address] || address || "未知";
+  const history = (data?.talkHistory ?? []).slice(0, 30);
+  setHtml($("history-list"), history.length ? history.map((entry, i) => `<button class="history-entry" data-history="${i}"><b>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</b><span>${esc(entry.text)}</span></button>`).join("") : '<div class="empty">還沒有對話紀錄</div>');
+}
 
 // ---------- usage ----------
 
@@ -190,7 +343,7 @@ function screen(a, seat, s) {
 function plate(a, seat, s, name, ui) {
   const p = seatAt(seat);
   const w = R(40 * s);
-  return `<div class="plate" style="left:${R(p.x * s - w / 2)}px;top:${R((p.top + (p.north ? 15 : 71)) * s)}px;width:${w}px">`
+  return `<div class="plate" data-addr="${esc(a.address)}" style="left:${R(p.x * s - w / 2)}px;top:${R((p.top + (p.north ? 15 : 71)) * s)}px;width:${w}px">`
     + `<div style="background:${ui.plate};border:1px solid ${ui.labelBorder};color:${ui.text}${name ? ";font-weight:600" : ""}">${esc(name || task(a) || a.space_name)}</div></div>`;
 }
 
@@ -331,11 +484,12 @@ function renderScene(d, P) {
   scene.style.width = `${R(L.w * s)}px`;
   scene.style.height = `${R(L.h * s)}px`;
   // Layers, back to front; separate so the clock ticking doesn't restart the monitors.
-  if (!scene.firstChild) scene.innerHTML = ["floor", "props", "labels", "actors", "front", "interns"].map((id) => `<div id="${id}"></div>`).join("");
+  if (!scene.firstChild) scene.innerHTML = ["floor", "props", "seats", "labels", "actors", "front", "interns"].map((id) => `<div id="${id}"></div>`).join("");
 
   setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
     + (gateOpen ? `<img class="abs" src="/img/${phase === "night" ? "night" : style}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
     + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, inside, style));
+  setHtml($("seats"), seatSpots(d, P, owner, spaceNames, npods, s));
   setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screen(p.a, p.seat, s)).join("")
     + placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
 
@@ -380,6 +534,7 @@ function renderScene(d, P) {
     const el = actor(layer, seenNow, `ag-${a.address}-${key}`, "char", R(x * s - w / 2), R(y * s), w, h,
       picked + figure(pose, paletteOf(a.address), s) + `<div class="label">${hover}${ex}</div>`,
       () => { focusAgent(a.address); });
+    el.dataset.addr = a.address;
     el.style.zIndex = String(10 + z);
   });
   prune(layer, seenNow);
@@ -406,7 +561,9 @@ function renderScene(d, P) {
           : x.status === "working" ? bob(sprite("stand", pal, ks), w, h, 700, -1.5 * s) : sprite("stand", pal, ks);
       // A click goes to the parent in Herdr: Claude Code's own subagents run inside its session.
       const parent = p.a.address;
-      const el = actor(ilayer, iseen, `in-${x.id}-${key}`, "intern", R((px + dx) * s - w / 2), R(top * s), w, h, fig, () => focusAgent(parent));
+      const el = actor(ilayer, iseen, `in-${x.id}-${key}`, "intern", R((px + dx) * s - w / 2), R(top * s), w, h, fig, () => x.kind === "hc" ? perform("peek", { terminal: x.id }) : focusAgent(parent));
+      el.dataset.addr = x.kind === "hc" ? x.id : parent;
+      el.dataset.intern = x.kind === "hc" ? "true" : "";
       el.title = `${x.kind === "claude" ? "子代理" : "子 Agent"}（${x.type}）：${x.text}\n點一下前往主代理`;
     });
     if (subs.length > 4) {
@@ -456,7 +613,7 @@ function renderRoster(list, P) {
       + `<div class="who">${name ? `<span class="nm">${esc(name)}</span>` : ""}`
       + `<span class="task" style="color:var(--${name ? "muted" : "foreground"})">${esc(task(a) || a.space_name)}</span>`
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
-      + `</div><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
+      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名">✎</button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
   }).join(""));
 }
 
@@ -495,9 +652,7 @@ function courtyardTrips(list, meeting) {
 
 async function waterTree(id) {
   try {
-    const response = await fetch("/api/water", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tree: id }) });
-    if (!response.ok) throw new Error(`澆水失敗（${response.status}）`);
-    const result = await response.json();
+    const result = await post("water", { tree: id });
     data.watered = result.watered;
     const current = watering = { id, at: Date.now() };
     render();
@@ -542,12 +697,15 @@ function renderCourtyard(d) {
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick">▼</div>` : "";
     const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(POSE_H[pose] ?? 21),
       picked + figure(pose, paletteOf(a.address), s) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
+    el.dataset.addr = a.address;
     el.style.zIndex = String(y + (POSE_H[finalPose] ?? 21));
     const subs = d.interns?.[a.address] ?? [];
     subs.slice(0, 4).forEach((sub, i) => {
       const [dx, dy] = [[-19, 0], [19, 0], [-28, 6], [28, 6]][i], ks = s * 0.72;
       const pose = sub.status === "blocked" ? "wave" : sub.status === "done" ? "cheer" : "stand";
-      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + (POSE_H[finalPose] ?? 21) - 21 * 0.72 + dy), R(16 * ks), R(21 * ks), figure(pose, paletteOf(sub.id), ks), () => focusAgent(a.address));
+      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + (POSE_H[finalPose] ?? 21) - 21 * 0.72 + dy), R(16 * ks), R(21 * ks), figure(pose, paletteOf(sub.id), ks), () => sub.kind === "hc" ? perform("peek", { terminal: sub.id }) : focusAgent(a.address));
+      el.dataset.addr = sub.kind === "hc" ? sub.id : a.address;
+      el.dataset.intern = sub.kind === "hc" ? "true" : "";
       el.title = `子代理（${sub.type}）：${sub.text}\n點一下前往主代理`;
     });
     if (subs.length > 4) actor(ilayer, iseen, `more-${a.address}`, "more", px(x + 30), px(y - 2), 28, 14, `+${subs.length - 4}`);
@@ -574,6 +732,7 @@ function render() {
   if (showCourtyard) renderCourtyard(data);
   else renderScene(data, P);
   renderRoster(list, P);
+  if ($("history-drawer").open) renderHistory();
 }
 
 function showError(text) {
@@ -597,11 +756,13 @@ async function poll() {
 async function focusAgent(terminal) {
   if (!terminal || data?.demo) return;
   try {
-    await fetch("/api/focus", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ terminal }) });
-  } catch { /* the next poll shows the error */ }
+    await post("focus", { terminal });
+  } catch (e) { showError(e.message); }
 }
 
 $("roster").addEventListener("click", (e) => {
+  const rename = e.target.closest("[data-rename]");
+  if (rename) return openActionDialog("rename", targetAgent(rename.dataset.rename));
   const row = e.target.closest(".agent");
   if (row) { focusAgent(row.dataset.addr); goTo(row.dataset.addr); }
 });
@@ -615,8 +776,52 @@ $("counts").addEventListener("click", (e) => {
   goTo(data.agents.find((a) => a.status === c.dataset.status)?.address);
 });
 $("scene").addEventListener("click", (e) => {
+  const seat = e.target.closest("[data-seat]");
+  if (seat) return startAt(seatLocations.get(seat.dataset.seat));
+  const plate = e.target.closest(".plate[data-addr]");
+  if (plate) return focusAgent(plate.dataset.addr);
   const desk = e.target.closest("#your-desk");
   if (desk?.dataset.next) focusAgent(desk.dataset.next);
+});
+
+for (const id of ["scene", "roster"]) $(id).addEventListener("contextmenu", (event) => {
+  const seat = event.target.closest("[data-seat]");
+  if (seat && seatLocations.has(seat.dataset.seat)) return openMenu(event, null, seatLocations.get(seat.dataset.seat));
+  const node = event.target.closest("[data-addr]");
+  const target = node && targetAgent(node.dataset.addr, node.dataset.intern === "true");
+  if (target) return openMenu(event, target);
+});
+$("context-menu").addEventListener("click", (event) => {
+  const choice = event.target.closest("[data-choice]");
+  if (choice) chooseMenu(Number(choice.dataset.choice));
+});
+$("context-menu").addEventListener("keydown", (event) => {
+  if (!currentMenu) return;
+  if (event.key === "Escape") { event.preventDefault(); closeMenu(); return; }
+  if (!currentMenu.items.length) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    currentMenu.index = (currentMenu.index + (event.key === "ArrowDown" ? 1 : -1) + currentMenu.items.length) % currentMenu.items.length;
+    renderMenu();
+  } else if (event.key === "Enter") { event.preventDefault(); chooseMenu(currentMenu.index); }
+});
+document.addEventListener("pointerdown", (event) => { if (currentMenu && !$("context-menu").contains(event.target)) closeMenu(); });
+$("action-form").addEventListener("submit", submitAction);
+$("action-input").addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) submitAction(event); });
+$("action-cancel").addEventListener("click", () => $("action-dialog").close());
+$("action-dialog").addEventListener("close", () => { actionDialog = null; if (returnFocus?.isConnected) returnFocus.focus(); });
+$("history-button").addEventListener("click", () => { renderHistory(); $("history-drawer").showModal(); });
+$("history-close").addEventListener("click", () => $("history-drawer").close());
+$("history-list").addEventListener("click", (event) => {
+  const row = event.target.closest("[data-history]");
+  if (!row) return;
+  const entry = data?.talkHistory?.[Number(row.dataset.history)];
+  if (!entry) return;
+  const target = [entry.to, entry.from].find((address) => data.agents.some((a) => a.address === address));
+  if (!target) return showError("這則對話的 Agent 已經收工了");
+  $("history-drawer").close();
+  goTo(target);
+  focusAgent(target);
 });
 
 new ResizeObserver(([entry]) => {

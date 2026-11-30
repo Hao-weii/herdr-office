@@ -3,12 +3,83 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { windowCommand, createTerminalCache, stateSignature, shouldExitIdle } from "../mods/office/web/server.mjs";
+import { windowCommand, createTerminalCache, stateSignature, shouldExitIdle, discoverKnownAgents, createTalkWriter } from "../mods/office/web/server.mjs";
+import { createOfficeActions, dispatchText } from "../mods/office/web/actions.mjs";
+
+test("desktop actions validate parameters and use fixed command argument arrays", async () => {
+  const commands = [], talks = [], invalidated = [];
+  const shared = { keep: true, "office.reserved": [{ until: 0, seat: 0 }] };
+  const state = { agents: [{ address: "t1" }], interns: { t1: [{ kind: "hc", id: "t2" }] }, spaces: [{ id: "s1", folder: "C:/Project With Spaces" }] };
+  const hc = async (args) => { commands.push(args); return JSON.stringify({ status: "idle", turn: 3 }); };
+  const action = createOfficeActions({ hc, herdr: async (args) => commands.push(args), readState: async () => state,
+    knownAgents: async () => [{ key: "codex", run: ["C:/Tools/codex.exe"] }], updateShared: async (fn) => fn(shared),
+    writeTalk: async (entry) => talks.push(entry), invalidate: (terminal) => invalidated.push(terminal), pause: async () => {} });
+  await action("dispatch", { terminal: "t1", text: "請檢查 $(test); <script>" });
+  assert.deepEqual(commands.slice(0, 4), [["get", "t1", "--json"], ["send", "t1", "請檢查 $(test); <script>"], ["get", "t1", "--json"], ["keys", "t1", "enter"]]);
+  assert.equal(talks[0].from, "you");
+  assert.equal(talks[0].to, "t1");
+  await action("rename", { terminal: "t1", name: "小明" });
+  assert.deepEqual(commands.at(-1), ["label", "t1", "office.name=小明"]);
+  await action("pin", { terminal: "t1", pinned: false });
+  assert.deepEqual(commands.at(-1), ["do", "terminal.pin", "--terminal", "t1", "--pinned", "false"]);
+  for (const [name, command] of [["focus", "agent.focus"], ["peek", "terminal.peek"], ["kill", "terminal.kill"]]) {
+    await action(name, { terminal: "t2" });
+    assert.deepEqual(commands.at(-1), ["do", command, "--terminal", "t2"]);
+  }
+  await action("interrupt", { terminal: "t1" });
+  assert.deepEqual(commands.at(-1), ["interrupt", "t1"]);
+  await action("start-agent", { space: "s1", seat: 7, cap: 2, key: "codex", task: "第一件事" });
+  assert.deepEqual(commands.at(-1), ["do", "tab.new", "--space", "s1", "--folder", "C:/Project With Spaces", "--argv", '["C:/Tools/codex.exe"]', "--focus", "true", "--task", "第一件事"]);
+  assert.equal(shared.keep, true);
+  assert.equal(shared["office.reserved"].length, 1);
+  assert.ok(shared["office.reserved"][0].until > Date.now() + 59000);
+  const count = commands.length;
+  for (const [name, body] of [["dispatch", { terminal: "t1", text: " " }], ["rename", { terminal: "t1", name: "bad\nname" }], ["pin", { terminal: "t1", pinned: "true" }], ["kill", { terminal: "t1;kill" }], ["kill", { terminal: "unknown" }], ["start-agent", { space: "s1", seat: -1, cap: 2 }], ["start-agent", { space: "s1", seat: 0, cap: 2, key: "untrusted.exe" }]]) {
+    await assert.rejects(action(name, body), (error) => error.status === 400 || error.status === 404);
+  }
+  state.demo = true;
+  await assert.rejects(action("kill", { terminal: "t1" }), (error) => error.status === 409);
+  assert.equal(commands.length, count);
+  assert.ok(invalidated.includes("t1"));
+});
+
+test("dispatch does not add Enter after a turn starts and failed starts release their seat", async () => {
+  const commands = [];
+  let turn = 0;
+  await dispatchText("t1", "hello", async (args) => { commands.push(args); return JSON.stringify({ status: "idle", turn: turn++ }); }, async () => {});
+  assert.ok(!commands.some((args) => args[0] === "keys"));
+  const shared = { keep: true };
+  const action = createOfficeActions({ readState: async () => ({ agents: [], spaces: [{ id: "s" }] }), knownAgents: async () => [{ key: "codex", run: ["codex"] }],
+    herdr: async () => { throw new Error("failed to launch"); }, updateShared: async (fn) => fn(shared), invalidate() {} });
+  await assert.rejects(action("start-agent", { space: "s", seat: 0, cap: 2 }), /failed to launch/);
+  assert.deepEqual(shared["office.reserved"], []);
+  assert.equal(shared.keep, true);
+});
+
+test("known agents detection includes Windows command shims and excludes missing tools", () => {
+  const programs = discoverKnownAgents({ platform: "win32", home: "C:/Users/test", env: { PATH: "C:/Tools" }, exists: (path) => path === "C:/Tools/codex.cmd" });
+  assert.deepEqual(programs, [{ key: "codex", name: "Codex", run: ["C:/Tools/codex.cmd"] }]);
+});
+
+test("concurrent dispatch logs atomically keep the latest 100 entries", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "herdr-office-talk-"));
+  try {
+    const original = Array.from({ length: 100 }, (_, at) => ({ at, from: "you", to: "t1", text: String(at) }));
+    writeFileSync(join(directory, "talk.jsonl"), original.map(JSON.stringify).join("\n") + "\n");
+    const write = createTalkWriter(directory);
+    await Promise.all([write({ at: 100, from: "you", to: "t1", text: "first" }), write({ at: 101, from: "you", to: "t2", text: "second" })]);
+    const lines = readFileSync(join(directory, "talk.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(lines.length, 100);
+    assert.equal(lines[0].at, 2);
+    assert.deepEqual(lines.slice(-2).map((line) => line.text), ["first", "second"]);
+    assert.deepEqual(readdirSync(directory), ["talk.jsonl"]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("hc metadata cache refreshes only new, changed or expired terminals", async () => {
   const calls = [];
@@ -83,8 +154,9 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   writeFileSync(join(home, "data", "office", "demo"), "agents=1");
   writeFileSync(join(home, "icons", "claude.svg"), "<svg/>");
   writeFileSync(join(home, "shared.json"), "{\"secret\":1}");
+  writeFileSync(join(home, "data", "office", "talk.jsonl"), Array.from({ length: 40 }, (_, at) => JSON.stringify({ at, from: "you", to: "t1", text: `message ${at}` })).join("\n") + "\n{partial");
   const server = spawn(process.execPath, [resolve("mods/office/web/server.mjs")], {
-    env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(PORT) },
+    env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(PORT), OFFICE_WEB_TOKEN: "" },
     stdio: "ignore",
   });
   t.after(() => { server.kill(); rmSync(home, { recursive: true, force: true }); });
@@ -107,13 +179,23 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   // Only pages served from this machine's own address (no DNS rebinding).
   assert.equal((await get("/api/ping", { host: "evil.example" })).status, 403);
 
-  const post = (body, origin) => fetch(`${BASE}/api/focus`, { method: "POST", body, headers: origin ? { origin } : {} });
+  const token = page.body.match(/name="office-token" content="([^"]+)"/)[1];
+  assert.match(token, /^[a-f0-9]{48}$/);
+  assert.ok((await get("/index.html")).body.includes(token));
+  const auth = { "x-office-token": token };
+  for (const path of ["ping", "state", "events", "known-agents", "focus", "water", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent"]) {
+    for (const headers of [{}, { "x-office-token": "wrong" }]) assert.equal((await fetch(`${BASE}/api/${path}`, { method: "POST", body: "{}", headers })).status, 403);
+  }
+  const post = (body, origin) => fetch(`${BASE}/api/focus`, { method: "POST", body, headers: { ...auth, ...(origin ? { origin } : {}) } });
   assert.equal((await post(JSON.stringify({ terminal: "t1; rm -rf /" }))).status, 400);
   assert.equal((await post(JSON.stringify({ terminal: "t1" }), "http://evil.example")).status, 403);
 
-  const water = (body, headers = {}) => fetch(`${BASE}/api/water`, { method: "POST", body: JSON.stringify(body), headers });
+  const water = (body, headers = {}) => fetch(`${BASE}/api/water`, { method: "POST", body: JSON.stringify(body), headers: { ...auth, ...headers } });
   writeFileSync(join(home, "shared.json"), JSON.stringify({ secret: 1, "office.orchard.watered": { "62,58": 123 } }));
-  assert.deepEqual(JSON.parse((await get("/api/state")).body).watered, { "62,58": 123 });
+  const state = JSON.parse((await get("/api/state")).body);
+  assert.deepEqual(state.watered, { "62,58": 123 });
+  assert.equal(state.talkHistory.length, 30);
+  assert.equal(state.talkHistory[0].text, "message 39");
   const before = Date.now();
   const response = await water({ tree: "28,52" }, { origin: BASE });
   assert.equal(response.status, 200);
@@ -128,9 +210,11 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   for (const tree of ["0,0", "028,52", "__proto__", null, [28, 52]]) assert.equal((await water({ tree })).status, 400);
   assert.equal((await water({ tree: "28,52" }, { origin: "http://evil.example" })).status, 403);
   assert.equal((await get("/api/water", { host: "evil.example" }, "POST", JSON.stringify({ tree: "28,52" }))).status, 403);
-  assert.equal((await fetch(`${BASE}/api/water`, { method: "POST", body: "{" })).status, 400);
+  assert.equal((await fetch(`${BASE}/api/water`, { method: "POST", body: "{", headers: auth })).status, 400);
   assert.deepEqual(JSON.parse(readFileSync(join(home, "shared.json"), "utf8")), shared);
 
+  assert.ok(Array.isArray(JSON.parse((await get("/api/known-agents")).body)));
+  assert.equal((await fetch(`${BASE}/api/dispatch`, { method: "POST", headers: auth, body: JSON.stringify({ terminal: "t1", text: "test" }) })).status, 409);
   assert.equal((await get("/api/events", { origin: "https://evil.example" })).status, 403);
   const stream = await fetch(`${BASE}/api/events`);
   assert.match(stream.headers.get("content-type"), /text\/event-stream/);
@@ -163,4 +247,22 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
     const signatures = seen.filter((frame) => frame.agents).map(stateSignature);
     assert.equal(new Set(signatures).size, signatures.length);
   } finally { await reader.cancel(); }
+});
+
+test("configured session tokens are escaped in HTML and required by POST endpoints", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-token-"));
+  const port = PORT + 100, base = `http://127.0.0.1:${port}`, token = 'test-token"with&characters';
+  writeFileSync(join(home, "shared.json"), "{}");
+  const server = spawn(process.execPath, [resolve("mods/office/web/server.mjs")], {
+    env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(port), OFFICE_WEB_TOKEN: token }, stdio: "ignore",
+  });
+  t.after(() => { server.kill(); rmSync(home, { recursive: true, force: true }); });
+  let page;
+  for (let i = 0; i < 50; i++) {
+    try { page = await fetch(base); if (page.ok) break; } catch { /* starting */ }
+    await new Promise((ok) => setTimeout(ok, 100));
+  }
+  assert.match(await page.text(), /content="test-token&quot;with&amp;characters"/);
+  const response = await fetch(`${base}/api/water`, { method: "POST", headers: { "x-office-token": token }, body: JSON.stringify({ tree: "28,52" }) });
+  assert.equal(response.status, 200);
 });

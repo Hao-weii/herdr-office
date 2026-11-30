@@ -5,8 +5,27 @@ import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
   paletteOf, task, spot, windowName, tokens, resetsIn, pickLayout, meetingOn, toolOf,
   menuItems, nextInQueue, DESK_PAD, tagWidth, packTags, seatAt, seatPlace, podRect, assignSeats, podsPerOffice, demoAgents, errandSpot, WINDOW_X, phaseAt, clockText, DEMO,
-  openFileCommand, isQuotaError, stepErrands, buildSceneFrame, ERRAND_MS, WALK, DOOR, STYLES, FRUIT_NAMES,
+  openFileCommand, isQuotaError, stepErrands, buildSceneFrame, ERRAND_MS, WALK, DOOR, STYLES, FRUIT_NAMES, agoText, parseTalkHistory,
 } from "../mods/office/logic.js";
+
+test("conversation times cover boundaries, future clocks and old local dates", () => {
+  const at = new Date(2026, 10, 30, 9, 5).getTime();
+  assert.equal(agoText(at, at - 1000), "剛剛");
+  assert.equal(agoText(at, at + 59999), "剛剛");
+  assert.equal(agoText(at, at + 60000), "1 分鐘前");
+  assert.equal(agoText(at, at + 3599999), "59 分鐘前");
+  assert.equal(agoText(at, at + 3600000), "1 小時前");
+  assert.equal(agoText(at, at + 86399999), "23 小時前");
+  assert.equal(agoText(at, at + 86400000), "11/30 09:05");
+  assert.equal(agoText(NaN, at), "");
+  const entries = Array.from({ length: 40 }, (_, at) => ({ at, from: "you", to: "t1", text: String(at) }));
+  const text = entries.map(JSON.stringify).join("\n") + '\n{partial\nnull\n{"at":1}\n';
+  const history = parseTalkHistory(text);
+  assert.equal(history.length, 30);
+  assert.equal(history[0].at, 39);
+  assert.equal(history.at(-1).at, 10);
+  assert.deepEqual(parseTalkHistory(null), []);
+});
 
 test("shared errands clean stale work, track rest and choose every destination deterministically", () => {
   const agents = [{ address: "a", status: "idle", seq: 1 }, { address: "b", status: "working" }];

@@ -1,13 +1,49 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, knownAgents, theme, run, props, openOverlay, closeOverlay, exec, appHome, setShared, notify, window as herdrWindow } from "herdr";
+import { agents, knownAgents, theme, run, props, openOverlay, closeOverlay, exec, appHome, setShared, readTextFile, notify, window as herdrWindow } from "herdr";
 import * as fs from "fs/promises";
-import { MEET_SEATS, toolOf, paletteOf, task, menuItems, DISPATCH_TITLE, STYLES, openFileCommand } from "./logic.js";
+import { MEET_SEATS, toolOf, paletteOf, task, menuItems, DISPATCH_TITLE, STYLES, openFileCommand, agoText, parseTalkHistory } from "./logic.js";
 
 import { statusColor, LAYOUTS, DAYNIGHT, styleOf, layoutOf, daynightOf, spaceById, startAgent, logTalk, dialogButton, openDesktop, runHc, nodeBin } from "./view-support.js";
 
 // Mounted on Office.prototype; `this` remains the GPUI View instance.
 export const overlays = {
+  initTalkHistory(cx) {
+    this.history = [];
+    this.historyLoading = true;
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+    cx.spawn(async (cx) => {
+      try { this.history = parseTalkHistory(await readTextFile(`${appHome()}/data/office/talk.jsonl`)); }
+      catch { this.historyError = "讀不到對話紀錄"; }
+      this.historyLoading = false;
+      cx.notify();
+    });
+  },
+
+  renderTalkHistory() {
+    const t = theme(), p = props(), names = this.names();
+    const label = (address) => address === "you" ? "你" : names[address] || address || "未知";
+    return v_flex().id("office-talk-history").track_focus(this.handle).w_full().p(16).gap(10).bg(t.popover)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child("對話紀錄 · 最近 30 筆"))
+        .child(dialogButton(t, "history-close", "關閉", false, () => closeOverlay(p.overlay))))
+      .child(v_flex().id("talk-history-list").max_h(420).overflow_y_scrollbar().gap(6)
+        .when(this.historyLoading || !!this.historyError || !this.history?.length, (el) => el.child(div().p(8).text_size(12).text_color(t.dim)
+          .child(this.historyLoading ? "讀取中…" : this.historyError || "還沒有對話紀錄")))
+        .children((this.history ?? []).map((entry, i) => v_flex().id(`talk-entry-${i}`).p(10).gap(5).rounded(6).bg(t.raised)
+          .hover((el) => el.bg(t.hover))
+          .on_click(() => {
+            const target = [entry.to, entry.from].find((address) => agents().some((a) => a.address === address));
+            if (!target) return notify({ title: "無法前往", body: "這則對話的 Agent 已經收工了", level: "info" });
+            run("agent.focus", { terminal: target });
+            closeOverlay(p.overlay);
+          })
+          .child(div().text_size(11).text_color(t.muted).child(`${label(entry.from)} → ${label(entry.to)} · ${agoText(entry.at, Date.now())}`))
+          .child(div().text_size(12).text_color(t.foreground).child(entry.text)))));
+  },
+
   menu(a) {
     openOverlay({
       mod: "office", kind: "popup", width: 190,

@@ -4,15 +4,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 
-let props = {}, checking = true, now = 10000;
-const store = {}, writes = [], after = [], every = [], ids = new Set();
+let props = {}, checking = true, now = 10000, historySource = null, liveAgents = [];
+const store = {}, writes = [], after = [], every = [], ids = new Set(), jobs = [], nodes = new Map(), actions = [], text = [];
 const context = createContext({ console, setTimeout, Date: class extends Date { static now() { return now; } } });
 function element() {
   let proxy;
+  const node = { events: {} };
   proxy = new Proxy({}, { get(_target, key) {
     if (key === "then") return undefined;
     if (key === "when") return (condition, fn) => condition ? fn(proxy) : proxy;
-    if (key === "id") return (id) => { ids.add(id); return proxy; };
+    if (key === "id") return (id) => { ids.add(id); nodes.set(id, node); return proxy; };
+    if (key === "on_click") return (handler) => { node.events.click = handler; return proxy; };
+    if (key === "child") return (value) => { if (typeof value === "string") text.push(value); return proxy; };
     return () => proxy;
   } });
   return proxy;
@@ -22,13 +25,13 @@ const api = {
   "gpui-kit": { View: class {}, div: element, image: element, svg: element },
   "gpui-base": { v_flex: element, h_flex: element, InputState: { new: input }, Input: { new: element } },
   "herdr": {
-    agents: () => [], terminals: () => [], spaces: () => [], panes: () => [], knownAgents: async () => [],
+    agents: () => liveAgents, terminals: () => [], spaces: () => [], panes: () => [], knownAgents: async () => [],
     theme: () => new Proxy({}, { get: () => "#888888" }), props: () => props,
-    run() {}, openOverlay() {}, closeOverlay() {}, notify() {},
+    run: (...args) => actions.push(args), openOverlay() {}, closeOverlay: (id) => actions.push(["close", id]), notify() {},
     exec: async () => ({ stdout: "{}", code: 0 }), hc: async () => ({ stdout: "{}", code: 0 }),
     home: () => "C:/Users/test", appHome: () => "C:/Users/test/.config/herdr-app", checking: () => checking,
     shared: (key) => store[key], setShared: (key, value) => { store[key] = value; writes.push(key); },
-    readTextFile: async () => null, window: () => ({ platform: "windows" }),
+    readTextFile: async (file) => file.endsWith("/talk.jsonl") ? historySource : null, window: () => ({ platform: "windows" }),
   },
   "fs/promises": Object.fromEntries(["mkdir", "appendFile", "writeFile", "rename", "readdir", "stat"].map((name) => [name, async () => { throw new Error(`unexpected file operation: ${name}`); }])),
 };
@@ -48,7 +51,7 @@ const root = load("../mods/office/main.js");
 await root.link((specifier, parent) => load(specifier, parent.identifier));
 await root.evaluate();
 const Office = root.namespace.default;
-const cx = { notify() {}, spawn() {}, focus_handle: () => ({ focus() {} }),
+const cx = { notify() {}, spawn: (fn) => jobs.push(fn), focus_handle: () => ({ focus() {} }),
   timer: { after: (delay, fn) => after.push({ delay, fn }), every: (delay, fn) => every.push({ delay, fn }) } };
 function render(role) {
   props = role;
@@ -57,10 +60,26 @@ function render(role) {
   view.render();
   return view;
 }
-for (const role of [{}, { scene: "courtyard" }, { rename: "t1" }, { settings: true }, { meetingSetup: true },
+for (const role of [{}, { talkHistory: true }, { scene: "courtyard" }, { rename: "t1" }, { settings: true }, { meetingSetup: true },
   { menu: "t1", status: "working" }, { seatMenu: true, seat: { name: "test", space: "s" } },
   { dispatch: "t1", status: "idle", who: "test" }, { startTask: true, seat: { name: "test" } }, { confirm: "kill", who: "test" }]) render(role);
-for (const id of ["office-usage", "office-settings", "office-rename", "office-menu", "office-meeting-setup", "office-send", "office-confirm"]) assert.ok(ids.has(id), id);
+for (const id of ["office-usage", "office-history", "office-talk-history", "office-settings", "office-rename", "office-menu", "office-meeting-setup", "office-send", "office-confirm"]) assert.ok(ids.has(id), id);
+
+jobs.length = 0;
+historySource = Array.from({ length: 40 }, (_, at) => JSON.stringify({ at, from: "you", to: "t1", text: `message ${at}` })).join("\n") + "\n{partial";
+const historyView = render({ talkHistory: true, overlay: "history" });
+await jobs.shift()(cx);
+assert.equal(historyView.history.length, 30);
+assert.equal(historyView.history[0].text, "message 39");
+historyView.render();
+assert.ok(text.includes("message 39"));
+assert.ok(text.some((line) => line.includes("你 → t1")));
+liveAgents = [{ address: "t1" }];
+nodes.get("talk-entry-0").events.click();
+assert.equal(actions.at(-2)[0], "agent.focus");
+assert.equal(actions.at(-2)[1].terminal, "t1");
+assert.equal(actions.at(-1)[0], "close");
+liveAgents = [];
 
 // Regular panel init still has lower-frequency data/clock jobs, but no 300 ms loop.
 checking = false;

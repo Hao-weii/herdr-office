@@ -43,6 +43,7 @@ export default class Office extends View {
     this.last = {};
     this.walking = {};
     this.tickCx = cx;
+    if (props()?.talkHistory) return this.initTalkHistory(cx);
     if (props()?.rename) return this.initRename(cx);
     if (props()?.settings) return;
     if (props()?.meetingSetup) return this.initMeetingSetup(cx);
@@ -789,6 +790,10 @@ export default class Office extends View {
           .child(div().w(6).h(6).rounded(3).bg(statusColor(t, s)))
           .child(`${STATUS[s].label} ${count(s)}`))))
       .child(this.meetingControl(t))
+      .child(h_flex().id("office-history").h(22).px(8).items_center().rounded(6).bg(t.raised)
+        .text_size(11.5).text_color(t.foreground).tooltip("最近 30 筆傳話與派工")
+        .on_click(() => openOverlay({ mod: "office", kind: "dialog", width: 440, props: { talkHistory: true } }))
+        .child("對話"))
       .child(div().id("office-settings").p(4).rounded(5).tooltip("設定")
         .hover((st) => st.bg(t.hover))
         .on_click(() => openOverlay({ mod: "office", kind: "popup", width: 260, height: 324, props: { settings: true } }))
@@ -800,6 +805,7 @@ export default class Office extends View {
   }
 
   render() {
+    if (props()?.talkHistory) return this.renderTalkHistory();
     if (props()?.rename) return this.renderRename();
     if (props()?.settings) return this.renderSettings();
     if (props()?.meetingSetup) return this.renderMeetingSetup();

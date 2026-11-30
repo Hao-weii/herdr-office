@@ -18,7 +18,7 @@
 - [x] **同步中庭（Courtyard）與果樹澆水**
   - **現況**：[`main.js`](./mods/office/main.js) 已有中庭散步路線（`courtyardRoute`）、分頁切換與果樹澆水動畫／紀錄，但 [`web/app.js`](./mods/office/web/app.js) 的 `errandTick` 仍只包含 `["water", "window", "cat", "chat"]`，單一樓層時也會直接隱藏分頁列，無法切換至中庭。
   - **做法**：在 `web/app.js` 補上中庭分頁、果樹渲染與澆水狀態顯示，並在 `web/server.mjs` 提供 `POST /api/water` 原子更新 `shared.json`。
-- [ ] **讓桌面視窗支援完整雙向操作（派工、取名、開新 Agent）**
+- [x] **讓桌面視窗支援完整雙向操作（派工、取名、開新 Agent）**
   - **現況**：[`mods/office/web/server.mjs`](./mods/office/web/server.mjs) 目前僅提供 `POST /api/focus`，副螢幕看到 Agent 閒置或做完時，仍需切回 Herdr 主視窗面板才能派工或澆水。
   - **做法**：
     1. `server.mjs` 啟動時產生隨機 Session Token 注入 `index.html`（防範跨站請求，比單純檢查 `Origin` 更穩健）。
@@ -89,7 +89,7 @@
   - **做法**：當某位參與者完成該輪發言檔寫入時，`meeting.mjs` 將發言前 40 字寫入 `meeting.json` 的 `last_speech`，讓會議室畫面上方浮現剛剛講的重點，不必等整場結束才看得到內容。
 
 ### 2. 茶水間「傳話與派工歷史抽屜」
-- [ ] **保留可回溯的協作時間軸**
+- [x] **保留可回溯的協作時間軸**
   - **現況**：Agent 透過 `tell.mjs` 傳話或使用者派工的泡泡只顯示 10 秒（`TALK_MS = 10000`），視線離開一下就會錯過誰找誰幫忙。
   - **做法**：直接讀取現有的 `data/office/talk.jsonl`（已保留最近 100 筆），在標題列新增「對話紀錄」小按鈕，展開最近傳話時間軸（發話者 → 收話者、時間、內容摘要），點擊即可跳轉至該 Agent。
 
