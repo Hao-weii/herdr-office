@@ -18,8 +18,9 @@ test('headless browser discovery covers standard Windows, macOS and Linux instal
 
 test('screenshot arguments isolate a browser profile and preserve paths with spaces', () => {
   const args = screenshotArgs({ url: 'http://127.0.0.1:12345/', profile: '/tmp/Demo Profile', screenshot: '/tmp/Demo Image.png' });
-  for (const expected of ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=440,860', '--virtual-time-budget=3500', '--user-data-dir=/tmp/Demo Profile', '--screenshot=/tmp/Demo Image.png']) assert.ok(args.includes(expected));
+  for (const expected of ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=1280,820', '--virtual-time-budget=6000', '--user-data-dir=/tmp/Demo Profile', '--screenshot=/tmp/Demo Image.png']) assert.ok(args.includes(expected));
   assert.equal(args.at(-1), 'http://127.0.0.1:12345/');
+  assert.ok(args.includes('--force-device-scale-factor=1'));
   assert.ok(!args.includes('--no-sandbox'));
   assert.throws(() => screenshotArgs({ url: 'https://example.com/' }), /local HTTP/);
 });

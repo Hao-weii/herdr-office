@@ -15,6 +15,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from 'node:util';
 import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory } from "../logic.js";
 import { createBinResolver, executableCandidates } from "../bins.js";
 import { discoverSubagents } from "../subagents.mjs";
@@ -99,6 +100,20 @@ export function stateSignature(value) {
   return JSON.stringify(content);
 }
 export const shouldExitIdle = (activeStreams, lastSeen, now = Date.now()) => !activeStreams && now - lastSeen > IDLE_MS;
+
+export function terminalLines(text) {
+  const plain = stripVTControlCharacters(String(text)).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trimEnd();
+  return plain ? plain.split('\n').slice(-28) : [];
+}
+
+export async function readPeek(terminal, snapshot, hc) {
+  const fail = (message, status) => { throw Object.assign(new Error(message), { status }); };
+  if (typeof terminal !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(terminal)) fail('bad terminal', 400);
+  const allowed = [...snapshot.agents.map((a) => a.address), ...Object.values(snapshot.interns ?? {}).flat().filter((a) => a.kind === 'hc').map((a) => a.id)];
+  if (!allowed.includes(terminal)) fail('找不到這個 Agent', 404);
+  const output = snapshot.demo ? `[示範終端機 ${terminal}]\n$ npm test\n✓ 登入流程驗證通過\n✓ 介面測試通過\n12 tests passed\n\n等待下一項工作…` : await hc(['read', terminal]);
+  return { ok: true, terminal, lines: terminalLines(output) };
+}
 
 const STATUSES = new Set(["working", "blocked", "done", "tired", "idle"]);
 const statusOf = (s, term = null) => (isQuotaError(term) ? "tired" : s === "error" ? "blocked" : STATUSES.has(s) ? s : "idle");
@@ -330,6 +345,13 @@ function serve() {
         lastSeen = Date.now();
       }
       if (p === "/api/ping") return send(res, 200, "office");
+      if (p === '/api/peek' && req.method === 'GET') {
+        const origin = req.headers.origin;
+        if (req.headers['x-office-token'] !== TOKEN || origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, 'forbidden');
+        if (url.searchParams.getAll('terminal').length !== 1) return send(res, 400, 'bad terminal');
+        lastSeen = Date.now();
+        return send(res, 200, JSON.stringify(await readPeek(url.searchParams.get('terminal'), await state(), runHc)), TYPES['.json']);
+      }
       if (p === "/api/known-agents" && req.method === "GET") return send(res, 200, JSON.stringify(discoverKnownAgents()), TYPES[".json"]);
       if (p === "/api/events" && req.method === "GET") {
         const origin = req.headers.origin;
@@ -356,7 +378,7 @@ function serve() {
           const shared = await updateShared((shared) => { shared["office.orchard.watered"] = { ...shared["office.orchard.watered"], [tree]: Date.now() }; });
           return send(res, 200, JSON.stringify({ watered: shared["office.orchard.watered"] }), TYPES[".json"]);
         }
-        return send(res, 200, JSON.stringify(await officeAction(p.slice(5), body)), TYPES[".json"]);
+        return send(res, 200, JSON.stringify(await officeAction(p === '/api/action/dispatch' ? 'dispatch' : p.slice(5), body)), TYPES[".json"]);
       }
       if (p === "/" || p === "/index.html") {
         const html = await readFile(join(HERE, "index.html"), "utf8");
@@ -394,7 +416,7 @@ const MAC_APPS = ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"
 const LINUX_BINS = ["google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chromium", "chromium-browser", "brave-browser"];
 
 export function windowCommand(platform, url, has) {
-  const app = [`--app=${url}`, "--window-size=720,900"];
+  const app = [`--app=${url}`, "--window-size=1180,820"];
   if (platform === "win32") return ["cmd", ["/c", "start", "", "msedge", ...app]];
   if (platform === "darwin") {
     const name = MAC_APPS.find(has);

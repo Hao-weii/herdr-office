@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import * as logic from "../mods/office/logic.js";
 
-function browser({ EventSource, failStyle = false } = {}) {
+function browser({ EventSource, failStyle = false, failDispatch = false, width = 440, peekReply } = {}) {
   const ids = new Map(), requests = [], timers = [], intervals = [], documentEvents = {};
   class Element {
     constructor() {
@@ -35,6 +35,7 @@ function browser({ EventSource, failStyle = false } = {}) {
     contains(target) { return target === this || this.children.includes(target); }
     remove() { this.parent.children = this.parent.children.filter((el) => el !== this); }
     addEventListener(event, handler) { this.events[event] = handler; }
+    setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
     querySelector(selector) {
       if (this.controls?.has(selector)) return this.controls.get(selector);
       const id = selector.match(/data-id=["'](.*)["']/)?.[1];
@@ -51,13 +52,15 @@ function browser({ EventSource, failStyle = false } = {}) {
   class Clock extends Date { static now() { return now; } }
   const context = createContext({
     ...logic, meetingOn: (m) => logic.meetingOn(m && { ...m, updated_at: Date.now() - (now - m.updated_at) }), quotaPacing: (args) => logic.quotaPacing({ ...args, now }), recoveryText: (a, usage) => logic.recoveryText(a, usage, now), Date: Clock, console, CSS: { escape: (s) => s },
-    document: doc, window: { innerWidth: 1024, innerHeight: 800 },
+    document: doc, window: { innerWidth: width, innerHeight: 800, addEventListener: (event, handler) => { documentEvents['window-' + event] = handler; } },
     ResizeObserver: class { observe() {} }, EventSource,
     setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
     setTimeout(fn, ms) { timers.push({ fn, ms }); },
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (url === "/api/state") throw new TypeError("poll disabled in fixture");
+      if (url.startsWith('/api/peek?')) return peekReply ? peekReply(url) : { ok: true, json: async () => ({ ok: true, terminal: new URL('http://localhost' + url).searchParams.get('terminal'), lines: ['demo output', '<script>unsafe</script>'] }) };
+      if (url === '/api/action/dispatch' && failDispatch) return { ok: false, text: async () => 'dispatch failed' };
       if (url === '/api/set-style') return { ok: !failStyle, text: async () => 'style update failed', json: async () => ({ ok: true, style: JSON.parse(options.body).style }) };
       return { ok: true, json: async () => url === "/api/known-agents" ? [{ key: "codex", name: "Codex", run: ["codex"] }] : url === '/api/dispatch-minutes' ? { sent: [0], failed: [] } : ({ watered: { "28,52": now } }) };
     },
@@ -300,4 +303,72 @@ test('failed style changes retain the selected world; rack has only breathing LE
   assert.doesNotMatch(warning,/>注意<|>正常<|<span/);
   const normal=b.run(`rackLight([{status:'working'}],{x:0,y:200},1)`);
   assert.doesNotMatch(normal,/class="rack-halo"|<span/); assert.match(normal,/#79c99a/);
+});
+
+test('wide inspector switches colleagues, peeks safely, dispatches inline and renders dual scenes', async () => {
+  const b=browser({width:1280});
+  b.run(`data={agents:[{address:'t1',app:'codex',status:'working',title:'tests',space:'s',space_name:'Demo',seq:1},{address:'t2',app:'claude-code',status:'idle',space:'s',space_name:'Demo',seq:2}],spaces:[],names:{t1:'小明',t2:'小華'},interns:{},talks:[],watered:{},talkHistory:[{at:Date.now(),from:'t1',to:'t2',text:'請協助驗證'}]};render();`);
+  await b.run('refreshPeek(true)');
+  assert.equal(b.run('inspectorAddress'),'t1');
+  assert.match(b.ids.get('inspector-person').innerHTML,/小明/);
+  assert.equal(b.ids.get('terminal-peek').textContent,'demo output\n<script>unsafe</script>');
+  const first=b.requests.find(r=>r.url.startsWith('/api/peek?')); assert.equal(first.options.headers['x-office-token'],'fixture-token');
+  b.ids.get('roster').events.click({target:{closest:(selector)=>selector==='.agent'?{dataset:{addr:'t2'}}:null}});
+  await b.run('refreshPeek(true)');
+  assert.equal(b.run('inspectorAddress'),'t2'); assert.match(b.ids.get('inspector-person').innerHTML,/小華/);
+  assert.ok(b.requests.some(r=>r.url==='/api/peek?terminal=t2'));
+  b.ids.get('inline-input').value='請執行測試';
+  await b.ids.get('inline-dispatch').events.submit({preventDefault(){}});
+  const sent=b.requests.find(r=>r.url==='/api/action/dispatch');
+  assert.deepEqual(JSON.parse(sent.options.body),{terminal:'t2',text:'請執行測試'});
+  assert.equal(b.ids.get('inline-input').value,''); assert.equal(b.ids.get('inline-status').textContent,'已送出');
+  b.ids.get('inline-input').value='保留換行'; const n=b.requests.length;
+  b.ids.get('inline-input').events.keydown({key:'Enter',shiftKey:true,preventDefault(){throw Error('Shift Enter should remain a newline');}});
+  assert.equal(b.requests.length,n);
+  b.ids.get('dual-toggle').events.click();
+  assert.equal(b.run('dualOn()'),true); assert.equal(b.ids.get('courtyard-scene').hidden,false);
+  assert.match(b.ids.get('floor').innerHTML,/wall/); assert.match(b.ids.get('dual-court-back').innerHTML,/courtyard.svg/);
+  b.ids.get('dual-toggle').events.click(); assert.equal(b.ids.get('courtyard-scene').hidden,true);
+  b.ids.get('inspector-tabs').events.click({target:{closest:()=>({dataset:{inspectorTab:'history'}})}});
+  assert.equal(b.ids.get('inspector-live').hidden,true); assert.match(b.ids.get('inspector-timeline').innerHTML,/請協助驗證/);
+  b.tick(3000); const before=b.requests.filter(r=>r.url.startsWith('/api/peek?')).length;
+  b.intervals.find(x=>x.ms===2500).fn(); assert.equal(b.requests.filter(r=>r.url.startsWith('/api/peek?')).length,before);
+  b.ids.get('inspector-timeline').events.click({target:{closest:()=>({dataset:{inspectHistory:'0'}})}});
+  assert.equal(b.run('inspectorTab'),'live'); assert.equal(b.run('inspectorAddress'),'t2');
+});
+
+test('narrow windows never poll terminal output, and shrinking discards an in-flight peek', async () => {
+  let finish;
+  const b=browser({width:352,peekReply:async()=>new Promise(ok=>{finish=()=>ok({ok:true,json:async()=>({lines:['old output']})});})});
+  b.run(`data={agents:[{address:'t1',status:'working',app:'codex',space:'s',space_name:'Demo',seq:1}],spaces:[],names:{},interns:{},talks:[],watered:{}};render();`);
+  b.tick(5000); b.intervals.find(x=>x.ms===2500).fn();
+  assert.equal(b.requests.filter(r=>r.url.startsWith('/api/peek?')).length,0);
+  b.run('window.innerWidth=1280'); b.documentEvents['window-resize']();
+  assert.equal(b.requests.filter(r=>r.url.startsWith('/api/peek?')).length,1);
+  b.run('window.innerWidth=352'); b.documentEvents['window-resize']();
+  finish(); await new Promise(ok=>setImmediate(ok));
+  assert.notEqual(b.ids.get('terminal-peek').textContent,'old output');
+  b.tick(3000); b.intervals.find(x=>x.ms===2500).fn();
+  assert.equal(b.requests.filter(r=>r.url.startsWith('/api/peek?')).length,1);
+});
+
+test('inline Enter dispatch keeps a failed draft, respects blocked/demo targets and uses existing confirmation actions', async () => {
+  const b=browser({width:1280,failDispatch:true});
+  b.run(`data={agents:[{address:'t1',status:'working',app:'codex',space:'s',space_name:'Demo',seq:1}],spaces:[],names:{},interns:{},talks:[],watered:{}};render();`);
+  await b.run('refreshPeek(true)');
+  b.ids.get('inline-input').value='保留這份交代';
+  let prevented=false;
+  b.ids.get('inline-input').events.keydown({key:'Enter',shiftKey:false,preventDefault(){prevented=true;}});
+  await new Promise(ok=>setImmediate(ok));
+  assert.ok(prevented); assert.equal(b.ids.get('inline-input').value,'保留這份交代');
+  assert.equal(b.ids.get('inline-status').textContent,'dispatch failed');
+  const n=b.requests.filter(r=>r.url==='/api/action/dispatch').length;
+  b.run(`data.agents[0].status='blocked';render();`);
+  assert.equal(b.ids.get('inline-send').disabled,true);
+  await b.ids.get('inline-dispatch').events.submit({preventDefault(){}});
+  b.run(`data.agents[0].status='working';data.demo=true;render();`);
+  await b.ids.get('inline-dispatch').events.submit({preventDefault(){}});
+  assert.equal(b.requests.filter(r=>r.url==='/api/action/dispatch').length,n);
+  b.ids.get('inspector-actions').events.click({target:{closest:()=>({dataset:{inspectorAction:'kill'}})}});
+  assert.equal(b.ids.get('action-dialog').open,true); assert.match(b.ids.get('action-title').textContent,/收工/);
 });

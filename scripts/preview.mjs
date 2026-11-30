@@ -24,7 +24,7 @@ export function browserCandidates(platform = process.platform, env = process.env
 export function screenshotArgs({ url, screenshot, profile }) {
   const parsed = new URL(url);
   if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1') throw new Error('Preview URL must be a local HTTP server');
-  return ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--run-all-compositor-stages-before-draw', '--window-size=440,860', '--virtual-time-budget=3500',
+  return ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--run-all-compositor-stages-before-draw', '--window-size=1280,820', '--virtual-time-budget=6000',
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
     `--user-data-dir=${profile}`, `--screenshot=${screenshot}`, url];
 }

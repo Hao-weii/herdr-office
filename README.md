@@ -24,7 +24,7 @@ Herdr 桌面 App 的像素辦公室面板。每個在 Herdr 裡跑的 coding age
 | 傳話 | 裝了 `herdr-team` Skill 的 Agent 可以互相派工、回報，辦公室畫出誰在跟誰說話 |
 | 會議 | 給一個題目，選幾位 Agent 輪流發言，最後整理結論，紀錄存成 Markdown |
 | 取名 | 右鍵選單的「取名…」或成員清單的鉛筆，幫 Agent 取名字 |
-| 風格與佈局 | 現代明亮、溫暖木質、夜間三種風格；佈局可自動、上下或左右 |
+| 風格與佈局 | 現代／木質／夜間／公會／星際五種世界主題；佈局可自動、上下或左右 |
 | 桌面視窗 | 獨立視窗可拖到第二個螢幕，支援派工、選單、開 Agent、取名與澆水 |
 | 對話紀錄 | 面板與桌面視窗都可查看最近 30 筆傳話、派工與相對時間，點紀錄前往相關 Agent |
 
@@ -155,7 +155,7 @@ mods/office/
   meeting.mjs      會議主持，在背景的 hc 終端機裡跑
   web/             桌面視窗：server.mjs（本機伺服器與啟動器）、index.html、app.js（在瀏覽器裡畫辦公室）
   art/generate.mjs 用程式畫所有像素圖
-  img/             產生出來的圖（三種風格的房間、角色、圓環）
+  img/             產生出來的圖（五種世界主題的房間、角色、圓環）
 skills/herdr-team/ 讓 Agent 學會互相傳話的 Skill，scripts/tell.mjs 負責送訊息和記錄
 scripts/           sync.mjs（同步到 Herdr）、check.mjs（語法檢查）、preview.mjs（乾淨示範預覽）、setup-statusline.mjs（設定狀態列）、sidebar.mjs（右側邊欄）
 install.ps1        Windows 安裝腳本
@@ -172,9 +172,15 @@ ROADMAP.md         架構盤點與後續優化藍圖
 
 GitHub Actions（`.github/workflows/ci.yml`）在 Ubuntu 與 Windows 執行語法檢查、單元測試，並重新產圖確認 `img/` 跟產圖程式一致。安裝測試依平台分別驗證 `install.sh` 與 `install.ps1`。`herdr-app check` 需要 Herdr 桌面 App 和畫面，沒辦法在 CI 裡跑，發布前在本機跑。
 
+## 寬螢幕戰情室
+
+獨立桌面視窗小於 960px 時維持單欄，支援 352px CSS 寬度（Windows 125% DPI 的窄視窗）；樓層與五世界切換列可自動換行。現代／木質跟隨日夜，夜間／公會／星際保留自己的窗景。智慧螢幕依任務呈現指令、檢索、規劃或程式配色，機櫃以呼吸燈與 Tooltip 提醒待回覆及額度耗盡人數。
+
+寬度達 960px 後自動展開三欄：左側額度與名冊、中央舞台、右側即時檢視／對話時間軸。點同事可選取檢視目標，提供前往、改名、釘選、喊停與收工；「雙景並排」可同時看室內與中庭。終端機只在寬版即時分頁每 2.5 秒讀取最後 28 行純文字，窄版與時間軸分頁不額外輪詢；示範模式使用合成輸出。下方可直接派工，Enter 送出、Shift+Enter 換行。喊停與收工沿用確認彈窗。
+
 ## 產生乾淨預覽
 
-執行 `npm run preview`，由 `scripts/preview.mjs` 自動尋找 Chrome、Edge 或 Chromium，以無頭模式輸出專案根目錄的 `preview.png`（440 × 860）。不需安裝 npm 套件。
+執行 `npm run preview`，由 `scripts/preview.mjs` 自動尋找 Chrome、Edge 或 Chromium，以無頭模式輸出專案根目錄的三欄戰情室預覽圖 `preview.png`（1280 × 820，固定 device scale factor 為 1）。不需安裝 npm 套件。
 
 產圖使用暫存的假 HOME、HERDR_APP_HOME 與獨立瀏覽器設定檔，內含九位假同事、示範額度、傳話與簡易工具圖示，不讀取真實專案或帳號資料。完成後會清除暫存資料並驗證 PNG 格式與大小。若環境禁止啟動瀏覽器，腳本會明確報錯；請在可啟動瀏覽器的環境重新執行。
 

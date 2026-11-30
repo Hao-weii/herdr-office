@@ -8,7 +8,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { windowCommand, createTerminalCache, stateSignature, shouldExitIdle, discoverKnownAgents, createTalkWriter } from "../mods/office/web/server.mjs";
+import { readPeek, terminalLines, windowCommand, createTerminalCache, stateSignature, shouldExitIdle, discoverKnownAgents, createTalkWriter } from "../mods/office/web/server.mjs";
 import { createOfficeActions, dispatchText } from "../mods/office/web/actions.mjs";
 
 test("desktop actions validate parameters and use fixed command argument arrays", async () => {
@@ -124,7 +124,7 @@ const PORT = 7400 + Math.floor(Math.random() * 90);
 
 test("the desktop window opens as an app window where a Chromium browser is installed", () => {
   const url = "http://127.0.0.1:7421/";
-  const app = [`--app=${url}`, "--window-size=720,900"];
+  const app = [`--app=${url}`, "--window-size=1180,820"];
   const only = (...names) => (n) => names.includes(n);
   assert.deepEqual(windowCommand("win32", url, only()), ["cmd", ["/c", "start", "", "msedge", ...app]]);
   // macOS: the first browser found, in order of preference.
@@ -153,7 +153,7 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   mkdirSync(join(home, "data", "office"), { recursive: true });
   writeFileSync(join(home, "data", "office", "demo"), "agents=1");
   writeFileSync(join(home, "icons", "claude.svg"), "<svg/>");
-  writeFileSync(join(home, "shared.json"), "{\"secret\":1}");
+  writeFileSync(join(home, "shared.json"), JSON.stringify({ secret: 1, 'office.orchard.watered': { '62,58': 123 } }));
   writeFileSync(join(home, "data", "office", "talk.jsonl"), Array.from({ length: 40 }, (_, at) => JSON.stringify({ at, from: "you", to: "t1", text: `message ${at}` })).join("\n") + "\n{partial");
   const server = spawn(process.execPath, [resolve("mods/office/web/server.mjs")], {
     env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(PORT), OFFICE_WEB_TOKEN: "" },
@@ -183,6 +183,14 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   assert.match(token, /^[a-f0-9]{48}$/);
   assert.ok((await get("/index.html")).body.includes(token));
   const auth = { "x-office-token": token };
+  const peek = (query, headers = auth) => fetch(`${BASE}/api/peek${query}`, { headers });
+  assert.equal((await peek('?terminal=demo0', {})).status, 403);
+  assert.equal((await peek('?terminal=demo0', { ...auth, origin: 'https://evil.example' })).status, 403);
+  for (const query of ['', '?terminal=', '?terminal=../secret', '?terminal=demo0&terminal=demo1']) assert.equal((await peek(query)).status, 400);
+  assert.equal((await peek('?terminal=unknown')).status, 404);
+  const demoPeek = await peek('?terminal=demo0'); assert.equal(demoPeek.status, 200);
+  const demoOutput = await demoPeek.json(); assert.equal(demoOutput.terminal, 'demo0'); assert.ok(demoOutput.lines.some((line) => line.includes('示範終端機')));
+  assert.equal((await fetch(`${BASE}/api/action/dispatch`, { method: 'POST', headers: auth, body: JSON.stringify({ terminal: 'demo0', text: 'demo' }) })).status, 409);
   for (const path of ["ping", "state", "events", "known-agents", "focus", "water", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent", "set-style"]) {
     for (const headers of [{}, { "x-office-token": "wrong" }]) assert.equal((await fetch(`${BASE}/api/${path}`, { method: "POST", body: "{}", headers })).status, 403);
   }
@@ -304,4 +312,18 @@ test('set-style accepts exactly five worlds, preserves settings and invalidates 
   for(const style of ['unknown','__proto__','../night',null,{},['guild'],42]) await assert.rejects(action('set-style',{style}), /bad style/);
   await assert.rejects(action('set-style',{}), /bad style/);
   assert.equal(JSON.stringify(shared),before); assert.equal(events.length,n);
+});
+
+test('terminal peek restricts target membership, strips ANSI and keeps only the last 28 lines', async () => {
+  const state={agents:[{address:'t1'}],interns:{t1:[{id:'t2',kind:'hc'},{id:'native',kind:'claude'}]}};
+  const commands=[], hc=async(args)=>{commands.push(args);return '\x1b]0;private-title\x07'+Array.from({length:35},(_,i)=>`\x1b[32mline ${i}\x1b[0m`).join('\r\n')+'\n';};
+  const value=await readPeek('t1',state,hc);
+  assert.equal(value.lines.length,28); assert.equal(value.lines[0],'line 7'); assert.equal(value.lines.at(-1),'line 34');
+  await readPeek('t2',state,hc); assert.deepEqual(commands,[['read','t1'],['read','t2']]);
+  for(const id of ['bad;command','../path','',null,'a'.repeat(33)]) await assert.rejects(readPeek(id,state,hc),e=>e.status===400);
+  for(const id of ['native','gone']) await assert.rejects(readPeek(id,state,hc),e=>e.status===404);
+  assert.equal(commands.length,2);
+  const demo=await readPeek('t1',{...state,demo:true},()=>{throw Error('must not read real terminal');});
+  assert.ok(demo.lines.some(line=>line.includes('示範'))); assert.ok(demo.lines.length<=28);
+  assert.deepEqual(terminalLines('\x1b[0m'),[]);
 });

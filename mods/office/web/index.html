@@ -25,7 +25,13 @@
   [hidden] { display: none !important; }
   button, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
-  html, body { margin: 0; height: 100%; }
+  html, body { margin: 0; height: 100%; width: 100%; max-width: 100vw; overflow-x: hidden; }
+  header, #usage, #tabs, #stage, #roster { min-width: 0; }
+  #sidebar { display: contents; }
+  header { order: 0; } #error { order: 1; } #usage { order: 2; } #tabs { order: 3; } #stage { order: 4; } #roster { order: 5; }
+  #meeting, #history-button { flex: none; }
+  #counts { scrollbar-width: none; scroll-behavior: smooth; }
+  #dual-toggle, #inspector { display: none; }
   body {
     display: flex; flex-direction: column; overflow: hidden;
     background: var(--surface); color: var(--foreground);
@@ -41,10 +47,10 @@
   .dot { width: 6px; height: 6px; border-radius: 3px; }
   .chip { height: 24px; padding: 0 8px; display: flex; align-items: center; border-radius: 12px; background: var(--raised); border: 1px solid var(--border); font-size: 11px; white-space: nowrap; }
 
-  #usage { flex: none; height: 102px; margin: 8px 10px 0; padding: 9px 12px; display: flex; gap: 10px; align-items: flex-start;
+  #usage { flex: none; height: 102px; margin: 8px 10px 0; padding: 9px 12px; display: flex; gap: 8px; align-items: flex-start;
     overflow-x: auto; overflow-y: hidden; border-radius: 10px; background: var(--background); border: 1px solid var(--border); box-shadow: inset 0 1px 0 rgba(255,255,255,0.04); }
   .note { height: 56px; display: flex; align-items: center; font-size: 11px; color: var(--dim); }
-  .provider { flex: 1 0 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .provider { flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .provider .name { display: flex; gap: 5px; align-items: center; font-size: 11px; white-space: nowrap; }
   .gauges { display: flex; gap: 8px; }
   .gauge { flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); }
@@ -119,7 +125,7 @@
     font-size: 10.5px; line-height: 16px; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .zone.link { cursor: pointer; }
   .zone.link:hover { opacity: 0.85; }
-  #tabs { display: flex; flex: none; height: 36px; padding: 8px 10px 0; gap: 6px; align-items: center; overflow-x: auto; }
+  #tabs { display: flex; flex: none; min-height: 34px; height: auto; flex-wrap: wrap; row-gap: 4px; padding: 8px 10px 0; column-gap: 6px; align-items: center; }
   .orchard { position: absolute; cursor: pointer; }
   .orchard:hover { background: #79c8e433; border-radius: 4px; }
   .water-drop { position: absolute; border-radius: 2px; background: #91e1ff; animation: water-fall var(--p) linear infinite; pointer-events: none; }
@@ -179,15 +185,63 @@
   .rack-led { position: absolute; border-radius: 50%; animation: pulse 2.2s ease-in-out infinite alternate; }
   .rack-halo { position: absolute; border: 1px solid #f16d6555; border-radius: 50%; background: #f16d6528; box-shadow: 0 0 5px #f16d6540; animation: pulse 1s ease-in-out infinite alternate; }
   @media (max-width: 400px) { header { gap: 6px; padding: 0 10px; } .activity { max-width: 42px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+
+  #courtyard-scene { position: relative; flex: none; overflow: hidden; border-radius: 10px; border: 1px solid var(--border); box-shadow: 0 10px 30px #0005; }
+  #courtyard-scene .abs, #courtyard-scene .char, #courtyard-scene .intern { position: absolute; }
+  #dual-court-interns { position: absolute; inset: 0; pointer-events: none; z-index: 400; }
+  #dual-court-interns > * { pointer-events: auto; }
+  #dual-toggle.on { border-color: var(--accent); color: var(--accent); }
+  #inspector { min-width: 0; min-height: 0; margin: 8px 10px 10px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--background); overflow: hidden; }
+  #inspector-tabs { display: flex; flex: none; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
+  #inspector button { border: 1px solid var(--border); border-radius: 7px; background: var(--raised); padding: 5px 8px; font-size: 11px; }
+  #inspector button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+  #inspector-live { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; }
+  #inspector-person { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #inspector-person small { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+  #inspector-actions { display: flex; flex: none; gap: 4px; flex-wrap: wrap; }
+  #peek-status, #inline-status { font-size: 10px; color: var(--muted); }
+  #terminal-peek { flex: 1; min-height: 150px; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--foreground); font: 11px/1.6 Consolas, monospace; font-variant-numeric: tabular-nums; overflow: auto; white-space: pre; user-select: text; }
+  #inline-dispatch { flex: none; display: flex; flex-direction: column; gap: 6px; }
+  #inline-input { width: 100%; min-width: 0; resize: vertical; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--foreground); padding: 8px; user-select: text; }
+  #inline-send { align-self: flex-end; background: var(--accent) !important; color: var(--accent-fg); }
+  #inspector-timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; }
+  #inspector-timeline button { display: block; text-align: left; width: 100%; margin-bottom: 8px; }
+  #inspector-timeline small { display: block; color: var(--muted); margin-bottom: 5px; }
+  #inspector-timeline span { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (min-width: 960px) {
+    body { display: grid; grid-template-columns: 276px minmax(0, 1fr) 320px; grid-template-rows: 38px auto minmax(0, 1fr); gap: 0; }
+    header { grid-column: 1 / -1; grid-row: 1; }
+    #dual-toggle { display: flex; }
+    #sidebar { display: flex; grid-column: 1; grid-row: 2 / 4; flex-direction: column; min-height: 0; min-width: 0; }
+    #usage { height: auto; flex: none; flex-direction: column; padding: 12px; gap: 12px; overflow-x: hidden; }
+    #usage .provider { width: 100%; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+    #usage .provider:last-child { border-bottom: 0; padding-bottom: 0; }
+    #usage .gauges { gap: 12px; } #usage .sep { display: none; }
+    #roster { flex: 1; min-height: 0; max-height: none; }
+    #roster .activity { display: none; } #roster .agent { gap: 4px; padding: 0 3px; }
+    #tabs { grid-column: 2; grid-row: 2; padding-bottom: 6px; }
+    #stage { grid-column: 2; grid-row: 3; min-width: 0; min-height: 0; padding-bottom: 10px; gap: 12px; }
+    #inspector { display: flex; flex-direction: column; grid-column: 3; grid-row: 2 / 4; }
+    #error { position: fixed; top: 40px; left: 286px; right: 330px; z-index: 900; margin: 0; }
+  }
 </style>
 </head>
 <body>
-  <header><b>辦公室</b><div id="counts"></div><div id="meeting"></div><button id="history-button">對話</button></header>
+  <header><b>辦公室</b><div id="counts"></div><div id="meeting"></div><button id="dual-toggle" class="chip" aria-pressed="false">雙景並排</button><button id="history-button">對話</button></header>
   <div id="error"></div>
-  <div id="usage"><div class="note">讀取用量中…</div></div>
+  <aside id="sidebar"><div id="usage"><div class="note">讀取用量中…</div></div><div id="roster"></div></aside>
   <div id="tabs"></div>
-  <main id="stage"><div id="scene"></div></main>
-  <div id="roster"></div>
+  <main id="stage"><div id="scene"></div><div id="courtyard-scene" hidden></div></main>
+  <aside id="inspector" aria-label="同事檢視器">
+    <nav id="inspector-tabs" aria-label="檢視器分頁"><button data-inspector-tab="live" aria-pressed="true">即時檢視</button><button data-inspector-tab="history" aria-pressed="false">對話時間軸</button></nav>
+    <section id="inspector-live">
+      <div id="inspector-person"></div><div id="inspector-actions"></div>
+      <div id="peek-status" role="status">選一位同事查看終端機</div>
+      <pre id="terminal-peek" tabindex="0" aria-label="即時終端機畫面"></pre>
+      <form id="inline-dispatch"><label for="inline-input">直接交代工作</label><textarea id="inline-input" rows="3" maxlength="3000" placeholder="Enter 送出 · Shift+Enter 換行"></textarea><div id="inline-status" role="status"></div><button id="inline-send" type="submit">送出</button></form>
+    </section>
+    <section id="inspector-timeline" hidden></section>
+  </aside>
   <div id="context-menu" role="menu" aria-label="Agent 操作" tabindex="-1" hidden></div>
   <dialog id="action-dialog" aria-labelledby="action-title">
     <form id="action-form">

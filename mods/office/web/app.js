@@ -9,7 +9,7 @@ import { inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seaso
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
 // The roster at its tallest (five rows, then it scrolls), and the office tabs row.
-const ROSTER_MAX = 5 * 28 + 12;
+const ROSTER_MAX = 5 * 30 + 12;
 // The night style is always night; the others follow the clock unless the person turned it off.
 const phaseNow = (style, daynight, hour) => style === "night" ? "night"
   : (daynight ?? "auto") !== "auto" ? "day"
@@ -42,6 +42,12 @@ const sessionToken = document.querySelector('meta[name="office-token"]')?.conten
 const seatLocations = new Map();
 let currentMenu = null, actionDialog = null, knownPrograms = null, returnFocus = null;
 let stylePending = false, linkedAddress = null;
+let dualScene = false, inspectorTab = 'live', inspectorAddress = null;
+let peekVersion = 0, peekBusy = false, peekFor = '', peekAt = 0, inlineBusy = false;
+const isWide = () => window.innerWidth >= 960;
+const dualOn = () => isWide() && dualScene;
+const sceneWidth = () => dualOn() ? Math.max(0, (stageW - 12) / 2) : stageW;
+const sceneLayout = () => dualOn() ? 'tall' : data?.layout ?? 'auto';
 
 async function setStyle(style) {
   if (stylePending || !data || !STYLES.some((s) => s.id === style)) return;
@@ -56,7 +62,7 @@ async function setStyle(style) {
 
 function highlightAgent(address) {
   linkedAddress = address;
-  for (const el of document.querySelectorAll('#scene .char[data-addr], #roster .agent[data-addr]')) {
+  for (const el of document.querySelectorAll('#scene .char[data-addr], #courtyard-scene .char[data-addr], #roster .agent[data-addr]')) {
     el.classList.toggle('linked', !!address && el.dataset.addr === address);
   }
 }
@@ -68,6 +74,7 @@ async function post(action, body) {
 }
 
 async function perform(action, body) {
+  if (action === 'peek' && isWide()) { selectInspector(body.terminal); return; }
   try { await post(action, body); showError(null); }
   catch (e) { showError(e.message); }
 }
@@ -424,15 +431,15 @@ function prune(layer, seen) {
 // The height the office size is worked out for: the stage as if the roster were full and the
 // office tabs shown, so neither a newcomer nor the tabs appearing changes the size.
 function capHeight(n) {
-  const roster = n > 0 ? Math.min(n * 28 + 12, ROSTER_MAX) : ROSTER_MAX;
-  return stageH - (ROSTER_MAX - roster);
+  const roster = n > 0 ? Math.min(n * 30 + 12, ROSTER_MAX) : ROSTER_MAX;
+  return isWide() ? stageH : stageH - (ROSTER_MAX - roster);
 }
 
 // Who is in which office, and which office is shown. Seats: the panel's map for this office size
 // when it has one, else the window's own, both kept stable by assignSeats.
 function plan(d) {
   const list = d.agents;
-  const cap = podsPerOffice({ stageW, stageH: capHeight(list.length), pref: d.layout ?? "auto" });
+  const cap = podsPerOffice({ stageW: sceneWidth(), stageH: capHeight(list.length), pref: sceneLayout() });
   const key = `${d.demo ? "demo:" : ""}${Number.isFinite(cap) ? cap : "all"}`;
   const reserve = (d.reserved ?? []).filter((r) => r.cap === cap && r.until > Date.now());
   const A = assignSeats(list, ownSeats[key] ?? d.seats?.[key] ?? {}, cap, reserve);
@@ -492,7 +499,7 @@ function renderScene(d, P) {
   const m = meetingOn(d.meeting) ? d.meeting : null;
   const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, gateOpen, farPlates } = buildSceneFrame({
     all, floor: P.floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips,
-    talks: d.talks, errands, entering, stageW, stageH, pref: d.layout ?? "auto",
+    talks: d.talks, errands, entering, stageW: sceneWidth(), stageH, pref: sceneLayout(),
   });
   const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(style, d.daynight, d.demoHour);
   const key = `${L.wide ? "w" : "t"}${R(s * 100)}f${P.floor}`;
@@ -663,7 +670,7 @@ function renderRoster(list, P) {
     const name = names[a.address];
     const subs = interns[a.address] ?? [];
     const outside = !!trips[a.address]?.place;
-    const here = outside ? showCourtyard : !showCourtyard && officeOf[a.address] === P.floor;
+    const here = outside ? showCourtyard || dualOn() : (!showCourtyard || dualOn()) && officeOf[a.address] === P.floor;
     const where = locations ? `<span class="fl" style="color:var(--${here ? "foreground" : "dim"})">${outside ? "中庭" : `${officeOf[a.address] + 1}F`}</span>` : "";
     const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
     return `<div class="agent${a.focused ? " focused" : ""}" data-addr="${esc(a.address)}" title="${esc(tip)}">`
@@ -720,18 +727,19 @@ async function waterTree(id) {
   } catch (e) { showError(e.message); }
 }
 
-function renderCourtyard(d) {
-  const s = Math.max(0, Math.min((stageW - 2) / COURT_W, (stageH - 2) / COURT_H));
+function renderCourtyard(d, secondary = false) {
+  const get = (id) => $(secondary ? 'dual-' + id : id);
+  const s = Math.max(0, Math.min((sceneWidth() - 2) / COURT_W, (stageH - 2) / COURT_H));
   const px = (n) => R(n * s);
   const style = STYLES.find((x) => x.id === d.style) ?? STYLES[0], ui = style.ui;
   const phase = phaseNow(style.id, d.daynight, d.demoHour), art = worldArt(style.id, phase);
-  const key = `courtyard-${R(s * 100)}`, scene = $("scene");
+  const key = `courtyard-${R(s * 100)}`, scene = $(secondary ? "courtyard-scene" : "scene");
   scene.style.width = `${px(COURT_W)}px`;
   scene.style.height = `${px(COURT_H)}px`;
-  if (!scene.firstChild) scene.innerHTML = '<div id="court-back"></div><div id="court-actors"></div><div id="court-interns"></div>';
-  setHtml($("court-back"), `<img src="/img/${art}/courtyard.svg" style="width:${px(COURT_W)}px;height:${px(COURT_H)}px" alt="中庭">`
+  if (!scene.firstChild) scene.innerHTML = ['court-back','court-actors','court-interns'].map((id) => `<div id="${secondary ? 'dual-' : ''}${id}"></div>`).join('');
+  setHtml(get("court-back"), `<img src="/img/${art}/courtyard.svg" style="width:${px(COURT_W)}px;height:${px(COURT_H)}px" alt="中庭">`
     + (phase === "dusk" && seasonalWorld(style.id) ? '<div class="abs" style="inset:0;background:#d96a3426;pointer-events:none"></div>' : "") + zone("點果樹澆水", 8, 8, s, ui));
-  const layer = $("court-actors"), present = new Set();
+  const layer = get("court-actors"), present = new Set();
   for (const [x, y, fruit] of ORCHARD) {
     const id = `${x},${y}`, at = d.watered?.[id];
     const wet = watering?.id === id;
@@ -743,7 +751,7 @@ function renderCourtyard(d) {
     el.style.zIndex = String(y + 28);
     el.title = `${FRUIT_NAMES[fruit]}樹 · 點一下澆水\n上次澆水：${Number.isFinite(at) && at > 0 ? new Date(at).toLocaleString("zh-TW") : "尚未澆水"}`;
   }
-  const ilayer = $("court-interns"), iseen = new Set();
+  const ilayer = get("court-interns"), iseen = new Set();
   for (const a of d.agents) {
     const place = trips[a.address]?.place;
     if (!place) continue;
@@ -776,6 +784,96 @@ function renderCourtyard(d) {
 
 // ---------- loop ----------
 
+function inspectorTarget(address = inspectorAddress) {
+  const agent = data?.agents.find((a) => a.address === address);
+  if (agent) return { ...agent, name: data.names?.[address] ?? '' };
+  const child = Object.values(data?.interns ?? {}).flat().find((a) => a.kind === 'hc' && a.id === address);
+  return child ? { ...child, address: child.id, name: child.text || child.id, intern: true } : null;
+}
+
+function selectInspector(address) {
+  if (!inspectorTarget(address)) return;
+  inspectorAddress = address; inspectorTab = 'live';
+  renderInspector();
+}
+
+const canPeek = () => isWide() && inspectorTab === 'live' && !!inspectorTarget() && !document.hidden;
+async function refreshPeek(force = false) {
+  if (!canPeek() || !force && (peekBusy || Date.now() - peekAt < 2500)) return;
+  const address = inspectorAddress, version = ++peekVersion;
+  peekBusy = true; peekAt = Date.now();
+  $('peek-status').textContent = '正在更新終端機…';
+  try {
+    const response = await fetch(`/api/peek?terminal=${encodeURIComponent(address)}`, { headers: { 'x-office-token': sessionToken }, cache: 'no-store' });
+    if (!response.ok) throw new Error((await response.text()).slice(0, 150));
+    const value = await response.json();
+    if (version !== peekVersion || !canPeek() || inspectorAddress !== address) return;
+    $('terminal-peek').textContent = value.lines.join('\n');
+    $('peek-status').textContent = data.demo ? '示範終端機 · 每 2.5 秒更新' : '即時終端機 · 每 2.5 秒更新';
+  } catch (e) {
+    if (version === peekVersion && canPeek()) $('peek-status').textContent = `無法讀取：${e.message}`;
+  } finally { if (version === peekVersion) peekBusy = false; }
+}
+
+function renderInspector() {
+  if (!isWide() || !data) { ++peekVersion; peekBusy = false; peekFor = ''; return; }
+  if (!inspectorTarget()) inspectorAddress = data.agents.find((a) => ['working', 'blocked'].includes(a.status))?.address ?? data.agents[0]?.address ?? null;
+  const agent = inspectorTarget();
+  $('inspector-live').hidden = inspectorTab !== 'live';
+  $('inspector-timeline').hidden = inspectorTab !== 'history';
+  for (const button of $('inspector-tabs').querySelectorAll('[data-inspector-tab]')) button.setAttribute('aria-pressed', String(button.dataset.inspectorTab === inspectorTab));
+  const label = (id) => id === 'you' ? '你' : data.names?.[id] ?? id ?? '未知';
+  setHtml($('inspector-timeline'), (data.talkHistory ?? []).map((entry, i) => `<button type="button" data-inspect-history="${i}"><small>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</small><span>${esc(entry.text)}</span></button>`).join('') || '<div class="empty">尚無對話紀錄</div>');
+  setHtml($('inspector-person'), agent ? `<img src="/img/head-${paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span><small>${esc(agent.space_name || '子代理')} · ${esc(STATUS[agent.status]?.label ?? agent.status)}</small>` : '<small>目前沒有同事</small>');
+  setHtml($('inspector-actions'), agent ? [['focus','前往'],['rename','改名'],['pin',agent.pinned ? '取消釘選' : '釘選'],['interrupt','喊停'],['kill','收工']].map(([action,text]) => `<button type="button" data-inspector-action="${action}">${text}</button>`).join('') : '');
+  const disabled = !agent || data.demo || ['blocked', 'tired'].includes(agent.status);
+  $('inline-send').disabled = inlineBusy || disabled; $('inline-input').disabled = inlineBusy || disabled;
+  if ($('inline-input').dataset.terminal !== inspectorAddress) {
+    $('inline-input').dataset.terminal = inspectorAddress; $('inline-input').value = ''; $('inline-status').textContent = '';
+  }
+  if (!canPeek()) { ++peekVersion; peekBusy = false; peekFor = ''; return; }
+  if (peekFor !== inspectorAddress) {
+    peekFor = inspectorAddress; $('terminal-peek').textContent = '';
+    void refreshPeek(true);
+  }
+}
+
+async function inlineDispatch(event) {
+  event.preventDefault();
+  const agent = inspectorTarget(), input = $('inline-input'), text = input.value?.trim();
+  if (!isWide() || inlineBusy || !agent || data.demo || ['blocked', 'tired'].includes(agent.status) || !text) return;
+  const address = agent.address;
+  inlineBusy = true; $('inline-status').textContent = ''; renderInspector();
+  try {
+    await post('action/dispatch', { terminal: address, text });
+    if (inspectorAddress === address) { input.value = ''; $('inline-status').textContent = '已送出'; void refreshPeek(true); }
+  } catch (e) { if (inspectorAddress === address) $('inline-status').textContent = e.message; }
+  finally { inlineBusy = false; renderInspector(); }
+}
+
+$('dual-toggle').addEventListener('click', () => { if (isWide()) { dualScene = !dualScene; render(); } });
+$('inspector-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-inspector-tab]');
+  if (tab && ['live', 'history'].includes(tab.dataset.inspectorTab)) { inspectorTab = tab.dataset.inspectorTab; renderInspector(); }
+});
+$('inspector-actions').addEventListener('click', (event) => {
+  const action = event.target.closest('[data-inspector-action]')?.dataset.inspectorAction, agent = inspectorTarget();
+  if (!agent) return;
+  if (action === 'focus') return focusAgent(agent.address);
+  if (action === 'pin') return perform('pin', { terminal: agent.address, pinned: !agent.pinned });
+  if (['rename','interrupt','kill'].includes(action)) openActionDialog(action, agent);
+});
+$('inspector-timeline').addEventListener('click', (event) => {
+  const row = event.target.closest('[data-inspect-history]');
+  const entry = row && data?.talkHistory?.[Number(row.dataset.inspectHistory)];
+  const address = entry && [entry.to, entry.from].find((id) => inspectorTarget(id));
+  if (address) { selectInspector(address); goTo(address); }
+});
+$('inline-dispatch').addEventListener('submit', inlineDispatch);
+$('inline-input').addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey) void inlineDispatch(event); });
+setInterval(() => { void refreshPeek(); }, 2500);
+window.addEventListener('resize', () => { if (data) render(); });
+
 function render() {
   if (!data) return;
   // The preview's "floor=2" shows that office once, when the line changes.
@@ -785,13 +883,19 @@ function render() {
   renderHeader(list);
   renderUsage(data.usage);
   renderTabs(list, P);
-  if ($("scene").dataset.view !== String(showCourtyard)) {
+  const courtyardOnly = showCourtyard && !dualOn();
+  $('courtyard-scene').hidden = !dualOn();
+  $('dual-toggle').setAttribute('aria-pressed', String(dualOn()));
+  $('dual-toggle').classList.toggle('on', dualOn());
+  if ($("scene").dataset.view !== String(courtyardOnly)) {
     $("scene").replaceChildren();
-    $("scene").dataset.view = String(showCourtyard);
+    $("scene").dataset.view = String(courtyardOnly);
   }
-  if (showCourtyard) renderCourtyard(data);
+  if (courtyardOnly) renderCourtyard(data);
   else renderScene(data, P);
+  if (dualOn()) renderCourtyard(data, true);
   renderRoster(list, P);
+  renderInspector();
   highlightAgent(linkedAddress);
   if ($("history-drawer").open) renderHistory();
 }
@@ -815,6 +919,7 @@ async function poll() {
 }
 
 async function focusAgent(terminal) {
+  if (isWide() && terminal) selectInspector(terminal);
   if (!terminal || data?.demo) return;
   try {
     await post("focus", { terminal });
@@ -833,7 +938,7 @@ $("tabs").addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
   if (tab) { showCourtyard = !!tab.dataset.courtyard; if (!showCourtyard) floor = Number(tab.dataset.floor); render(); }
 });
-for (const id of ['scene', 'roster']) {
+for (const id of ['scene', 'courtyard-scene', 'roster']) {
   $(id).addEventListener('pointerover', (event) => {
     const target = event.target.closest('.agent[data-addr], .char[data-addr]');
     if (target) highlightAgent(target.dataset.addr);
@@ -857,7 +962,7 @@ $("scene").addEventListener("click", (e) => {
   if (desk?.dataset.next) focusAgent(desk.dataset.next);
 });
 
-for (const id of ["scene", "roster"]) $(id).addEventListener("contextmenu", (event) => {
+for (const id of ["scene", "courtyard-scene", "roster"]) $(id).addEventListener("contextmenu", (event) => {
   const seat = event.target.closest("[data-seat]");
   if (seat && seatLocations.has(seat.dataset.seat)) return openMenu(event, null, seatLocations.get(seat.dataset.seat));
   const node = event.target.closest("[data-addr]");
