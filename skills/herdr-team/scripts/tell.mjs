@@ -11,7 +11,7 @@
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -22,16 +22,17 @@ const LOG = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr
 // Finds `hc` even inside agent subshells (e.g. Codex on Windows) that strip user PATH entries.
 export function resolveHc(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.HC_BIN && exists(env.HC_BIN)) return env.HC_BIN;
+  const p = platform === "win32" ? win32 : posix;
   const names = platform === "win32" ? ["hc.exe", "hc.cmd", "hc"] : ["hc"];
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
+  for (const dir of (env.PATH ?? "").split(p.delimiter)) {
     if (!dir) continue;
-    for (const n of names) if (exists(join(dir, n))) return join(dir, n);
+    for (const n of names) if (exists(p.join(dir, n))) return p.join(dir, n);
   }
   const home = env.USERPROFILE || env.HOME || homedir();
   const candidates = platform === "win32"
-    ? [join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe")]
-    : [join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc"];
-  return candidates.find((p) => exists(p)) ?? "hc";
+    ? [p.join(env.LOCALAPPDATA || p.join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe")]
+    : [p.join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc"];
+  return candidates.find((c) => exists(c)) ?? "hc";
 }
 
 const HC_BIN = resolveHc();

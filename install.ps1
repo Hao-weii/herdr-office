@@ -5,12 +5,12 @@
 param([switch]$DryRun, [switch]$StatusLine, [switch]$Sidebar, [switch]$Force)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$nodeCommand = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+$nodeCommand = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $nodeCommand) { throw 'Node.js 20 or newer is required. Install Node.js LTS and reopen PowerShell.' }
 $nodeVersionText = & $nodeCommand.Source --version
 if ($LASTEXITCODE -ne 0 -or $nodeVersionText -notmatch '^v(\d+)\.') { throw "Could not read the Node.js version: $nodeVersionText" }
 if ([int]$Matches[1] -lt 20) { throw "Node.js 20 or newer is required (found $nodeVersionText). Upgrade Node.js and reopen PowerShell." }
-$herdrCommand = Get-Command herdr-app -CommandType Application -ErrorAction SilentlyContinue
+$herdrCommand = Get-Command herdr-app -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $herdrCommand) { throw 'herdr-app was not found on PATH. Install Herdr Desktop, add its folder to PATH, and reopen PowerShell.' }
 Write-Host "[check] Node.js $nodeVersionText; Herdr: $($herdrCommand.Source)"
 function Invoke-StatusLine([switch]$Preview) {

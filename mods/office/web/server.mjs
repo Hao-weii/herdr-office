@@ -48,7 +48,9 @@ const runHc = async (args) => run(await bin("hc"), args);
 const runHerdrApp = async (args) => run(await bin("herdr-app"), args);
 
 export function discoverKnownAgents({ platform = process.platform, env = process.env, home = homedir(), exists = (path) => statSync(path).isFile() } = {}) {
-  const pathDirs = [...(env.PATH ?? "").split(delimiter), ...(platform === "win32" ? [env.APPDATA && join(env.APPDATA, "npm"), home && join(home, "AppData", "Roaming", "npm")] : [])].filter(Boolean);
+  const pathSep = platform === "win32" ? ";" : ":";
+  const joinSlash = (dir, sub) => `${dir.replace(/[\\/]$/, "")}/${sub}`;
+  const pathDirs = [...(env.PATH ?? "").split(pathSep), ...(platform === "win32" ? [env.APPDATA && joinSlash(env.APPDATA, "npm"), home && joinSlash(home, "AppData/Roaming/npm")] : [])].filter(Boolean);
   return [{ key: "claude", name: "Claude Code" }, { key: "codex", name: "Codex" }, { key: "agy", name: "agy" }].flatMap((program) => {
     const candidates = executableCandidates(program.key, { platform, home, localAppData: env.LOCALAPPDATA, path: pathDirs });
     if (platform === "win32") candidates.push(...candidates.map((path) => path.replace(/\.exe$/, ".cmd")));
