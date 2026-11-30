@@ -233,8 +233,15 @@
   #stage-tools { position: absolute; right: 12px; bottom: 12px; z-index: 1000; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 18px; background: color-mix(in srgb, var(--popover) 92%, transparent); backdrop-filter: blur(12px); box-shadow: 0 4px 16px #0004; cursor: default; }
   #stage-tools button { height: 25px; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
   #stage-tools button:hover { background: var(--hover); }
-  .foot-tag { position: absolute; top: calc(100% + 1px); left: 50%; transform: translateX(-50%); height: 13px; max-width: 88px; padding: 0 4px; border: 1px solid; border-radius: 4px; font-size: 9px; line-height: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-  .char:hover .foot-tag { display: none; }
+  .foot-layer, .hover-layer { position: absolute; inset: 0; pointer-events: none; }
+  .foot-layer { z-index: 600; } .hover-layer { z-index: 700; }
+  .foot-tag { position: absolute; display: flex; justify-content: center; pointer-events: none; }
+  .foot-tag > span { max-width: 100%; height: 13px; padding: 0 5px; border: 1px solid; border-radius: 4px; font-size: 9px; line-height: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hover-card { position: absolute; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--popover); font-size: 11px; color: var(--foreground); }
+  .hover-card > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hover-card small { display: block; font-size: 9.5px; color: var(--dim); }
+  #stage .char .label .hover { display: none; }
+  .char.linked .label .extra { display: none; }
   .roster-heading { position: sticky; top: -5px; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 28px; padding: 3px 5px; background: var(--background); font-size: 10px; color: var(--muted); }
   .roster-heading button { border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; background: var(--raised); font-size: 10px; color: var(--muted); }
   .roster-heading button[aria-pressed="true"] { color: var(--foreground); border-color: var(--border); background: var(--hover); }

@@ -84,6 +84,8 @@ export const courtyardView = {
       .child(this.zone("點果樹澆水", 8, 8, s))
       .children([...trees, ...actors].sort((a, b) => a.depth - b.depth).map(({ element }) => element))
       .children(visitors.flatMap(({ a, place }) => (interns[a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, place, s, key, a))))
-      .children(visitors.filter(({ a }) => (interns[a.address] ?? []).length > 4).map(({ a, place }) => this.moreInterns(interns[a.address].length - 4, place, s)));
+      .children(visitors.filter(({ a }) => (interns[a.address] ?? []).length > 4).map(({ a, place }) => this.moreInterns(interns[a.address].length - 4, place, s)))
+      .children(visitors.map(({ a, place }) => this.footName(a, place, s, names[a.address], 0, COURT_W * s)).filter(Boolean))
+      .children(visitors.filter(({ a }) => this.hovered === a.address).map(({ a, place }) => this.hoverName(a, place, s, t, names[a.address], COURT_W * s, palettes[a.address])));
   }
 };

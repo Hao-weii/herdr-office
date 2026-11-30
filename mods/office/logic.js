@@ -20,7 +20,7 @@ export const LOUNGE_SPOTS = [
 ];
 // The queues at your desk: waiting agents on the left, finished ones on the right.
 export const QUEUE_X = { blocked: 157, done: 184 };
-export const QUEUE_Y = [38, 60, 82, 104];
+export const QUEUE_Y = [34, 65, 96];
 export const RACK = { x: 16, y: 11, w: 11, h: 16, ledX: 24, ledY: 14 };
 export function rackStatus(agents) {
   const blocked = agents.filter((a) => a.status === 'blocked').length;
@@ -60,6 +60,11 @@ export const toolOf = (a) => TOOL_NAMES[a.app] ?? TOOL_NAMES[a.program?.key] ?? 
 export const meetingOn = (m) => !!m && (m.status === "running" || m.status === "summarizing") && Date.now() - (m.updated_at ?? 0) < 40 * 60000;
 export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
 export const PALETTES = 12;
+export const ARCHETYPES = ['藍衫工程師', '青泉史萊姆', '赤尾小靈狐', '月宮玉兔', '星辰小法師', '幽冥小魂靈', '翡翠小青龍', '黑曜貓使魔', '仙草菇菇精', '丹火小精靈', '緋紅劍客', '竹林食鐵獸'];
+export function footLabelBox({ place, poseH, scale, minX, maxX, width = 62 }) {
+  const cx = place[0] * scale;
+  return { left: Math.max(minX + 3, Math.min(cx - width / 2, maxX - width - 3)), top: Math.round((place[1] + poseH) * scale) + 1, width };
+}
 export const WALK = { duration: 1400, easing: "ease-in-out" };
 
 export const STYLES = [

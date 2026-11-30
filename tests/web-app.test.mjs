@@ -24,6 +24,11 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
       for (const key of ['data-send', 'data-file', 'data-close']) if (html.includes(key)) this.controls.set(`[${key}]`, new Element());
       this.inputs = [...html.matchAll(/<input type="checkbox" value="(\d+)" checked>/g)].map(([, value]) => ({ value, checked: true, disabled: false }));
       for (const [, address] of html.matchAll(/<div class="agent[^"]*" data-addr="([^"]+)"/g)) { const row = new Element(); row.dataset.addr = address; this.children.push(row); }
+      for (const [, kind, address, attrs] of html.matchAll(/<div class="(foot-tag|hover-card)" data-addr="([^"]+)"([^>]*)>/g)) {
+        const el = new Element(); el.className = kind; el.dataset.addr = address; el.hidden = /\shidden(?:\s|$)/.test(attrs);
+        for (const [, key, value] of attrs.matchAll(/(left|top|width):([^;]+)px/g)) el.style[key] = value + 'px';
+        this.children.push(el);
+      }
     }
     get innerHTML() { return this.html ?? ""; }
     get firstChild() { return this.html || this.children[0]; }
@@ -49,7 +54,11 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
   for (const [, id] of readFileSync(new URL("../mods/office/web/index.html", import.meta.url), "utf8").matchAll(/id="([^"]+)"/g)) { const el = new Element(); el.id = id; ids.set(id, el); }
   const doc = { activeElement: null, getElementById: (id) => ids.get(id), createElement: () => new Element(), querySelector: () => ({ content: "fixture-token" }), addEventListener: (event, fn) => { documentEvents[event] = fn; } };
   doc.body = new Element();
-  doc.querySelectorAll = () => ['actors', 'court-actors', 'roster'].flatMap((id) => ids.get(id)?.children ?? []).filter((el) => el.dataset.addr);
+  doc.querySelectorAll = (selector) => {
+    const kind = selector.startsWith('.foot-tag') ? 'foot-tag' : selector.startsWith('.hover-card') ? 'hover-card' : null;
+    return (kind ? ['feet', 'hovers', 'court-feet', 'court-hovers', 'dual-court-feet', 'dual-court-hovers'] : ['actors', 'court-actors', 'dual-court-actors', 'roster'])
+      .flatMap((id) => ids.get(id)?.children ?? []).filter((el) => el.dataset.addr && (!kind || el.className === kind));
+  };
   let now = 100000;
   class Clock extends Date { static now() { return now; } }
   const context = createContext({
@@ -505,14 +514,39 @@ test('six colliding hashes use distinct matching actors, roster heads and inspec
     const actor=actors.find(el=>el.dataset.addr===a.address), expected=palettes[a.address];
     const index=Number(actor.innerHTML.match(/\/img\/[A-Za-z]+-(\d+)\.svg/)[1]); used.push(index); assert.equal(index,expected);
     assert.ok(b.ids.get('roster').innerHTML.includes(`head-${expected}.svg`));
-    if(['working','tired'].includes(a.status)) assert.doesNotMatch(actor.innerHTML,/class="foot-tag"/);
-    else assert.match(actor.innerHTML,/class="foot-tag"/);
+    assert.doesNotMatch(actor.innerHTML,/class="foot-tag"/);
+    const feet = b.ids.get('feet').children.find((el) => el.dataset.addr === a.address);
+    if(['working','tired'].includes(a.status)) assert.equal(feet,undefined);
+    else assert.ok(feet);
   }
   assert.equal(new Set(used).size,6);
-  assert.match(actors.find(el=>el.dataset.addr===addresses[2]).innerHTML,/>小明<\/div>/);
+  assert.match(b.ids.get('feet').innerHTML,/>小明<\/(?:span|div)>/);
   assert.ok(b.ids.get('inspector-person').innerHTML.includes(`head-${palettes[addresses[0]]}.svg`));
   b.context.visitor=addresses[2];
   b.run(`errands[visitor]={kind:'courtyard',since:Date.now(),until:Date.now()+50000,route:[{place:[28,82,'stand'],duration:50000}]};render();goTo(visitor);`);
   const visitor=b.ids.get('court-actors').children.find(el=>el.dataset.addr===addresses[2]);
-  assert.match(visitor.innerHTML,/class="foot-tag"/); assert.ok(visitor.innerHTML.includes(`stand-${palettes[addresses[2]]}.svg`));
+  assert.ok(b.ids.get('court-feet').children.some(el=>el.dataset.addr===addresses[2])); assert.ok(visitor.innerHTML.includes(`stand-${palettes[addresses[2]]}.svg`));
+});
+
+test('foot names are independent foreground overlays, bounded at the supervisor wall, and hidden below hover cards', () => {
+  const b=browser({width:1280});
+  b.run(`data={agents:[{address:'q1',app:'codex',status:'done',space:'s',space_name:'Demo',seq:1},{address:'q2',app:'codex',status:'done',space:'s',space_name:'Demo',seq:2},{address:'q3',app:'codex',status:'done',space:'s',space_name:'Demo',seq:3}],spaces:[],names:{q1:'Codex工匠'},interns:{q1:[{id:'sub',kind:'hc',status:'working'}]},talks:[],watered:{}};render();`);
+  const feet=b.ids.get('feet'),hovers=b.ids.get('hovers');
+  assert.equal(feet.className,'foot-layer');assert.equal(hovers.className,'hover-layer');
+  const name=feet.children.find(el=>el.dataset.addr==='q1');
+  assert.ok(name); assert.equal(name.hidden,false);
+  assert.ok(parseFloat(name.style.left)+parseFloat(name.style.width)<=parseFloat(b.ids.get('scene').style.width));
+  for(const actor of b.ids.get('actors').children) assert.doesNotMatch(actor.innerHTML,/class="foot-tag"/);
+  b.run(`highlightAgent('q1')`);
+  assert.equal(name.hidden,true); assert.equal(hovers.children.find(el=>el.dataset.addr==='q1').hidden,false);
+  assert.ok(logic.ARCHETYPES.some(label=>hovers.innerHTML.includes(label)));
+  b.run('highlightAgent(null)'); assert.equal(name.hidden,false);
+  const css=readFileSync(new URL('../mods/office/web/index.html',import.meta.url),'utf8');
+  assert.match(css,/\.foot-layer\s*\{\s*z-index: 600/); assert.match(css,/\.hover-layer\s*\{\s*z-index: 700/);
+  // A courtyard visitor gets the same foreground/hover separation in the second card.
+  b.run(`dualScene=true;data.agents[0].status='idle';errands.q1={kind:'courtyard',since:Date.now(),until:Date.now()+50000,route:[{place:[194,80,'stand'],duration:50000}]};render();`);
+  const outdoor=b.ids.get('dual-court-feet'); assert.equal(outdoor.className,'foot-layer');
+  const visitor=outdoor.children.find(el=>el.dataset.addr==='q1'); assert.ok(visitor);
+  assert.ok(parseFloat(visitor.style.left)+parseFloat(visitor.style.width)<=parseFloat(b.ids.get('courtyard-scene').style.width));
+  b.run(`highlightAgent('q1')`); assert.equal(visitor.hidden,true);
 });

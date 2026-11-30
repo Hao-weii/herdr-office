@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { ARCHETYPES, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -55,9 +55,7 @@ async function setRosterMode(mode) {
   finally { rosterPending = false; render(); }
 }
 
-function footTag(a, name, pose, ui) {
-  return offDesk(pose) ? `<div class="foot-tag" style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a, name))}</div>` : '';
-}
+
 let dualScene = false, inspectorTab = 'live', inspectorAddress = null;
 let peekVersion = 0, peekBusy = false, peekFor = '', peekAt = 0, inlineBusy = false;
 const isWide = () => window.innerWidth >= 960;
@@ -186,6 +184,8 @@ async function setStyle(style) {
 
 function highlightAgent(address) {
   linkedAddress = address;
+  for (const el of document.querySelectorAll('.foot-tag[data-addr]')) el.hidden = el.dataset.addr === address;
+  for (const el of document.querySelectorAll('.hover-card[data-addr]')) el.hidden = el.dataset.addr !== address;
   for (const el of document.querySelectorAll('#scene .char[data-addr], #courtyard-scene .char[data-addr], #roster .agent[data-addr]')) {
     el.classList.toggle('linked', !!address && el.dataset.addr === address);
   }
@@ -643,7 +643,7 @@ function renderScene(d, P) {
   scene.style.width = `${R(L.w * s)}px`;
   scene.style.height = `${R(L.h * s)}px`;
   // Layers, back to front; separate so the clock ticking doesn't restart the monitors.
-  if (!scene.firstChild) scene.innerHTML = ["floor", "props", "seats", "labels", "actors", "front", "interns"].map((id) => `<div id="${id}"></div>`).join("");
+  if (!scene.firstChild) scene.innerHTML = ["floor", "props", "seats", "labels", "actors", "front", "interns", "feet", "hovers"].map((id) => `<div id="${id}"></div>`).join("");
 
   setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
     + (gateOpen ? `<img class="abs" src="/img/${worldArt(style, phase)}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
@@ -696,7 +696,7 @@ function renderScene(d, P) {
     const labelStyle = q ? `--label-top:${q.top}px;left:${R(q.x - (x*s-w/2))}px;right:auto;width:${q.width}px` : "";
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex ? " high" : ""}">▼</div>` : "";
     const el = actor(layer, seenNow, `ag-${a.address}-${key}`, "char", R(x * s - w / 2), R(y * s), w, h,
-      picked + figure(pose, palettes[a.address], s) + footTag(a, name, finalPose, ui) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
+      picked + figure(pose, palettes[a.address], s) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
       () => { focusAgent(a.address); });
     el.dataset.addr = a.address;
     el.style.zIndex = String(10 + z);
@@ -741,6 +741,7 @@ function renderScene(d, P) {
   iseen.add("more");
   setHtml(holder, more);
   prune(ilayer, iseen);
+  renderNameLayers(inside, { scale:s, maxX:L.w*s, lo, names, ui, usage:d.usage, palettes, feet:$('feet'), hovers:$('hovers') });
 }
 
 // ---------- header and roster ----------
@@ -780,6 +781,20 @@ function showMinutes() {
     finally { e.target.disabled = false; }
   };
   document.body.append(dialog); dialog.showModal();
+}
+
+function renderNameLayers(people, { scale, maxX, lo, names, ui, usage, palettes, feet, hovers }) {
+  feet.className = 'foot-layer'; hovers.className = 'hover-layer';
+  setHtml(feet, people.filter((p) => offDesk(p.place[2])).map(({ a, place }) => {
+    const inQueue = lo && place[0] >= lo.x + 141;
+    const min = inQueue ? (lo.x + 141) * scale : 0, max = inQueue ? (lo.x + SCENE_W) * scale : maxX;
+    const box = footLabelBox({ place, poseH: walking[a.address] ? 21 : POSE_H[place[2]] ?? 21, scale, minX:min, maxX:max, width:Math.max(0,Math.min(62,max-min-6)) });
+    return `<div class="foot-tag" data-addr="${esc(a.address)}"${linkedAddress === a.address ? ' hidden' : ''} style="left:${box.left}px;top:${box.top}px;width:${box.width}px"><span style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a,names[a.address]))}</span></div>`;
+  }).join(''));
+  setHtml(hovers, people.map(({ a, place }) => {
+    const width = Math.max(0,Math.min(200,maxX-6)), left = Math.max(3,Math.min(place[0]*scale-width/2,maxX-width-3));
+    return `<div class="hover-card" data-addr="${esc(a.address)}"${linkedAddress !== a.address ? ' hidden' : ''} style="left:${left}px;top:${Math.max(0,place[1]*scale-44)}px;width:${width}px;border-color:var(--${a.status})"><div>${esc(names[a.address] || task(a) || projectGroupOf(a).label)}（${ARCHETYPES[palettes[a.address]]}）</div><small>${a.status === 'working' ? esc(inferActivity(a).label) : a.status === 'tired' ? esc(recoveryText(a,usage)) : ''}</small><small>點一下在 Herdr 裡前往</small></div>`;
+  }).join(''));
 }
 
 function renderRoster(list, P) {
@@ -870,7 +885,7 @@ function renderCourtyard(d, secondary = false) {
   const key = `courtyard-${R(s * 100)}`, scene = $(secondary ? "courtyard-scene" : "scene");
   scene.style.width = `${px(COURT_W)}px`;
   scene.style.height = `${px(COURT_H)}px`;
-  if (!scene.firstChild) scene.innerHTML = ['court-back','court-actors','court-interns'].map((id) => `<div id="${secondary ? 'dual-' : ''}${id}"></div>`).join('');
+  if (!scene.firstChild) scene.innerHTML = ['court-back','court-actors','court-interns','court-feet','court-hovers'].map((id) => `<div id="${secondary ? 'dual-' : ''}${id}"></div>`).join('');
   setHtml(get("court-back"), `<img src="/img/${art}/courtyard.svg" style="width:${px(COURT_W)}px;height:${px(COURT_H)}px" alt="中庭">`
     + (phase === "dusk" && seasonalWorld(style.id) ? '<div class="abs" style="inset:0;background:#d96a3426;pointer-events:none"></div>' : "") + zone("點果樹澆水", 8, 8, s, ui));
   const layer = get("court-actors"), present = new Set();
@@ -898,7 +913,7 @@ function renderCourtyard(d, secondary = false) {
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div><small>點一下在 Herdr 裡前往</small></div>`;
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick">▼</div>` : "";
     const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(POSE_H[pose] ?? 21),
-      picked + figure(pose, palettes[a.address], s) + footTag(a, name, finalPose, ui) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
+      picked + figure(pose, palettes[a.address], s) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
     el.dataset.addr = a.address;
     el.style.zIndex = String(y + (POSE_H[finalPose] ?? 21));
     const subs = d.interns?.[a.address] ?? [];
@@ -914,6 +929,7 @@ function renderCourtyard(d, secondary = false) {
   }
   prune(layer, present);
   prune(ilayer, iseen);
+  renderNameLayers(d.agents.flatMap((a) => trips[a.address]?.place ? [{ a, place:trips[a.address].place }] : []), { scale:s, maxX:COURT_W*s, names:d.names ?? {}, ui, usage:d.usage, palettes, feet:get('court-feet'), hovers:get('court-hovers') });
 }
 
 // ---------- loop ----------
@@ -1169,7 +1185,9 @@ function startPolling() {
   pollTimer = setInterval(poll, 1500);
 }
 function connectEvents() {
-  if (typeof location === "object" && /(?:^\?|&)snapshot=1(?:&|$)/.test(location.search ?? "")) return poll();
+  if (typeof location === "object" && /(?:^\?|&)snapshot=1(?:&|$)/.test(location.search ?? "")) {
+    return poll().then(() => Promise.all([...(document.images ?? [])].map((img) => img.decode?.().catch(() => {})))).then(() => fetch("/api/ping").catch(() => {}));
+  }
   if (typeof EventSource === "undefined") return startPolling();
   try {
     events = new EventSource("/api/events");

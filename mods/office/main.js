@@ -22,7 +22,7 @@ import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay
 import * as fs from "fs/promises";
 import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
-  STATUS, ORDER, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
+  STATUS, ORDER, ARCHETYPES, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
@@ -373,14 +373,7 @@ export default class Office extends View {
     const w = Math.round(16 * s);
     const hovered = this.hovered === a.address;
     // Hovered: who it is, and what the mouse buttons do.
-    const label = hovered
-      ? v_flex().px(6).py(2).rounded(5).bg(t.popover).border(1).border_color(statusColor(t, a.status)).max_w(220)
-        .child(div().text_size(11).text_color(t.foreground).truncate()
-          .child((name ? `${name} · ${task(a) || a.space_name}` : task(a) || a.space_name) + (a.status === "working" ? ` · ${inferActivity(a).label}` : "")))
-        .when(a.status === "tired" && !!recoveryText(a, this.usage), (el) => el.child(div().text_size(10).text_color(t.dim).child(recoveryText(a, this.usage))))
-        .when(!!a.status_msg, (el) => el.child(div().text_size(9.5).text_color(statusColor(t, a.status)).truncate().child(a.status_msg)))
-        .child(div().text_size(9.5).text_color(t.dim).child("左鍵前往 · 右鍵更多"))
-      : extra === false || queue && !queue.show ? null : extra ?? this.sign(a, t);
+    const label = hovered || extra === false || queue && !queue.show ? null : extra ?? this.sign(a, t);
     // The agent the person has picked: a ring at its feet and a mark over its head (above its
     // sign, if any); hidden while hovered, where the label says who it is.
     const picked = a.focused && !hovered;
@@ -392,13 +385,29 @@ export default class Office extends View {
       .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
       .when(picked, (el) => el.child(div().absolute().left(-3).bottom(-2).w(w + 6).h(Math.max(3, Math.round(3 * s))).rounded(4).bg(`${t.accent}88`)))
       .child(this.figure(pose, pal, s))
-      .when(!hovered && offDesk(finalPose), (el) => el.child(h_flex().id(`foot-${a.address}`).absolute().top(h + 1).left(-38).w(w + 76).justify_center()
-        .child(div().h(13).max_w(84).px(4).rounded(4).bg(styleOf().ui.plate).border(1).border_color(styleOf().ui.labelBorder)
-          .text_size(9).text_color(styleOf().ui.text).truncate().child(footText(a, name)))))
       .when(hovered, (el) => el.child(div().id(`linked-${a.address}`).absolute().left(-3).top(-3).w(w + 6).h(h + 6).rounded(5).border(1).border_color(t.accent)))
       .when(!!label, (el) => el.child(h_flex().id(`label-${a.address}`).absolute().top(hovered ? -36 : queue?.top ?? -22).left(!hovered && queue ? Math.round(queue.x - (x * s - w / 2)) : -60).w(!hovered && queue ? queue.width : w + 120).justify_center().child(label)))
       .when(picked, (el) => el.child(h_flex().absolute().top(label ? -36 : -14).left(-20).w(w + 40).justify_center()
         .child(div().text_size(11).text_color(t.accent).child("▼"))));
+  }
+
+  footName(a, place, s, name, minX, maxX) {
+    if (!offDesk(place[2]) || this.hovered === a.address) return null;
+    const poseH = this.walking[a.address] ? 21 : POSE_H[place[2]] ?? 21;
+    const box = footLabelBox({ place, poseH, scale: s, minX, maxX, width: Math.max(0, Math.min(62, maxX - minX - 6)) });
+    return div().id(`foot-${a.address}`).absolute().left(box.left).top(box.top).w(box.width).flex().justify_center()
+      .child(div().max_w(box.width).h(13).px(5).rounded(4)
+        .bg(styleOf().ui.plate).border(1).border_color(styleOf().ui.labelBorder).text_size(9).text_color(styleOf().ui.text).truncate().child(footText(a, name)));
+  }
+
+  hoverName(a, place, s, t, name, maxX, palette) {
+    const width = Math.max(0, Math.min(220, maxX - 6));
+    return v_flex().id(`hover-${a.address}`).absolute().left(Math.max(3, Math.min(place[0] * s - width / 2, maxX - width - 3)))
+      .top(Math.max(0, place[1] * s - 44)).w(width).px(6).py(3).rounded(5).bg(t.popover).border(1).border_color(statusColor(t, a.status))
+      .child(div().text_size(11).text_color(t.foreground).truncate().child(`${name || task(a) || projectGroupOf(a).label}（${ARCHETYPES[palette]}）`))
+      .when(a.status === 'working', (el) => el.child(div().text_size(10).text_color(t.dim).child(inferActivity(a).label)))
+      .when(a.status === 'tired' && !!recoveryText(a, this.usage), (el) => el.child(div().text_size(10).text_color(t.dim).child(recoveryText(a, this.usage))))
+      .child(div().text_size(9).text_color(t.dim).child('左鍵前往 · 右鍵更多'));
   }
 
   // The name on a desk, so an empty chair still says whose it is: under a near seat, on the back
@@ -733,7 +742,9 @@ export default class Office extends View {
       .children(this.pods(npods, s, true))
       .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
-      .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)));
+      .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
+      .children(inside.map((p) => this.footName(p.a, p.place, s, names[p.a.address], p.place[0] >= lo.x + 141 ? (lo.x + 141) * s : 0, p.place[0] >= lo.x + 141 ? (lo.x + SCENE_W) * s : L.w * s)).filter(Boolean))
+      .children(inside.filter((p) => this.hovered === p.a.address).map((p) => this.hoverName(p.a, p.place, s, t, names[p.a.address], L.w * s, palettes[p.a.address])));
   }
 
   roster(list, t, P) {

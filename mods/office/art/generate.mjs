@@ -5,7 +5,7 @@
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RACK } from "../logic.js";
+import { ARCHETYPES, POSE_H, RACK } from "../logic.js";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "img");
 rmSync(OUT, { recursive: true, force: true });
@@ -726,164 +726,183 @@ function loungeFill() {
 
 // ---------- characters (16 px wide, outlined) ----------
 
-const FRONT = [
-  "................",
-  ".....HHHHHH.....",
-  "....HHhhHHHH....",
-  "...HHhHHHHHHH...",
-  "...HHSSSSSSHH...",
-  "...HSSSSSSSSH...",
-  "...SSESSSSESS...",
-  "...SSESSSSESS...",
-  "...SRSSSSSSRS...",
-  "....SSSSSSSS....",
-  ".....sSSSSs.....",
-  "....TTTCCTTT....",
-  "...TTTTCCTTTt...",
-  "...TTTTTTTTTt...",
-  "...STTTTTTTTS...",
-  "....PPPPPPPP....",
-  "....PPPPpPPP....",
-  "....PPP..PPP....",
-  "....PPP..PPP....",
-  "....BBB..BBB....",
-  "................",
-];
-const SLEEPY = { 6: "...SSSSSSSSSS...", 7: "...SEESSSSEES..." };
-const HAPPY = { 6: "...SSSSSSSSSS...", 7: "...SEESSSSEES...", 9: "....SSSMMSSS...." };
-const WORRIED = { 9: "....SSSSoSSS...." };
-const SOFA_BODY = [
-  "....TTTCCTTT....",
-  "...TTTTCCTTTt...",
-  "...TTTTTTTTSGG..",
-  "...TTTTTTTTTGG..",
-  "...PPPPPPPPPP...",
-  "...PPPPPPPPPP...",
-  "...BB......BB...",
-  "................",
-];
-const BACK = [
-  "................",
-  ".....HHHHHH.....",
-  "....HHHHhHHH....",
-  "...HHHHhHHHHH...",
-  "...HHHHHHHHHH...",
-  "...HHHHHHHHHH...",
-  "...SHHHHHHHHS...",
-  "...HHHHHHHHHH...",
-  "....HHHHHHHH....",
-  ".....sSSSSs.....",
-  "...TTTTTTTTTt...",
-  "..TTTTTTTTTTtt..",
-  "..TTTTTTTTTTtt..",
-  "..TTTTTTTTTTtt..",
-  "...TTTTTTTTtt...",
-  "................",
+// Profiles use broad fills plus a dark outline; the shape, rather than a shirt
+// color alone, identifies a colleague from the front AND behind a monitor.
+const PALETTES = [
+  { H:'#63452f', S:'#efc5a2', T:'#6f9fd8', C:'#f1eee7', P:'#3e4c68', E:'#29313a' },
+  { H:'#4ecdc4', S:'#ccf7f4', T:'#38b2ac', C:'#ffffff', P:'#38b2ac', E:'#1f3642' },
+  { H:'#dc8a4c', S:'#fff0d2', T:'#dc8a4c', C:'#fff0d2', P:'#b5683c', E:'#352d30' },
+  { H:'#f2eee8', S:'#e9b7c5', T:'#f2eee8', C:'#e9b7c5', P:'#d8d4d6', E:'#b9526c' },
+  { H:'#77609f', S:'#ebc59f', T:'#77609f', C:'#dfbc69', P:'#4e416f', E:'#2b2936' },
+  { H:'#d4f1ee', S:'#f29cb1', T:'#bde6e2', C:'#ffffff', P:'#d4f1ee', E:'#243848' },
+  { H:'#65a585', S:'#e8dfb5', T:'#65a585', C:'#d5b76a', P:'#438368', E:'#293c36' },
+  { H:'#2c2c3b', S:'#2c2c3b', T:'#2c2c3b', C:'#c65d62', P:'#2c2c3b', E:'#f0cb68' },
+  { H:'#d6534f', S:'#f7ebd2', T:'#ebd7b2', C:'#fffaf0', P:'#c9af87', E:'#332b28' },
+  { H:'#f06d3b', S:'#ffd866', T:'#f06d3b', C:'#fff0a8', P:'#d9532f', E:'#332222' },
+  { H:'#352d3c', S:'#e9bda1', T:'#b94f63', C:'#ecdabb', P:'#3f3d57', E:'#2c2933' },
+  { H:'#f0ece1', S:'#373946', T:'#373946', C:'#78a38b', P:'#373946', E:'#fff5da' },
 ];
 
-const over = (base, o = {}) => base.map((r, i) => o[i] ?? r);
-function set(grid, r, c, ch) { const a = [...grid[r]]; a[c] = ch; grid[r] = a.join(""); }
-
-function poses() {
-  const out = {};
-  out.stand = over(FRONT);
-  // walking: legs apart, then together
-  out.walkA = over(FRONT, { 17: "...PPP....PPP...", 18: "...PPP....PPP...", 19: "...BBB....BBB..." });
-  out.walkB = over(FRONT, { 17: ".....PPPPPP.....", 18: ".....PPPPPP.....", 19: ".....BBBBBB....." });
-  out.sofa = [...over(FRONT, SLEEPY).slice(0, 11), ...SOFA_BODY];
-  out.back = [...BACK];
-  // standing, back to us (at the window, at the cooler): the back of the torso over the legs
-  out.standBack = [...BACK.slice(0, 15), ...FRONT.slice(15)];
-  // seated behind a monitor, facing us: head and shoulders (the monitor hides the rest)
-  out.typeFront = over(FRONT).slice(0, 16);
-  out.typeA = [...BACK]; set(out.typeA, 9, 2, "S"); set(out.typeA, 10, 2, "T");
-  out.typeB = [...BACK]; set(out.typeB, 9, 13, "S"); set(out.typeB, 10, 13, "T");
-  // slumped over the desk (out of quota / exhausted): head dropped low, eyes shut, arms resting on the desk
-  out.slumpFront = [
-    "................",
-    "................",
-    "................",
-    "................",
-    ".....HHHHHH.....",
-    "....HHhhHHHH....",
-    "...HHhHHHHHHH...",
-    "...HHSSSSSSHH...",
-    "...HSSSSSSSSH...",
-    "...SSSSSSSSSS...",
-    "...SEESSSSEES...",
-    "...SRSSSSSSRS...",
-    "..TTSSSSSSSSST..",
-    "..TTTTTTTTTTTt..",
-    "...TTTTTTTTtt...",
-    "................",
-  ];
-  out.slumpBack = [
-    "................",
-    "................",
-    "................",
-    "...SS......SS...",
-    "..TTTHHHHHHTTT..",
-    "..TTTHHHhHHTTT..",
-    "..TTTHHHHHHTTT..",
-    "..TTTHHHHHHTTT..",
-    "...TTHHHHHHTT...",
-    "...TTHHHHHHTT...",
-    "...TTTTTTTTTt...",
-    "..TTTTTTTTTTtt..",
-    "..TTTTTTTTTTtt..",
-    "...TTTTTTTTtt...",
-    "....TTTTTTtt....",
-    "................",
-  ];
-  const wave = (col, top) => {
-    const g = over(FRONT, WORRIED);
-    set(g, 14, 12, "t");
-    for (let r = top + 2; r <= 12; r++) set(g, r, col, "T");
-    set(g, top, col, "S"); set(g, top + 1, col, "S");
-    return g;
+function pixels(w,h) {
+  const rows=Array.from({length:h},()=>Array(w).fill('.'));
+  return {
+    rows,
+    rect(x,y,rw,rh,color) {
+      for(let yy=Math.max(0,y);yy<Math.min(h,y+rh);yy++) for(let xx=Math.max(0,x);xx<Math.min(w,x+rw);xx++) rows[yy][xx]=color;
+      return this;
+    },
+    oval(cx,cy,rx,ry,color) {
+      for(let yy=0;yy<h;yy++) for(let xx=0;xx<w;xx++) if(((xx-cx)/rx)**2+((yy-cy)/ry)**2<=1) rows[yy][xx]=color;
+      return this;
+    },
+    paste(grid,x,y) { grid.forEach((row,j)=>[...row].forEach((ch,i)=>{if(ch!=='.'&&rows[y+j]?.[x+i]!==undefined)rows[y+j][x+i]=ch;})); return this; },
+    grid() { return rows.map(row=>row.join('')); },
   };
-  out.waveA = wave(13, 4);
-  out.waveB = wave(14, 3);
-  out.cheer = over(FRONT, HAPPY);
-  for (const col of [2, 13]) {
-    set(out.cheer, 14, col === 2 ? 3 : 12, "T");
-    for (let r = 5; r <= 12; r++) set(out.cheer, r, col, "T");
-    set(out.cheer, 3, col, "S"); set(out.cheer, 4, col, "S");
-  }
-  // the face for lists: the head, cropped
-  out.head = over(FRONT).slice(0, 11).map((r) => r.slice(2, 14));
-  for (const [k, g] of Object.entries(out)) g.forEach((r, i) => { if (r.length !== g[0].length) throw new Error(`${k} row ${i}: ${r.length}`); });
-  return out;
 }
 
-const PALETTES = [
-  { H: "#4a3328", h: "#6b4c3b", S: "#f6d2b0", s: "#e2b48e", T: "#6f9fd8", t: "#5582bb", C: "#ffffff", P: "#4a4f63", p: "#3b3f50" },
-  { H: "#c96a3a", h: "#e08a55", S: "#f4cfa8", s: "#dfb08a", T: "#e9a24a", t: "#c9852f", C: "#fff4dc", P: "#5a4a3e", p: "#47392f" },
-  { H: "#2f2a33", h: "#4a4352", S: "#e8b98e", s: "#d09d70", T: "#7fb07a", t: "#629360", C: "#ffffff", P: "#3d4a5c", p: "#2f3a49" },
-  { H: "#e2c07a", h: "#f2d89b", S: "#f6d2b0", s: "#e2b48e", T: "#d9727a", t: "#bb5860", C: "#fff0f0", P: "#4a4f63", p: "#3b3f50" },
-  { H: "#5b3f8a", h: "#7a5cab", S: "#a8724c", s: "#8f5d3c", T: "#a98bd6", t: "#8b6dbb", C: "#ffffff", P: "#3b3f50", p: "#2e3140" },
-  { H: "#ece6dc", h: "#ffffff", S: "#f0c9a3", s: "#d8ab82", T: "#5fb3b0", t: "#469895", C: "#ffffff", P: "#4a4f63", p: "#3b3f50" },
-  { H: '#9da8ba', h: '#d9e0ee', S: '#d7a57d', s: '#b8825e', T: '#233c78', t: '#182a59', C: '#76b9ee', P: '#b6c1d0', p: '#8796ac' },
-  { H: '#12171d', h: '#333e4c', S: '#b77b57', s: '#94593e', T: '#c52e47', t: '#8c1935', C: '#f5c8ac', P: '#242a36', p: '#171d27' },
-  { H: '#633c26', h: '#925937', S: '#f0bc91', s: '#d59970', T: '#c4a338', t: '#947527', C: '#574e38', P: '#555f78', p: '#383f58' },
-  { H: '#85432b', h: '#b7643f', S: '#e9bfa5', s: '#c8967e', T: '#255c43', t: '#173f30', C: '#d8e5bd', P: '#a58a63', p: '#78613e' },
-  { H: '#35251c', h: '#604132', S: '#925d3f', s: '#70412b', T: '#ed846c', t: '#c05c4c', C: '#ffe2b8', P: '#34565e', p: '#203d47' },
-  { H: '#ddd3a4', h: '#fff0bc', S: '#d9ad96', s: '#b78570', T: '#514785', t: '#383164', C: '#c8d9ff', P: '#8f97b0', p: '#636e8a' },
-];
-const SHARED = { "#": C.line, E: C.line, R: "#f2a1a1", M: "#9a4a3a", o: "#9a4a3a", B: "#3b2a1e", G: C.mug };
+function creatureHead(index, back=false, sleepy=false) {
+  const g=pixels(12,11);
+  const eyes=(x1=4,x2=7,y=7)=>{ if(!back) { g.rect(x1,y,1,1,'E').rect(x2,y,1,1,'E'); if(sleepy) g.rect(x1-1,y,2,1,'E').rect(x2,y,2,1,'E'); } };
+  if(index===0||index===10) {
+    g.oval(5.5,5.5,4.5,4,'H');
+    if(index===10)g.rect(7,1,2,2,'H').rect(9,3,2,5,'H');
+    if(!back)g.rect(3,5,6,4,'S').rect(2,6,1,2,'S').rect(9,6,1,2,'S');
+    eyes();
+  } else if(index===1) {
+    g.rect(5,2,2,1,'H').oval(5.5,6.8,4.6,3.2,'H').rect(1,7,10,2,'H').rect(2,9,8,1,'T').rect(3,5,2,1,'S'); eyes(4,7,7);
+  } else if(index===2) {
+    g.rect(2,1,1,4,'H').rect(3,2,1,3,'H').rect(4,3,1,2,'H').rect(9,1,1,4,'H').rect(8,2,1,3,'H').rect(7,3,1,2,'H');
+    if(!back)g.rect(3,3,1,2,'S').rect(8,3,1,2,'S');
+    g.oval(5.5,6.5,4.5,3,'H'); if(!back)g.rect(3,7,6,2,'S'); eyes(4,7,6);
+  } else if(index===3) {
+    g.rect(2,1,2,5,'H').rect(8,1,2,5,'H'); if(!back)g.rect(3,2,1,3,'S').rect(8,2,1,3,'S');
+    g.oval(5.5,7,4.5,2.8,'H'); eyes(4,7,7);
+  } else if(index===4) {
+    g.rect(7,1,2,1,'H').rect(6,2,2,1,'H').rect(5,3,3,1,'H').rect(4,4,5,1,'H').rect(3,5,6,1,'C').rect(1,6,10,1,'H');
+    g.rect(3,7,6,3,back?'H':'S'); eyes(4,7,8);
+  } else if(index===5) {
+    g.oval(5.5,5.2,4.3,3.8,'H').rect(2,5,8,4,'H').rect(2,9,2,1,'H').rect(5,9,2,1,'H').rect(8,9,2,1,'H');
+    if(!back) { g.rect(4,5,1,2,'E').rect(7,5,1,2,'E').rect(3,7,1,1,'S').rect(8,7,1,1,'S'); }
+  } else if(index===6) {
+    g.rect(2,1,1,3,'C').rect(3,3,1,2,'C').rect(9,1,1,3,'C').rect(8,3,1,2,'C');
+    g.oval(5.5,6.5,4.5,3,'H'); if(!back)g.rect(4,7,4,2,'S'); eyes(3,8,6);
+  } else if(index===7) {
+    g.rect(2,1,1,4,'H').rect(3,2,1,3,'H').rect(4,3,1,2,'H').rect(9,1,1,4,'H').rect(8,2,1,3,'H').rect(7,3,1,2,'H');
+    g.oval(5.5,6,4.5,3,'H'); if(!back)g.rect(3,6,2,1,'E').rect(7,6,2,1,'E'); g.rect(3,9,6,1,'C');
+  } else if(index===8) {
+    g.oval(5.5,4.2,5,2.8,'H').rect(1,4,10,2,'H').rect(2,2,2,2,'C').rect(7,3,2,2,'C').rect(5,5,2,1,'C');
+    g.rect(3,6,6,4,'S'); eyes(4,7,8);
+  } else if(index===9) {
+    g.rect(5,1,2,2,'H').rect(3,2,2,2,'H').rect(8,2,1,2,'H').oval(5.5,6.3,4.4,3.4,'H');
+    g.oval(5.5,7.2,2.8,2.1,'S'); eyes(4,7,7);
+  } else if(index===11) {
+    g.oval(2.5,2.5,1.7,1.7,'S').oval(8.5,2.5,1.7,1.7,'S').oval(5.5,6.5,4.5,3.2,'H');
+    if(!back) { g.rect(3,5,2,3,'S').rect(7,5,2,3,'S'); eyes(4,7,6); }
+  }
+  return g.grid();
+}
+
+function creaturePose(index,pose) {
+  if(pose==='head')return creatureHead(index);
+  const height=POSE_H[pose]??21, g=pixels(16,height);
+  const back=['back','standBack','typeA','typeB','slumpBack'].includes(pose);
+  const slump=pose.startsWith('slump'), seated=['back','typeA','typeB','typeFront'].includes(pose), sofa=pose==='sofa';
+  const head=creatureHead(index,back,slump||sofa);
+  if(index===1) {
+    // Chubby bouncy teardrop slime anchored from top so seated/standing head height matches
+    const top = slump ? 7 : 4, bottom = slump ? height - 3 : seated ? 14 : sofa ? 16 : 17;
+    g.rect(7, top - 2, 2, 2, 'H').oval(7.5, top + 4, slump ? 6.2 : 5.6, slump ? 2.6 : 4.2, 'H');
+    g.rect(2, top + 4, 12, Math.max(1, bottom - (top + 3)), 'H').rect(3, bottom, 10, 1, 'T');
+    if(!slump) g.rect(4, top + 2, 2, 1, 'S').rect(3, top + 3, 1, 1, 'S');
+    if(!back) { const ey = top + 4; g.rect(5, ey, 1, sleepyRows(slump,sofa), 'E').rect(10, ey, 1, sleepyRows(slump,sofa), 'E'); }
+    if(pose==='typeA'||pose==='walkA') g.rect(1, top + 6, 1, 2, 'H');
+    if(pose==='typeB'||pose==='walkB') g.rect(14, top + 6, 1, 2, 'H');
+    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(13, top + 2, 1, 3, 'H');
+    if(pose==='cheer') g.rect(2, top + 2, 1, 3, 'H');
+  } else if(index===5) {
+    // Cute rounded floating ghost sheet with 3-scallop hem and oval eyes
+    const top = slump ? 6 : 3, bottom = height - 2;
+    g.oval(7.5, top + 4, 4.6, 4, 'H').rect(3, top + 4, 10, Math.max(2, bottom - top - 5), 'H');
+    g.rect(3, bottom - 1, 2, 1, 'H').rect(7, bottom - 1, 2, 1, 'H').rect(11, bottom - 1, 2, 1, 'H');
+    if(!back) {
+      const ey = top + 4;
+      g.rect(5, ey, 1, slump||sofa ? 1 : 2, 'E').rect(10, ey, 1, slump||sofa ? 1 : 2, 'E');
+      g.rect(4, ey + 2, 1, 1, 'S').rect(11, ey + 2, 1, 1, 'S');
+    }
+    if(pose==='typeA'||pose==='walkA') g.rect(2, top + 6, 1, 2, 'H');
+    if(pose==='typeB'||pose==='walkB') g.rect(13, top + 6, 1, 2, 'H');
+    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(13, top + 3, 1, 3, 'H');
+    if(pose==='cheer') g.rect(2, top + 3, 1, 3, 'H');
+  } else if(index===8) {
+    // Plump wide mushroom cap directly over a chubby cream body & stubby feet
+    const capY = slump ? 6 : 3;
+    g.oval(7.5, capY + 3, 5.8, 3.2, 'H').rect(2, capY + 3, 12, 3, 'H');
+    g.rect(4, capY + 1, 2, 2, 'C').rect(9, capY + 2, 2, 2, 'C').rect(6, capY + 4, 2, 1, 'C');
+    const bodyBottom = seated || slump ? 14 : sofa ? 15 : 16;
+    g.rect(4, capY + 6, 8, Math.max(2, bodyBottom - (capY + 5)), 'S').rect(5, bodyBottom, 6, 1, 'T');
+    if(!back) { const ey = capY + 8; g.rect(5, ey, 1, 1, 'E').rect(10, ey, 1, 1, 'E'); }
+    if(!seated&&!slump) {
+      if(pose==='walkA') g.rect(4, 17, 3, 2, 'P').rect(10, 17, 2, 2, 'P');
+      else if(pose==='walkB') g.rect(6, 17, 4, 2, 'P');
+      else g.rect(5, 17, 2, 2, 'P').rect(9, 17, 2, 2, 'P');
+    }
+    if(pose==='typeA') g.rect(3, capY + 8, 1, 2, 'S');
+    if(pose==='typeB') g.rect(12, capY + 8, 1, 2, 'S');
+    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(12, capY + 6, 2, 3, 'S');
+    if(pose==='cheer') g.rect(2, capY + 6, 2, 3, 'S');
+  } else if(index===9) {
+    // Cozy round Calcifer flame spirit anchored from top so seated/standing silhouette matches
+    const top = slump ? 7 : 4, bottom = slump ? height - 3 : seated ? 14 : sofa ? 16 : 17;
+    if(!slump) {
+      g.rect(7, top - 3, 2, 3, 'H').rect(4, top - 1, 2, 2, 'H').rect(10, top - 1, 2, 2, 'H').rect(7, top - 1, 2, 1, 'C');
+    }
+    g.oval(7.5, top + 4, 5.3, slump ? 2.6 : 4.4, 'H').rect(3, top + 4, 10, Math.max(1, bottom - (top + 4)), 'H');
+    g.oval(7.5, top + 5, 3.2, slump ? 1.6 : 2.8, 'S');
+    if(!back) { const ey = top + 5; g.rect(5, ey, 1, 1, 'E').rect(10, ey, 1, 1, 'E'); }
+    if(pose==='typeA'||pose==='walkA') g.rect(2, top + 5, 1, 2, 'H');
+    if(pose==='typeB'||pose==='walkB') g.rect(13, top + 5, 1, 2, 'H');
+    if(pose==='waveA'||pose==='waveB'||pose==='cheer') g.rect(13, top + 1, 1, 3, 'H');
+    if(pose==='cheer') g.rect(2, top + 1, 1, 3, 'H');
+  } else {
+    const torsoTop=slump?11:10, torsoBottom=seated||slump?14:sofa?14:15;
+    g.rect(4,torsoTop,8,torsoBottom-torsoTop+1,'T').rect(3,torsoTop+2,10,Math.max(1,torsoBottom-torsoTop-1),'T');
+    g.rect(6,torsoTop,4,1,'C');
+    if(index===6)g.rect(6,torsoTop+2,4,Math.max(1,torsoBottom-torsoTop-2),'S');
+    if(index===11)g.rect(4,torsoTop,8,2,'C').rect(4,torsoTop+2,2,1,'C');
+    if(index===10)for(let i=0;i<4;i++)g.rect(5+i,torsoTop+i,1,1,'C');
+    if(!seated&&!slump) {
+      if(sofa)g.rect(4,15,3,3,'P').rect(9,15,3,3,'P');
+      else if(pose==='walkA')g.rect(4,16,3,4,'P').rect(10,16,3,4,'P');
+      else if(pose==='walkB')g.rect(6,16,4,4,'P');
+      else g.rect(5,16,2,4,'P').rect(9,16,2,4,'P');
+    }
+    if(index===2)g.oval(13,14,1.5,3,'H').rect(13,11,2,2,'S');
+    if(index===7&&!seated&&!slump)g.rect(12,14,2,3,'H').rect(13,12,1,3,'H');
+    g.paste(head,2,slump?3:0);
+    if(pose==='typeA')g.rect(2,12,2,2,'T');
+    if(pose==='typeB')g.rect(12,12,2,2,'T');
+    if(pose==='waveA'||pose==='waveB'||pose==='cheer') {
+      const top=pose==='waveB'?3:4, x=pose==='waveB'?14:13;
+      g.rect(x,top+2,1,11-top,'T').rect(x,top,1,2,'S');
+      if(pose==='cheer')g.rect(2,6,1,7,'T').rect(2,4,1,2,'S');
+    }
+  }
+  return g.grid();
+}
+const sleepyRows = (slump, sofa) => slump || sofa ? 1 : 2;
 
 function characters() {
-  const all = poses();
-  let n = 0;
-  PALETTES.forEach((pal, i) => {
-    for (const [pose, grid] of Object.entries(all)) {
-      const g = outline(grid);
-      const cv = new Canvas(g[0].length, g.length);
-      cv.map(0, 0, g, { ...SHARED, ...pal });
-      cv.save(`${pose}-${i}.svg`);
-      n++;
-    }
-  });
+  const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
+  let n=0;
+  if(PALETTES.length!==ARCHETYPES.length)throw new Error('archetype palette mismatch');
+  PALETTES.forEach((pal,index)=>poses.forEach((pose)=>{
+    const grid=creaturePose(index,pose), width=pose==='head'?12:16, height=pose==='head'?11:POSE_H[pose];
+    if(grid.length!==height||grid.some(row=>row.length!==width))throw new Error('invalid sprite size: '+pose+' '+index);
+    const cv=new Canvas(width,height);
+    cv.parts.push('<title>'+ARCHETYPES[index]+' · '+pose+'</title>');
+    cv.map(0,0,outline(grid),{'#':'#202b38',...pal});
+    cv.save(pose+'-'+index+'.svg'); n++;
+  }));
   return n;
 }
 

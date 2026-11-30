@@ -1,7 +1,7 @@
 // The office's pure logic: where agents go, which layout fits, and text formatting.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
+import { ARCHETYPES, POSE_H, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
@@ -471,4 +471,35 @@ test('cwd grouping supports both separators, roots, case equality and stable gro
   assert.equal([...footText({},'😀'.repeat(12))].length,10);
   for(const pose of ['type','typeFront','slumpFront','slumpBack']) assert.equal(offDesk(pose),false);
   for(const pose of ['stand','sofa','back','wave','cheer','walk']) assert.equal(offDesk(pose),true);
+});
+
+test('queue rows leave clean foot-label space and bounded labels remain inside both room edges', () => {
+  assert.deepEqual(QUEUE_Y,[34,65,96]);
+  for(const scale of [0.6,1,1.5,1.8,2,3]) {
+    const minX=141*scale,maxX=200*scale,width=Math.min(62,maxX-minX-6);
+    const boxes=QUEUE_Y.map(y=>footLabelBox({place:[184,y],poseH:21,scale,minX,maxX,width}));
+    for(const b of boxes) { assert.ok(b.left>=minX+3); assert.ok(b.left+b.width<=maxX-3+1e-8); }
+    for(let i=1;i<boxes.length;i++) { assert.ok(boxes[i].top>=boxes[i-1].top+13); if(scale>=1.5)assert.ok(boxes[i-1].top+13<=QUEUE_Y[i]*scale); }
+  }
+  assert.deepEqual(footLabelBox({place:[184,34],poseH:21,scale:2,minX:282,maxX:400}),{left:335,top:111,width:62});
+  assert.equal(footLabelBox({place:[1,20],poseH:19,scale:1,minX:0,maxX:200}).left,3);
+  const court=footLabelBox({place:[198,40],poseH:21,scale:1.5,minX:0,maxX:300}); assert.ok(court.left+court.width<=297);
+});
+
+test('twelve interleaved archetypes keep exact pose sizes and distinct front/back silhouettes', () => {
+  assert.deepEqual(ARCHETYPES,['藍衫工程師','青泉史萊姆','赤尾小靈狐','月宮玉兔','星辰小法師','幽冥小魂靈','翡翠小青龍','黑曜貓使魔','仙草菇菇精','丹火小精靈','緋紅劍客','竹林食鐵獸']);
+  const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
+  const mask=(pose,i)=>{
+    const svg=readFileSync(new URL(`../mods/office/img/${pose}-${i}.svg`,import.meta.url),'utf8'), w=pose==='head'?12:16,h=pose==='head'?11:POSE_H[pose];
+    assert.match(svg,new RegExp(`viewBox="0 0 ${w} ${h}"`));
+    const rows=Array.from({length:h},()=>Array(w).fill('.'));
+    for(const m of svg.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"/g)){
+      const [x,y,rw,rh]=m.slice(1).map(Number); assert.ok(x+rw<=w&&y+rh<=h,`${pose}-${i} bounds`);
+      for(let yy=y;yy<y+rh;yy++)for(let xx=x;xx<x+rw;xx++)rows[yy][xx]='#';
+    }
+    return rows.map(row=>row.join(''));
+  };
+  for(const pose of poses)for(let i=0;i<12;i++)mask(pose,i);
+  for(const pose of ['stand','standBack','typeA','head']) assert.equal(new Set(Array.from({length:12},(_,i)=>mask(pose,i).join('\n'))).size,12,pose+' silhouette');
+  for(let i=0;i<12;i++)assert.deepEqual(mask('typeA',i).slice(0,7),mask('standBack',i).slice(0,7),'back-view ear/hat/horn remains visible '+i);
 });

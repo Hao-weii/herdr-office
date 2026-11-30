@@ -205,9 +205,25 @@ nodes.get('roster-flat').events.click(null,cx); assert.equal(store['office.roste
 nodes.delete('group-s:enterprise-km-mcp'); visual.roster([real],t,groupPlan); assert.equal(nodes.has('group-s:enterprise-km-mcp'),false);
 visual.hovered=null;
 for(const [pose,show] of [['stand',true],['sofa',true],['wave',true],['type',false],['typeFront',false],['slumpFront',false],['slumpBack',false]]) {
-  nodes.delete('foot-cwd-test'); visual.character(real,[50,80,pose],1,t,'foot','小明',null);
+  nodes.delete('foot-cwd-test'); visual.footName(real,[50,80,pose],1,'小明',0,200);
   assert.equal(nodes.has('foot-cwd-test'),show,pose);
   if(show) assert.ok(nodes.get('foot-cwd-test').attrs.top>1);
 }
-visual.hovered=real.address; nodes.delete('foot-cwd-test'); visual.character(real,[50,80,'stand'],1,t,'foot','小明',null);
+visual.hovered=real.address; nodes.delete('foot-cwd-test'); visual.footName(real,[50,80,'stand'],1,'小明',0,200);
 assert.equal(nodes.has('foot-cwd-test'),false);
+
+// Both painters append foot labels after bodies/interns, then paint the hover card last.
+const queued=[{...real,address:'qa',status:'blocked',seq:1},{...real,address:'qb',status:'done',seq:2}];
+visual.demo=queued; visual.hovered='qa'; visual.showCourtyard=false;
+visual.subs={qa:[{id:'kid',kind:'claude',type:'Explore',text:'child'}]};
+const paintOrder=[], originals={};
+for(const key of ['character','intern','footName','hoverName']) { originals[key]=visual[key];visual[key]=function(...args){paintOrder.push(key);return originals[key].apply(this,args);}; }
+const assertPaintOrder=()=>{
+  assert.ok(paintOrder.lastIndexOf('character')<paintOrder.indexOf('footName'));
+  assert.ok(paintOrder.lastIndexOf('intern')<paintOrder.indexOf('footName'));
+  assert.ok(paintOrder.lastIndexOf('footName')<paintOrder.indexOf('hoverName'));
+};
+visual.scene(queued,t,visual.plan(queued)); assertPaintOrder(); assert.ok(nodes.has('hover-qa')); assert.ok(nodes.has('foot-qb'));
+paintOrder.length=0;
+visual.courtyard(queued,t,{trips:{qa:{place:[184,80,'stand']},qb:{place:[28,100,'stand']}}}); assertPaintOrder();
+for(const key of Object.keys(originals))visual[key]=originals[key];
