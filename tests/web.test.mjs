@@ -343,3 +343,36 @@ test('roster grouping mode persists only validated choices and invalidates after
   for(const mode of ['invalid',null,[],{},1]) await assert.rejects(action('set-roster-group',{mode}),/bad roster mode/);
   assert.equal(events.length,n);
 });
+
+test('standalone agents support local rename, open-folder, and web meeting start/stop actions', async () => {
+  const shared = {}, opened = [], meetings = [], stopped = [];
+  const state = {
+    agents: [
+      { address: 'ext-cl-11223344', source: 'standalone', cwd: 'C:/proj/a' },
+      { address: 'h1', source: 'herdr', cwd: 'C:/proj/b' },
+      { address: 'h2', source: 'herdr', cwd: 'C:/proj/c' },
+    ],
+    meeting: { id: 'm-1' },
+  };
+  const action = createOfficeActions({
+    readState: async () => state,
+    updateShared: async (fn) => fn(shared),
+    openFolder: async (dir) => opened.push(dir),
+    startMeeting: async (req) => meetings.push(req),
+    stopMeeting: async (m) => stopped.push(m.id),
+    invalidate() {},
+  });
+  await action('rename', { terminal: 'ext-cl-11223344', name: '外部同事' });
+  assert.equal(shared['office.names']['ext-cl-11223344'], '外部同事');
+  await action('rename', { terminal: 'ext-cl-11223344', name: '' });
+  assert.equal('ext-cl-11223344' in shared['office.names'], false);
+  await action('open-folder', { terminal: 'ext-cl-11223344' });
+  assert.deepEqual(opened, ['C:/proj/a']);
+  await assert.rejects(action('dispatch', { terminal: 'ext-cl-11223344', text: 'hi' }), (e) => e.status === 400);
+  await action('start-meeting', { topic: '架構討論', rounds: 2, participants: ['h1', 'h2'] });
+  assert.equal(meetings.length, 1);
+  assert.deepEqual(meetings[0].participants, ['h1', 'h2']);
+  await assert.rejects(action('start-meeting', { topic: 'bad', rounds: 2, participants: ['h1', 'ext-cl-11223344'] }), (e) => e.status === 400);
+  await action('stop-meeting', {});
+  assert.deepEqual(stopped, ['m-1']);
+});

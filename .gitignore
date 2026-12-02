@@ -3,3 +3,5 @@ node_modules/
 mods/office/jsconfig.json
 mods/office/gpui-kit.d.ts
 *.error
+demo.mp4
+demo.webm

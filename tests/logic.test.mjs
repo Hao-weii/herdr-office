@@ -1,7 +1,7 @@
 // The office's pure logic: where agents go, which layout fits, and text formatting.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARCHETYPES, POSE_H, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
+import { ARCHETYPES, DEFAULT_NAMES, assignDefaultNames, POSE_H, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
@@ -436,9 +436,11 @@ test('recovery uses matching provider earliest future reset then status message 
 test('twelve complete sprite palettes avoid collisions, remain stable for later arrivals and preserve input', () => {
   assert.equal(PALETTES,12);
   const files=readdirSync(new URL('../mods/office/img/',import.meta.url));
-  const poses=files.filter(f=>f.endsWith('-0.svg')&&!f.startsWith('ring-')).map(f=>f.replace('-0.svg',''));
+  const poses=files.filter(f=>f.endsWith('-0.svg')&&!f.startsWith('ring-')&&!f.startsWith('intern-')).map(f=>f.replace('-0.svg',''));
+  const internPoses=files.filter(f=>f.endsWith('-0.svg')&&f.startsWith('intern-')).map(f=>f.replace('-0.svg',''));
   assert.equal(poses.length,15);
-  for(const pose of poses) for(let i=0;i<12;i++) assert.ok(files.includes(`${pose}-${i}.svg`),`${pose}-${i}`);
+  assert.equal(internPoses.length,4);
+  for(const pose of [...poses,...internPoses]) for(let i=0;i<12;i++) assert.ok(files.includes(`${pose}-${i}.svg`),`${pose}-${i}`);
   assert.equal(new Set(Array.from({length:12},(_,i)=>readFileSync(new URL(`../mods/office/img/head-${i}.svg`,import.meta.url),'utf8'))).size,12);
   const list=[]; for(let i=0;list.length<13;i++) if(paletteOf(`collision${i}`)===0) list.push({address:`collision${i}`,seq:list.length});
   const input=JSON.stringify(list), first=assignPalettes(list.slice(0,12));
@@ -487,7 +489,7 @@ test('queue rows leave clean foot-label space and bounded labels remain inside b
 });
 
 test('twelve interleaved archetypes keep exact pose sizes and distinct front/back silhouettes', () => {
-  assert.deepEqual(ARCHETYPES,['轉生史萊姆','栗子毛球精','黑魔導法師','暖爐火惡魔','閃電雷氣鼠','紫影壞壞鬼','粉紅星噗噗','楓葉菇菇精','假面無臉靈','森林灰毛怪','九尾小靈狐','金角小神龍']);
+  assert.deepEqual(ARCHETYPES,['耳機積木偶','毛球帽偶','貓耳積木偶','鴨舌帽偶','嫩芽積木偶','貝雷帽偶','兜帽駭客偶','護目鏡偶','小皇冠偶','蝴蝶結偶','光環積木偶','雙丸子偶']);
   const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
   const mask=(pose,i)=>{
     const svg=readFileSync(new URL(`../mods/office/img/${pose}-${i}.svg`,import.meta.url),'utf8'), w=pose==='head'?12:16,h=pose==='head'?11:POSE_H[pose];
@@ -502,6 +504,22 @@ test('twelve interleaved archetypes keep exact pose sizes and distinct front/bac
   for(const pose of poses)for(let i=0;i<12;i++)mask(pose,i);
   for(const pose of ['stand','standBack','typeA','head']) assert.equal(new Set(Array.from({length:12},(_,i)=>mask(pose,i).join('\n'))).size,12,pose+' silhouette');
   for(let i=0;i<12;i++)assert.deepEqual(mask('typeA',i).slice(0,7),mask('standBack',i).slice(0,7),'back-view ear/hat/horn remains visible '+i);
+  for(const pose of ['stand','waveA','waveB','cheer'])for(let i=0;i<12;i++){
+    const svg=readFileSync(new URL(`../mods/office/img/intern-${pose}-${i}.svg`,import.meta.url),'utf8');
+    assert.match(svg,new RegExp(`viewBox="0 0 16 ${POSE_H[pose]}"`));
+  }
+});
+
+test('assignDefaultNames gives unique short nicknames and preserves explicit custom names', () => {
+  const list = Array.from({ length: 12 }, (_, i) => ({ address: `a${i}`, seq: i }));
+  const names = assignDefaultNames(list, { a0: '隊長' });
+  assert.equal(names.a0, '隊長');
+  const assigned = list.map((a) => names[a.address]);
+  assert.equal(new Set(assigned).size, 12);
+  for (const a of list.slice(1)) assert.ok(DEFAULT_NAMES.includes(names[a.address]));
+  // Stable across re-ordering
+  const reversed = assignDefaultNames([...list].reverse(), { a0: '隊長' });
+  assert.deepEqual(reversed, names);
 });
 
 import { footLabelWidth, layoutFootLabels, sceneFootLabels } from '../mods/office/logic.js';

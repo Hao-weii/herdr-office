@@ -60,7 +60,41 @@ export const toolOf = (a) => TOOL_NAMES[a.app] ?? TOOL_NAMES[a.program?.key] ?? 
 export const meetingOn = (m) => !!m && (m.status === "running" || m.status === "summarizing") && Date.now() - (m.updated_at ?? 0) < 40 * 60000;
 export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
 export const PALETTES = 12;
-export const ARCHETYPES = ['轉生史萊姆', '栗子毛球精', '黑魔導法師', '暖爐火惡魔', '閃電雷氣鼠', '紫影壞壞鬼', '粉紅星噗噗', '楓葉菇菇精', '假面無臉靈', '森林灰毛怪', '九尾小靈狐', '金角小神龍'];
+export const ARCHETYPES = ['耳機積木偶', '毛球帽偶', '貓耳積木偶', '鴨舌帽偶', '嫩芽積木偶', '貝雷帽偶', '兜帽駭客偶', '護目鏡偶', '小皇冠偶', '蝴蝶結偶', '光環積木偶', '雙丸子偶'];
+export const INTERN_ARCHETYPES = ['轉生史萊姆', '栗子毛球精', '黑魔導法師', '暖爐火惡魔', '閃電雷氣鼠', '紫影壞壞鬼', '粉紅星噗噗', '楓葉菇菇精', '假面無臉靈', '森林灰毛怪', '九尾小靈狐', '金角小神龍'];
+export const DEFAULT_NAMES = [
+  '小羅', '小新', '阿明', '小安', '小宇', '小晴', '阿哲', '小可',
+  '小諾', '小麥', '阿凱', '小夏', '小悠', '小齊', '小禾', '小森',
+  '小嵐', '小辰', '小希', '阿樂', '小柚', '小楓', '小豆', '小杉',
+];
+
+// Assign a stable, short default nickname (e.g. 小羅, 小新) to every unnamed agent without
+// colliding inside the same office; explicit user-set names always take precedence.
+export function assignDefaultNames(list, customNames = {}) {
+  const out = { ...customNames };
+  const used = new Set(Object.values(out).filter(Boolean));
+  const ordered = [...(list ?? [])].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || String(a.address).localeCompare(String(b.address)));
+  for (const a of ordered) {
+    if (!a?.address || out[a.address]) continue;
+    let h = 2166136261;
+    for (const c of String(a.address)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    const start = (h >>> 0) % DEFAULT_NAMES.length;
+    let chosen = null;
+    for (let i = 0; i < DEFAULT_NAMES.length; i++) {
+      const cand = DEFAULT_NAMES[(start + i) % DEFAULT_NAMES.length];
+      if (!used.has(cand)) { chosen = cand; break; }
+    }
+    if (!chosen) {
+      const base = DEFAULT_NAMES[start];
+      let n = 2;
+      while (used.has(`${base}${n}`)) n++;
+      chosen = `${base}${n}`;
+    }
+    out[a.address] = chosen;
+    used.add(chosen);
+  }
+  return out;
+}
 export function footLabelBox({ place, poseH, scale, minX, maxX, width = 62 }) {
   const cx = place[0] * scale;
   return { left: Math.max(minX + 3, Math.min(cx - width / 2, maxX - width - 3)), top: Math.round((place[1] + poseH) * scale) + 1, width };

@@ -7,12 +7,14 @@
 //    how far each file was read and the replies of the last day.
 //  - claudePlan: the plan percentages, only if a status line script saved them (claude-usage.json).
 
+import { existsSync } from "node:fs";
 import { readdir, stat, open, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
 const HOME = homedir();
-const DATA = join(process.env.HERDR_APP_HOME ?? join(HOME, ".config", "herdr-app"), "data", "office");
+const defaultHerdrHome = join(HOME, ".config", "herdr-app");
+const DATA = process.env.OFFICE_DATA_DIR ?? join(process.env.HERDR_APP_HOME ?? (existsSync(defaultHerdrHome) ? defaultHerdrHome : join(HOME, ".config", "agent-office")), "data", "office");
 const DAY = 86400000;
 
 async function newestDirs(dir, depth) {

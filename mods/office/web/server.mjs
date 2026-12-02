@@ -16,21 +16,57 @@ import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from 'node:util';
-import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory } from "../logic.js";
+import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory, toolOf } from "../logic.js";
 import { createBinResolver, executableCandidates } from "../bins.js";
 import { discoverSubagents } from "../subagents.mjs";
+import { discoverStandaloneAgents, readStandalonePeek } from "../providers/standalone.mjs";
 import { openFileCommand } from "../logic.js";
 import { createOfficeActions } from "./actions.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MOD = join(HERE, "..");
-const HOME = process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app");
-const DATA = join(HOME, "data", "office");
+const defaultHerdrHome = join(homedir(), ".config", "herdr-app");
+const HOME = process.env.HERDR_APP_HOME ?? (existsSync(defaultHerdrHome) ? defaultHerdrHome : join(homedir(), ".config", "agent-office"));
+const DATA = process.env.OFFICE_DATA_DIR ?? join(HOME, "data", "office");
 const PORT = Number(process.env.OFFICE_WEB_PORT) || 7421;
 const URL_BASE = `http://127.0.0.1:${PORT}`;
 const IDLE_MS = 5 * 60000;
 const TOKEN = process.env.OFFICE_WEB_TOKEN || randomBytes(24).toString("hex");
 const escapeAttr = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const splitDirs = (value) => String(value ?? "").split(delimiter).map((s) => s.trim()).filter(Boolean);
+const normPath = (value) => String(value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+// In-memory ring of recent hook events (merged with hook-events.json on disk).
+const liveHookEvents = new Map();
+function recordHookEvent(ev) {
+  if (!ev || typeof ev !== "object") return;
+  const at = Number(ev.at) || Date.now();
+  const normalized = { ...ev, at };
+  if (ev.sessionId) liveHookEvents.set(String(ev.sessionId), normalized);
+  if (ev.cwd) liveHookEvents.set(normPath(ev.cwd), normalized);
+  // Prune entries older than 30 minutes.
+  const cutoff = Date.now() - 30 * 60000;
+  for (const [k, v] of liveHookEvents) if ((v.at ?? 0) < cutoff) liveHookEvents.delete(k);
+}
+
+async function readHookEventsMap() {
+  const map = new Map();
+  const cutoff = Date.now() - 30 * 60000;
+  const disk = await readJson(join(DATA, "hook-events.json"), []);
+  if (Array.isArray(disk)) {
+    for (const ev of disk) {
+      if (!ev || (ev.at ?? 0) < cutoff) continue;
+      if (ev.sessionId) map.set(String(ev.sessionId), ev);
+      if (ev.cwd) map.set(normPath(ev.cwd), ev);
+    }
+  }
+  for (const [k, v] of liveHookEvents) {
+    if ((v.at ?? 0) < cutoff) continue;
+    const prev = map.get(k);
+    if (!prev || (v.at ?? 0) >= (prev.at ?? 0)) map.set(k, v);
+  }
+  return map;
+}
 
 function run(cmd, args, timeout = 8000) {
   return new Promise((ok, fail) => {
@@ -109,9 +145,18 @@ export function terminalLines(text) {
 export async function readPeek(terminal, snapshot, hc) {
   const fail = (message, status) => { throw Object.assign(new Error(message), { status }); };
   if (typeof terminal !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(terminal)) fail('bad terminal', 400);
+  const agent = snapshot.agents.find((a) => a.address === terminal);
   const allowed = [...snapshot.agents.map((a) => a.address), ...Object.values(snapshot.interns ?? {}).flat().filter((a) => a.kind === 'hc').map((a) => a.id)];
   if (!allowed.includes(terminal)) fail('找不到這個 Agent', 404);
-  const output = snapshot.demo ? `[示範終端機 ${terminal}]\n$ npm test\n✓ 登入流程驗證通過\n✓ 介面測試通過\n12 tests passed\n\n等待下一項工作…` : await hc(['read', terminal]);
+  if (snapshot.demo) {
+    const output = `[示範終端機 ${terminal}]\n$ npm test\n✓ 登入流程驗證通過\n✓ 介面測試通過\n12 tests passed\n\n等待下一項工作…`;
+    return { ok: true, terminal, lines: terminalLines(output) };
+  }
+  if (agent?.source === 'standalone' && agent.transcriptPath) {
+    const lines = await readStandalonePeek(agent.transcriptPath, agent.app);
+    return { ok: true, terminal, lines: lines.length ? lines : ['（此對話尚無可顯示的文字或工具紀錄）'] };
+  }
+  const output = await hc(['read', terminal]);
   return { ok: true, terminal, lines: terminalLines(output) };
 }
 
@@ -144,71 +189,118 @@ async function collect() {
   try { talkText = await readFile(join(DATA, "talk.jsonl"), "utf8"); } catch { /* no history yet */ }
   const history = parseTalkHistory(talkText, 100);
   const talkHistory = history.slice(0, 30);
-  // A file named `demo` in the data folder swaps in the made-up office, as the panel does:
-  // "agents=30" for a crowd, "hour=18" to pin the clock, "floor=2" to show the second office.
-  let demo = null;
-  try { demo = await readFile(join(DATA, "demo"), "utf8"); } catch { /* not previewing */ }
+  // A file named `demo` in the data folder (or OFFICE_DEMO=1) swaps in the made-up office.
+  let demo = /^(1|true|yes)$/i.test(process.env.OFFICE_DEMO ?? "") ? "" : null;
+  if (demo === null) {
+    try { demo = await readFile(join(DATA, "demo"), "utf8"); } catch { /* not previewing */ }
+  }
   if (demo !== null) {
     const hour = demo.match(/hour=(\d+)/)?.[1], floor = demo.match(/floor=(\d+)/)?.[1];
     const size = Math.min(60, Number(demo.match(/agents=(\d+)/)?.[1] ?? DEMO.length));
     return {
-      agents: demoAgents(size), spaces: [], names: {}, interns: {}, talks: [], talkHistory, meeting: null, usage, ...settings, demo: true,
+      agents: demoAgents(size), spaces: [], names: {}, interns: {}, talks: [], talkHistory, meeting: null, usage, ...settings, demo: true, mode: "demo",
       demoHour: hour === undefined ? null : Number(hour) % 24, demoFloor: floor === undefined ? null : Number(floor), at: Date.now(),
     };
   }
 
-  const [ls, live] = await Promise.all([
-    runHerdrApp(["ls"]).then(JSON.parse),
-    runHc(["ls", "--json"]).then((out) => JSON.parse(out).terminals ?? []).catch(() => []),
-  ]);
-  const info = await terminalCache.getAll(live, ls);
+  const claudeDirs = [...splitDirs(process.env.OFFICE_CLAUDE_DIRS), ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : [])];
+  const codexDirs = [...splitDirs(process.env.OFFICE_CODEX_DIRS), ...(process.env.CODEX_HOME ? [process.env.CODEX_HOME] : [])];
+  const hookEvents = await readHookEventsMap();
+  const sessionMap = await readJson(join(DATA, "claude-sessions.json"), {});
+
+  let ls = null, live = [], herdrAvailable = false;
+  try {
+    [ls, live] = await Promise.all([
+      runHerdrApp(["ls"]).then(JSON.parse),
+      runHc(["ls", "--json"]).then((out) => JSON.parse(out).terminals ?? []).catch(() => []),
+    ]);
+    herdrAvailable = true;
+  } catch {
+    herdrAvailable = false;
+  }
 
   const agents = [];
-  for (const space of ls.spaces ?? []) {
-    for (const tab of space.tabs ?? []) {
-      for (const t of tab.terminals ?? []) {
-        if (!t.app) continue;
-        const g = info[t.terminal];
-        const status = statusOf(t.status, g);
-        agents.push({
-          address: t.terminal,
-          cwd: g?.foreground?.cwd || g?.cwd || space.folder,
-          status,
-          status_msg: status === "tired" ? (g?.report?.msg ?? g?.status?.msg ?? "") : "",
-          app: t.app,
-          program: { name: TOOL_NAMES[t.app] ?? t.app },
-          title: g?.title ?? null,
-          tab_name: tab.name,
-          space: space.id,
-          space_name: space.name,
-          focused: !!(space.active && tab.active),
-          pinned: !!(g?.pinned ?? t.pinned),
-          seq: g?.created_ms ?? 0,
-        });
+  const names = { ...(shared["office.names"] ?? {}) };
+  const interns = {};
+  const spaces = [];
+  const spaceSet = new Set();
+
+  if (herdrAvailable && ls) {
+    const info = await terminalCache.getAll(live, ls);
+    for (const space of ls.spaces ?? []) {
+      spaceSet.add(space.id);
+      spaces.push({ id: space.id, name: space.name, active: !!space.active, folder: space.folder });
+      for (const tab of space.tabs ?? []) {
+        for (const t of tab.terminals ?? []) {
+          if (!t.app) continue;
+          const g = info[t.terminal];
+          const status = statusOf(t.status, g);
+          agents.push({
+            address: t.terminal,
+            cwd: g?.foreground?.cwd || g?.cwd || space.folder,
+            status,
+            status_msg: status === "tired" ? (g?.report?.msg ?? g?.status?.msg ?? "") : "",
+            app: t.app,
+            program: { name: TOOL_NAMES[t.app] ?? t.app },
+            title: g?.title ?? null,
+            tab_name: tab.name,
+            space: space.id,
+            space_name: space.name,
+            focused: !!(space.active && tab.active),
+            pinned: !!(g?.pinned ?? t.pinned),
+            seq: g?.created_ms ?? 0,
+            source: "herdr",
+          });
+        }
       }
     }
+    const known = new Set(agents.map((a) => a.address));
+    for (const g of Object.values(info)) if (g.labels?.["office.name"]) names[g.address] = g.labels["office.name"];
+    const discovered = await discoverSubagents({ agents, sessionMap }).catch(() => ({}));
+    Object.assign(interns, discovered);
+    for (const g of Object.values(info)) {
+      if (!g.parent || g.state !== "live" || !g.status || !known.has(g.parent)) continue;
+      const app = g.status.app ?? g.agent;
+      (interns[g.parent] ??= []).push({
+        id: g.address, kind: "hc", type: TOOL_NAMES[app] ?? app ?? "agent", text: g.name ?? g.address,
+        status: statusOf(g.status.state, g),
+      });
+    }
   }
-  const known = new Set(agents.map((a) => a.address));
 
-  const names = {};
-  for (const g of Object.values(info)) if (g.labels?.["office.name"]) names[g.address] = g.labels["office.name"];
-
-  // Subagents: Claude Code's own, and agents started with `hc run` (terminals with a parent).
-  const interns = await discoverSubagents({ agents, sessionMap: await readJson(join(DATA, "claude-sessions.json"), {}) }).catch(() => ({}));
-  for (const g of Object.values(info)) {
-    if (!g.parent || g.state !== "live" || !g.status || !known.has(g.parent)) continue;
-    const app = g.status.app ?? g.agent;
-    (interns[g.parent] ??= []).push({
-      id: g.address, kind: "hc", type: TOOL_NAMES[app] ?? app ?? "agent", text: g.name ?? g.address,
-      status: statusOf(g.status.state, g),
-    });
+  // Always discover standalone sessions (Claude Code, Codex, VS Code, t3code, Orca, agy)
+  // and merge non-duplicate external agents alongside Herdr (or run standalone without Herdr).
+  const standalone = await discoverStandaloneAgents({ home: homedir(), claudeDirs, codexDirs, hookEvents }).catch(() => ({ agents: [], interns: {}, spaces: [] }));
+  const mappedTranscripts = new Set(Object.values(sessionMap ?? {}).map((v) => normPath(v?.transcript)).filter(Boolean));
+  let standaloneAdded = 0;
+  for (const ext of standalone.agents ?? []) {
+    const extTranscript = normPath(ext.transcriptPath);
+    const dupByTranscript = extTranscript && mappedTranscripts.has(extTranscript);
+    const dupByCwd = agents.find((a) => a.source === "herdr" && toolOf(a) === toolOf(ext) && normPath(a.cwd) && normPath(a.cwd) === normPath(ext.cwd));
+    if (dupByTranscript || dupByCwd) {
+      if (dupByCwd) {
+        if (!dupByCwd.activeTool && ext.activeTool) dupByCwd.activeTool = ext.activeTool;
+        if (!dupByCwd.worktree && ext.worktree) dupByCwd.worktree = ext.worktree;
+      }
+      continue;
+    }
+    agents.push(ext);
+    standaloneAdded++;
+    if (standalone.interns?.[ext.address]?.length) {
+      interns[ext.address] = standalone.interns[ext.address];
+    }
+    if (ext.space && !spaceSet.has(ext.space)) {
+      spaceSet.add(ext.space);
+      const sp = standalone.spaces?.find((s) => s.id === ext.space);
+      spaces.push(sp ?? { id: ext.space, name: ext.space_name, active: false, folder: ext.cwd });
+    }
   }
 
   const now = Date.now();
   const talks = history.filter((x) => now - x.at < TALK_MS).reverse();
-  const spaces = (ls.spaces ?? []).map(({ id, name, active, folder }) => ({ id, name, active: !!active, folder }));
   const meeting = await readJson(join(DATA, "meeting.json"), null);
-  return { agents, spaces, names, interns, talks, talkHistory, meeting, usage, ...settings, demo: false, demoHour: null, demoFloor: null, at: now };
+  const mode = herdrAvailable ? (standaloneAdded > 0 ? "hybrid" : "herdr") : "standalone";
+  return { agents, spaces, names, interns, talks, talkHistory, meeting, usage, ...settings, demo: false, mode, demoHour: null, demoFloor: null, at: now };
 }
 
 // Several windows polling at once share one reading.
@@ -263,6 +355,7 @@ let sharedQueue = Promise.resolve();
 function updateShared(update) {
   const task = sharedQueue.then(async () => {
     const path = join(HOME, "shared.json");
+    await mkdir(HOME, { recursive: true });
     // A malformed file must not erase unrelated settings.
     let shared;
     try { shared = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, "")); }
@@ -301,6 +394,34 @@ const writeTalk = createTalkWriter(DATA);
 
 const officeAction = createOfficeActions({ hc: runHc, herdr: runHerdrApp, readState: state,
   knownAgents: async () => discoverKnownAgents(), updateShared, writeTalk,
+  openFolder: async (folder) => {
+    const target = resolve(folder);
+    if (!existsSync(target)) throw Object.assign(new Error("找不到該資料夾"), { status: 404 });
+    const [cmd, args] = process.platform === "win32" ? ["explorer.exe", [target]]
+      : process.platform === "darwin" ? ["open", [target]] : ["xdg-open", [target]];
+    spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  },
+  startMeeting: async ({ topic, rounds, participants, state: current }) => {
+    const id = `m-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+    const names = current.names ?? {};
+    const req = {
+      id, topic, rounds,
+      participants: participants.map((address) => {
+        const a = current.agents.find((x) => x.address === address);
+        return { address, name: names[address] ?? "", tool: toolOf(a ?? {}) };
+      }),
+    };
+    const node = await bin("node");
+    const reqFile = join(DATA, `meeting-req-${id}.json`);
+    await mkdir(DATA, { recursive: true });
+    await atomicWrite(reqFile, JSON.stringify(req));
+    await runHc(["run", "--bg", "--name", `office-meeting-${id}`, "--", node, join(MOD, "meeting.mjs"), reqFile]);
+  },
+  stopMeeting: async (meeting) => {
+    if (!meeting?.id || !/^[\w-]+$/.test(meeting.id)) throw Object.assign(new Error("Invalid meeting id"), { status: 400 });
+    await mkdir(DATA, { recursive: true });
+    await writeFile(join(DATA, `cancel-${meeting.id}`), "cancel\n");
+  },
   openMinutes: async (meeting) => {
     const platform = { win32: "windows", darwin: "macos" }[process.platform] ?? "linux";
     const directory = join(DATA, "meetings", meeting.id);
@@ -339,6 +460,16 @@ function serve() {
     const url = new URL(req.url, URL_BASE);
     const p = url.pathname;
     try {
+      if (p === "/api/hook" && req.method === "POST") {
+        // Local-only hook receiver for Claude Code / Codex lifecycle events (no browser Origin).
+        if (req.headers.origin) return send(res, 403, "forbidden");
+        let body;
+        try { body = JSON.parse((await readBody(req)) || "{}"); } catch { return send(res, 400, "bad JSON"); }
+        recordHookEvent(body);
+        last = null;
+        void publish();
+        return send(res, 200, JSON.stringify({ ok: true }), TYPES[".json"]);
+      }
       if (p.startsWith("/api/") && req.method === "POST") {
         const origin = req.headers.origin;
         if (origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, "forbidden");
@@ -389,7 +520,12 @@ function serve() {
       if (p === "/logic.js") return sendFile(res, join(MOD, "logic.js"));
       if (p === "/favicon.svg") return sendFile(res, join(MOD, "icon.svg"));
       if (p.startsWith("/img/")) return sendFile(res, inside(join(MOD, "img"), p.slice(5)));
-      if (p.startsWith("/herdr/icons/")) return sendFile(res, inside(join(HOME, "icons"), p.slice(13)));
+      if (p.startsWith("/herdr/icons/")) {
+        const rel = p.slice(13);
+        const herdrIcon = inside(join(HOME, "icons"), rel);
+        if (herdrIcon && existsSync(herdrIcon)) return sendFile(res, herdrIcon);
+        return sendFile(res, inside(join(MOD, "img", "icons"), rel));
+      }
       return send(res, 404, "not found");
     } catch (e) {
       return send(res, e.status ?? 500, String(e?.message ?? e));

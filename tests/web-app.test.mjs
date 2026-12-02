@@ -570,3 +570,31 @@ test('foreground name layers pack crowded indoor and courtyard groups with leade
   const css=readFileSync(new URL('../mods/office/web/index.html',import.meta.url),'utf8');
   assert.match(css,/height: 16px; line-height: 14px/); assert.match(css,/font-size: 9.5px/); assert.match(css,/\.foot-leader\s*\{/);
 });
+
+test('UX upgrades: mode badge, roster search/filter, standalone badges and capability-aware inspector', () => {
+  const b = browser({ width: 1280 });
+  b.run(`data = {
+    mode: 'hybrid',
+    agents: [
+      { address: 'h1', status: 'working', seq: 2, space: 's1', space_name: 'Core', app: 'claude', source: 'herdr', activeTool: 'Edit' },
+      { address: 'ext-cl-12345678', status: 'blocked', seq: 1, space: 's2', space_name: 'App', app: 'claude', source: 'standalone', origin: 't3code', worktree: 'feat-auth', cwd: 'C:/App' },
+    ],
+    spaces: [{ id: 's1', name: 'Core' }, { id: 's2', name: 'App' }],
+    names: {}, interns: {}, talks: [], watered: {},
+  }; render();`);
+  assert.match(b.ids.get('mode-badge').innerHTML, /Herdr \+ 外部/);
+  assert.match(b.ids.get('roster').innerHTML, /t3code/);
+  assert.match(b.ids.get('roster').innerHTML, /feat-auth/);
+  // Filter to attention only (blocked/done)
+  b.run(`rosterFilter = 'attention'; render();`);
+  assert.match(b.ids.get('roster').innerHTML, /ext-cl-12345678/);
+  assert.doesNotMatch(b.ids.get('roster').innerHTML, /data-addr="h1"/);
+  // Search filter
+  b.run(`rosterFilter = 'all'; rosterQuery = 'core'; render();`);
+  assert.match(b.ids.get('roster').innerHTML, /data-addr="h1"/);
+  assert.doesNotMatch(b.ids.get('roster').innerHTML, /ext-cl-12345678/);
+  // Capability-aware inspector for standalone agent shows open-folder and disables dispatch
+  b.run(`rosterQuery = ''; selectInspector('ext-cl-12345678');`);
+  assert.match(b.ids.get('inspector-actions').innerHTML, /開啟資料夾/);
+  assert.equal(b.ids.get('inline-send').disabled, true);
+});

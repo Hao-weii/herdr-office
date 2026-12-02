@@ -71,20 +71,26 @@
   .plate div { max-width: 100%; padding: 0 5px; border-radius: 4px; font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .char, .intern { transition: left 1.4s ease-in-out, top 1.4s ease-in-out; cursor: pointer; }
-  .label { position: absolute; top: var(--label-top, -22px); left: -60px; right: -60px; display: flex; justify-content: center; pointer-events: none; }
-  .label > div { height: 18px; padding: 0 6px; border-radius: 5px; display: flex; align-items: center; gap: 3px; font-size: 11px; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
-  .label .hover { display: none; height: auto; padding: 2px 6px; flex-direction: column; align-items: flex-start; gap: 0;
-    background: var(--popover); border: 1px solid var(--border); color: var(--foreground); }
+  .label { position: absolute; top: var(--label-top, -26px); left: -60px; right: -60px; display: flex; justify-content: center; pointer-events: none; }
+  .label > div { position: relative; height: 20px; padding: 0 7px; border-radius: 10px; display: flex; align-items: center; gap: 3px; font-size: 10.5px; white-space: nowrap; max-width: 200px; overflow: visible; }
+  .label .hover { display: none; height: auto; padding: 2px 6px; border-radius: 5px; flex-direction: column; align-items: flex-start; gap: 0;
+    background: var(--popover); border: 1px solid var(--border); color: var(--foreground); overflow: hidden; }
   .label .hover > div { max-width: 188px; overflow: hidden; text-overflow: ellipsis; }
   .label .hover small { font-size: 9.5px; color: var(--dim); }
   .char:hover .label { top: -36px; }
   .char:hover .label .hover { display: flex; }
   .char:hover .label .extra { display: none; }
-  .sign { font-weight: 600; color: var(--background); }
+  .label .extra { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28); }
+  .label .extra::after { content: ''; position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 5px solid var(--tail-color, #ffffff); }
+  .sign { font-weight: 700; color: #0e1420; }
+  .sign.st-blocked { --tail-color: var(--blocked); color: #ffffff; }
+  .sign.st-done { --tail-color: var(--done); color: #0b2414; }
   .pulse { animation: pulse 1.8s ease-in-out infinite alternate; }
-  .speaking { background: var(--accent); color: var(--accent-fg); font-weight: 600; animation: pulse 2.2s ease-in-out infinite alternate; }
-  .label .bubble { background: #fff; border: 1px solid #3a3a3c; color: #1c1c1e; border-radius: 9px; font-size: 10.5px; max-width: 190px; display: block; line-height: 16px; }
-  .label .doing { height: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px; }
+  .speaking { background: var(--accent); --tail-color: var(--accent); color: var(--accent-fg); font-weight: 600; animation: pulse 2.2s ease-in-out infinite alternate; }
+  .label .bubble { background: #fff; border: 1px solid #3a3a3c; --tail-color: #ffffff; color: #1c1c1e; border-radius: 10px; font-size: 10.5px; max-width: 190px; display: block; line-height: 18px; }
+  .label .bubble::before { content: ''; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 6px solid #3a3a3c; }
+  .label .doing { height: 18px; padding: 0 7px; border-radius: 9px; font-size: 10px; background: #fffdf7 !important; border: 1px solid #5a544a !important; color: #2b2620 !important; --tail-color: #fffdf7; }
+  .label .doing::before { content: ''; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 5px solid #5a544a; }
   .legend { position: absolute; display: flex; flex-wrap: wrap; gap: 4px; }
   .tag { height: 16px; padding: 0 6px; border-radius: 5px; border: 1px solid #00000026; color: #fff; font-size: 10px; font-weight: 600; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #front { pointer-events: none; }
@@ -252,10 +258,32 @@
   .group-heading small { min-width: 0; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
   .group-heading span { flex: none; font-size: 9px; padding: 0 4px; border-radius: 5px; color: var(--muted); background: var(--raised); }
   .group-heading em { margin-left: auto; color: var(--dim); font-size: 9px; font-style: normal; }
+  .mode-badge { flex: none; height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 5px; border-radius: 11px; border: 1px solid var(--border); background: var(--background); color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+  .mode-badge i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .mode-badge.standalone i { background: var(--accent); }
+  .mode-badge.demo i { background: var(--working); }
+  #sound-toggle.muted { color: var(--dim); opacity: 0.72; }
+  .source-tag { flex: none; padding: 1px 5px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--dim); font-size: 9px; line-height: 12px; }
+  .source-tag.ext { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); color: var(--accent); }
+  .wt-tag { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 4px; border-radius: 5px; background: color-mix(in srgb, var(--working) 14%, transparent); color: var(--working); font-size: 9px; line-height: 12px; }
+  .roster-tools { position: sticky; top: -5px; z-index: 2; display: flex; flex-direction: column; gap: 5px; padding: 4px 4px 6px; background: var(--background); border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+  .roster-search { width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--foreground); font-size: 11px; user-select: text; }
+  .roster-search:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  .roster-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .roster-filters button { border: 1px solid transparent; border-radius: 6px; padding: 2px 6px; background: var(--raised); font-size: 10px; color: var(--muted); }
+  .roster-filters button[aria-pressed="true"] { color: var(--foreground); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 16%, var(--hover)); }
+  .roster-filters .spacer { margin-left: auto; }
+  .roster-heading { position: static; }
+  .kbd-list { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; margin: 10px 0 4px; font-size: 12px; }
+  .kbd-list kbd { display: inline-block; min-width: 24px; padding: 2px 6px; text-align: center; border-radius: 5px; border: 1px solid var(--border); background: var(--raised); font: 11px/1.2 Consolas, monospace; color: var(--foreground); }
+  .meet-members { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; margin: 8px 0 12px; padding: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--background); }
+  .meet-members label { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+  .meet-rounds { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+  .meet-rounds select { border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); padding: 4px 8px; }
 </style>
 </head>
 <body>
-  <header><b>辦公室</b><div id="counts"></div><div id="meeting"></div><button id="dual-toggle" class="chip" aria-pressed="false">雙景並排</button><button id="history-button">對話</button></header>
+  <header><b>辦公室</b><span id="mode-badge" class="mode-badge" hidden><i></i><span></span></span><div id="counts"></div><div id="meeting"></div><button id="dual-toggle" class="chip" aria-pressed="false" title="雙景並排（D）">雙景並排</button><button id="sound-toggle" class="chip" aria-pressed="true" title="提示音開關（M）">🔔</button><button id="history-button" title="對話紀錄">對話</button><button id="help-button" class="chip" title="快捷鍵與說明（?）">?</button></header>
   <div id="error"></div>
   <aside id="sidebar"><div id="usage"><div class="note">讀取用量中…</div></div><div id="roster"></div></aside>
   <div id="tabs"></div>
@@ -278,6 +306,30 @@
       <div id="action-error" role="alert"></div>
       <div class="actions"><button id="action-cancel" type="button">取消</button><button id="action-submit" type="submit">送出</button></div>
     </form>
+  </dialog>
+  <dialog id="meeting-dialog" aria-labelledby="meeting-title">
+    <form id="meeting-form">
+      <h2 id="meeting-title">召開多 Agent 會議</h2>
+      <label for="meeting-topic">討論題目</label>
+      <textarea id="meeting-topic" rows="2" maxlength="500" placeholder="例如：討論登入頁重構方案與 API 介面"></textarea>
+      <div class="meet-rounds"><label for="meeting-rounds">討論輪數</label><select id="meeting-rounds"><option value="1">1 輪（平行獨立發言）</option><option value="2" selected>2 輪（平行發言 + 交叉回應）</option><option value="3">3 輪（深度討論）</option></select></div>
+      <div id="meeting-members" class="meet-members"></div>
+      <div id="meeting-error" class="danger" role="alert"></div>
+      <div class="actions"><button id="meeting-cancel" type="button">取消</button><button id="meeting-submit" type="submit" style="background:var(--accent);color:var(--accent-fg)">開始開會</button></div>
+    </form>
+  </dialog>
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="drawer-heading" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><h2 id="help-title" style="margin:0">快捷鍵與使用說明</h2><button id="help-close" type="button" aria-label="關閉說明">✕</button></div>
+    <p style="margin:0 0 10px;color:var(--muted);font-size:11.5px">支援 Herdr、Claude Code、Codex、VS Code、t3code、Orca 與 agy。沒裝 Herdr 時會自動以獨立模式監控本機 session 與 hooks。</p>
+    <div class="kbd-list">
+      <kbd>/</kbd><span>搜尋同事或專案</span>
+      <kbd>B</kbd><span>前往下一位待回覆／做完的同事</span>
+      <kbd>1–5</kbd><span>切換五種世界主題</span>
+      <kbd>D</kbd><span>寬螢幕切換「雙景並排」</span>
+      <kbd>M</kbd><span>開關待回覆／完成提示音</span>
+      <kbd>?</kbd><span>開啟或關閉此說明視窗</span>
+      <kbd>Esc</kbd><span>關閉選單或彈窗</span>
+    </div>
   </dialog>
   <dialog id="history-drawer" aria-labelledby="history-title">
     <div class="drawer-heading"><h2 id="history-title">對話紀錄 · 最近 30 筆</h2><button id="history-close" aria-label="關閉對話紀錄">✕</button></div>

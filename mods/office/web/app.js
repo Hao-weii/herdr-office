@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { ARCHETYPES, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -43,7 +43,96 @@ const seatLocations = new Map();
 let currentMenu = null, actionDialog = null, knownPrograms = null, returnFocus = null;
 let stylePending = false, linkedAddress = null;
 let rosterMode = null, rosterPending = false;
+let rosterQuery = '', rosterFilter = 'all';
 const collapsedGroups = new Set();
+
+// Subtle Web Audio chime when an agent newly needs attention (blocked) or finishes (done).
+const SOUND_STORAGE = 'office.sound.v1';
+let soundEnabled = true;
+try {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(SOUND_STORAGE) === '0') soundEnabled = false;
+} catch { /* storage unavailable */ }
+const prevStatuses = new Map();
+let audioCtx = null;
+
+function playChime(kind) {
+  if (!soundEnabled || typeof window === 'undefined') return;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) return;
+  try {
+    audioCtx ??= new Ctor();
+    if (audioCtx.state === 'suspended') void audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const notes = kind === 'blocked' ? [660, 880] : [523.25, 659.25];
+    notes.forEach((freq, i) => {
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      gain.gain.setValueAtTime(0.001, now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.06, now + i * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 0.22);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + i * 0.11); osc.stop(now + i * 0.11 + 0.24);
+    });
+  } catch { /* audio blocked or unsupported */ }
+}
+
+function checkStatusChimes(agents) {
+  if (!agents || data?.demo) return;
+  if (!prevStatuses.size) { for (const a of agents) prevStatuses.set(a.address, a.status); return; }
+  let chime = null;
+  const live = new Set();
+  for (const a of agents) {
+    live.add(a.address);
+    const old = prevStatuses.get(a.address);
+    if (old && old !== a.status) {
+      if (a.status === 'blocked') chime = 'blocked';
+      else if (a.status === 'done' && chime !== 'blocked') chime = 'done';
+    }
+    prevStatuses.set(a.address, a.status);
+  }
+  for (const k of prevStatuses.keys()) if (!live.has(k)) prevStatuses.delete(k);
+  if (chime) playChime(chime);
+}
+
+function updateSoundButton() {
+  const btn = $('sound-toggle');
+  if (!btn) return;
+  btn.textContent = soundEnabled ? '🔔' : '🔇';
+  btn.classList.toggle('muted', !soundEnabled);
+  btn.setAttribute('aria-pressed', String(soundEnabled));
+}
+updateSoundButton();
+
+const isStandalone = (a) => a?.source === 'standalone';
+const canDo = (a, cap) => {
+  if (!a) return false;
+  if (a.capabilities && cap in a.capabilities) return !!a.capabilities[cap];
+  return !isStandalone(a) || ['peek', 'rename', 'openFolder'].includes(cap);
+};
+const activeLabelOf = (a) => {
+  if (!a) return '';
+  if (a.activeTool) {
+    const t = String(a.activeTool);
+    if (/^(Edit|Write|NotebookEdit|MultiEdit)/i.test(t)) return `寫程式 · ${t}`;
+    if (/^(Read|Grep|Glob|LS|WebFetch|WebSearch)/i.test(t)) return `檢索 · ${t}`;
+    if (/^(Bash|Shell|Exec)/i.test(t)) return `執行 · ${t}`;
+    if (/^(Task|Agent|invoke_subagent)/i.test(t)) return '派子代理';
+    if (/Permission/i.test(t)) return '等待核准';
+    return t;
+  }
+  return inferActivity(a).label;
+};
+const sourceBadgeText = (a) => isStandalone(a) ? (a.origin || '獨立') : '';
+const hoverHintText = (a) => isStandalone(a) ? '點一下檢視紀錄 · 右鍵開啟資料夾' : '點一下在 Herdr 裡前往';
+const agentMenuItems = (target) => {
+  if (!isStandalone(target)) return menuItems(target);
+  return [
+    { id: 'peek', label: '查看即時紀錄' },
+    ...(target.cwd ? [{ id: 'open-folder', label: '開啟專案資料夾' }] : []),
+    { id: 'rename', label: '取名…' },
+  ];
+};
 async function setRosterMode(mode) {
   if (!['project', 'flat'].includes(mode) || rosterPending || !data) return;
   if (data.demo) { rosterMode = mode; render(); return; }
@@ -203,13 +292,15 @@ async function perform(action, body) {
   catch (e) { showError(e.message); }
 }
 
+const resolvedNames = (d = data) => assignDefaultNames(d?.agents ?? [], d?.names ?? {});
+
 function targetAgent(address, intern = false) {
   if (intern) {
     const sub = Object.values(data?.interns ?? {}).flat().find((x) => x.id === address && x.kind === "hc");
     return sub ? { address, status: sub.status, intern: true, name: sub.text || address } : null;
   }
   const a = data?.agents.find((a) => a.address === address);
-  return a ? { ...a, name: data.names?.[address] ?? "" } : null;
+  return a ? { ...a, name: resolvedNames(data)[address] ?? "", customName: data.names?.[address] ?? "" } : null;
 }
 
 async function getPrograms() {
@@ -263,7 +354,7 @@ function renderMenu() {
 async function openMenu(event, target, seat = null) {
   event.preventDefault();
   closeMenu();
-  const state = currentMenu = { target, seat, index: 0, items: seat ? [] : menuItems(target) };
+  const state = currentMenu = { target, seat, index: 0, items: seat ? [] : agentMenuItems(target) };
   const menu = $("context-menu");
   menu.hidden = false;
   menu.style.left = `${Math.max(0, Math.min(event.clientX ?? 10, window.innerWidth - 225))}px`;
@@ -289,6 +380,7 @@ function chooseMenu(index) {
   if (item.id === "startTask") return openActionDialog("startTask", state.seat);
   const target = state.target, terminal = target.address;
   if (item.id === "focus") { goTo(terminal); return focusAgent(terminal); }
+  if (item.id === "open-folder") return perform("open-folder", { terminal });
   if (["rename", "dispatch", "interrupt", "kill"].includes(item.id)) return openActionDialog(item.id, target);
   return perform(item.id, { terminal, ...(item.id === "pin" ? { pinned: !target.pinned } : {}) });
 }
@@ -303,10 +395,11 @@ function openActionDialog(kind, target) {
     : `${kind === "kill" ? "讓" : "叫"}「${target.name || task(target) || target.address}」${kind === "kill" ? "收工" : "停下來"}？`;
   $("action-title").textContent = title;
   const input = ["rename", "dispatch", "startTask"].includes(kind);
-  $("action-label").textContent = kind === "rename" ? "名稱（留空移除）" : "要交代的事";
+  $("action-label").textContent = kind === "rename" ? "名稱（留空恢復自動小名）" : "要交代的事";
   $("action-input").hidden = !input;
   $("action-label").hidden = !input;
-  $("action-input").value = kind === "rename" ? target.name ?? "" : "";
+  $("action-input").value = kind === "rename" ? (target.customName ?? "") : "";
+  $("action-input").placeholder = kind === "rename" && target.name ? `目前：${target.name}` : "";
   $("action-input").maxLength = kind === "rename" ? 20 : 3000;
   $("action-input").rows = kind === "rename" ? 1 : 4;
   $("action-hint").textContent = kind === "kill" ? "會結束終端機和它的子代理，進行中的工作會中斷。"
@@ -338,7 +431,8 @@ async function submitAction(event) {
 }
 
 function renderHistory() {
-  const label = (address) => address === "you" ? "你" : data?.names?.[address] || address || "未知";
+  const names = resolvedNames(data);
+  const label = (address) => address === "you" ? "你" : names[address] || address || "未知";
   const history = (data?.talkHistory ?? []).slice(0, 30);
   setHtml($("history-list"), history.length ? history.map((entry, i) => `<button class="history-entry" data-history="${i}"><b>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</b><span>${esc(entry.text)}</span></button>`).join("") : '<div class="empty">還沒有對話紀錄</div>');
 }
@@ -382,6 +476,7 @@ function renderUsage(u) {
 // ---------- figures ----------
 
 const sprite = (pose, pal, s) => `<img src="/img/${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
+const internSprite = (pose, pal, s) => `<img src="/img/intern-${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
 // Two frames, the second blinking in and out over the first.
 const flip = (a, b, w, h, period) => `<div class="flip" style="width:${w}px;height:${h}px;--p:${period}ms">${a}<div class="b">${b}</div></div>`;
 const bob = (inner, w, h, period, d) => `<div style="position:relative;width:${w}px;height:${h}px"><div class="bob" style="--p:${period}ms;--d:${d}px">${inner}</div></div>`;
@@ -401,7 +496,7 @@ function figure(pose, pal, s) {
 function sign(a) {
   const st = STATUS[a.status];
   if (!st?.mark) return "";
-  return `<div class="extra sign${a.status === "blocked" ? " pulse" : ""}" style="background:var(--${a.status})">${st.mark} ${st.label}</div>`;
+  return `<div class="extra sign st-${a.status}${a.status === "blocked" ? " pulse" : ""}" style="background:var(--${a.status})">${st.mark} ${st.label}</div>`;
 }
 
 function rackLight(list, lo, s) {
@@ -634,7 +729,7 @@ function renderScene(d, P) {
     if (prev && prev.key === key && prev.at !== here) walking[p.a.address] = now + WALK.duration;
     last[p.a.address] = { key, at: here };
   }
-  const names = d.names ?? {}, palettes = assignPalettes(d.agents);
+  const names = resolvedNames(d), palettes = assignPalettes(d.agents);
   const interns = d.interns ?? {};
   const npods = rows * PODS_PER_ROW;
   const podLabel = Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]));
@@ -688,8 +783,8 @@ function renderScene(d, P) {
     const pose = walking[a.address] ? "walk" : finalPose;
     const w = R(16 * s), h = R((pose === "type" ? 16 : POSE_H[pose] ?? 21) * s);
     const name = names[a.address];
-    const what = (task(a) || a.space_name) + (a.status === "working" ? ` · ${inferActivity(a).label}` : "");
-    const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div>${a.status === "tired" ? `<small>${esc(recoveryText(a, d.usage))}</small>` : ""}<small>點一下在 Herdr 裡前往</small></div>`;
+    const what = (task(a) || a.space_name) + (a.status === "working" ? ` · ${activeLabelOf(a)}` : "");
+    const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div>${a.status === "tired" ? `<small>${esc(recoveryText(a, d.usage))}</small>` : ""}<small>${esc(hoverHintText(a))}</small></div>`;
     // The agent picked in Herdr: a ring at its feet and a mark over its head (above its sign).
     const ex = extra(p);
     const q = p.meeting ? null : queueLabel(a.status, p.place, lo, s);
@@ -719,10 +814,10 @@ function renderScene(d, P) {
       const top = py + (ppose === "type" ? 16 : POSE_H[ppose] ?? 21) - 21 * k + dy;
       const pal = paletteOf(x.id);
       const fig = x.status === "blocked"
-        ? flip(sprite("waveA", pal, ks), sprite("waveB", pal, ks), w, h, 600)
+        ? flip(internSprite("waveA", pal, ks), internSprite("waveB", pal, ks), w, h, 600)
         : x.status === "done"
-          ? sprite("cheer", pal, ks)
-          : x.status === "working" ? bob(sprite("stand", pal, ks), w, h, 700, -1.5 * s) : sprite("stand", pal, ks);
+          ? internSprite("cheer", pal, ks)
+          : x.status === "working" ? bob(internSprite("stand", pal, ks), w, h, 700, -1.5 * s) : internSprite("stand", pal, ks);
       // A click goes to the parent in Herdr: Claude Code's own subagents run inside its session.
       const parent = p.a.address;
       const el = actor(ilayer, iseen, `in-${x.id}-${key}`, "intern", R((px + dx) * s - w / 2), R(top * s), w, h, fig, () => x.kind === "hc" ? perform("peek", { terminal: x.id }) : focusAgent(parent));
@@ -748,15 +843,43 @@ function renderScene(d, P) {
 
 function renderHeader(list) {
   const count = (s) => list.filter((a) => a.status === s).length;
+  const badge = $('mode-badge');
+  if (badge) {
+    const mode = data.demo ? 'demo' : data.mode ?? (list.some(isStandalone) ? 'hybrid' : 'herdr');
+    const text = mode === 'demo' ? '示範模式' : mode === 'standalone' ? '獨立模式' : mode === 'hybrid' ? 'Herdr + 外部' : 'Herdr';
+    const tip = mode === 'standalone' ? '不需 Herdr：自動偵測本機 Claude Code、Codex、VS Code、t3code、Orca 與 agy'
+      : mode === 'hybrid' ? '已連線 Herdr，同時偵測外部工具（VS Code / t3code / Orca 等）'
+      : mode === 'demo' ? '目前顯示示範辦公室' : '已連線 Herdr';
+    badge.hidden = false;
+    badge.className = `mode-badge ${mode}`;
+    badge.title = tip;
+    setHtml(badge, `<i></i><span>${text}</span>`);
+  }
   setHtml($("counts"), ["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
     `<div class="count" data-status="${s}"><div class="dot" style="background:var(--${s})"></div>${STATUS[s].label} ${count(s)}</div>`).join(""));
   const m = data.meeting;
+  const herdrCount = list.filter((a) => !isStandalone(a)).length;
+  const canStartMeeting = !data.demo && !meetingOn(m) && herdrCount >= 2;
   setHtml($("meeting"), meetingOn(m)
-    ? `<div class="chip" title="${esc(m.topic)}">會議中 · ${m.status === "summarizing" ? "整理結論" : `第 ${m.round}/${m.rounds} 輪`}</div>`
-    : m ? '<button class="chip" id="minutes-button">會議紀錄</button>' : "");
+    ? `<div class="chip" title="${esc(m.topic)}">會議中 · ${m.status === "summarizing" ? "整理結論" : `第 ${m.round}/${m.rounds} 輪`}</div><button class="chip danger" id="stop-meeting-button" title="結束會議">結束</button>`
+    : (canStartMeeting ? '<button class="chip" id="start-meeting-button">開會</button>' : '') + (m ? '<button class="chip" id="minutes-button">會議紀錄</button>' : ''));
   if ($('minutes-button')) $('minutes-button').onclick = showMinutes;
+  if ($('start-meeting-button')) $('start-meeting-button').onclick = openMeetingDialog;
+  if ($('stop-meeting-button')) $('stop-meeting-button').onclick = () => perform('stop-meeting', {});
   const waiting = count("blocked");
   document.title = waiting ? `辦公室（${waiting} 位等你回覆）` : "辦公室";
+}
+
+function openMeetingDialog() {
+  const dlg = $('meeting-dialog');
+  if (!dlg || !data) return;
+  const members = data.agents.filter((a) => !isStandalone(a));
+  const names = resolvedNames(data);
+  $('meeting-topic').value = '';
+  $('meeting-error').textContent = '';
+  setHtml($('meeting-members'), members.map((a, i) => `<label><input type="checkbox" value="${esc(a.address)}"${i < 4 ? ' checked' : ''}> <b>${esc(names[a.address] || task(a) || a.address)}</b> <span class="tool-tag">${esc(toolOf(a).replace(' Code', ''))}</span> <small style="color:var(--muted)">${esc(a.space_name || '')}</small></label>`).join(''));
+  dlg.showModal();
+  $('meeting-topic').focus();
 }
 
 function showMinutes() {
@@ -792,17 +915,25 @@ function renderNameLayers(people, { scale, maxX, maxY, lo, names, ui, usage, pal
   }).join(''));
   setHtml(hovers, people.map(({ a, place }) => {
     const width = Math.max(0,Math.min(200,maxX-6)), left = Math.max(3,Math.min(place[0]*scale-width/2,maxX-width-3));
-    return `<div class="hover-card" data-addr="${esc(a.address)}"${linkedAddress !== a.address ? ' hidden' : ''} style="left:${left}px;top:${Math.max(0,place[1]*scale-44)}px;width:${width}px;border-color:var(--${a.status})"><div>${esc(names[a.address] || task(a) || projectGroupOf(a).label)}（${ARCHETYPES[palettes[a.address]]}）</div><small>${a.status === 'working' ? esc(inferActivity(a).label) : a.status === 'tired' ? esc(recoveryText(a,usage)) : ''}</small><small>點一下在 Herdr 裡前往</small></div>`;
+    return `<div class="hover-card" data-addr="${esc(a.address)}"${linkedAddress !== a.address ? ' hidden' : ''} style="left:${left}px;top:${Math.max(0,place[1]*scale-44)}px;width:${width}px;border-color:var(--${a.status})"><div>${esc(names[a.address] || task(a) || projectGroupOf(a).label)}（${ARCHETYPES[palettes[a.address]]}）</div><small>${a.status === 'working' ? esc(activeLabelOf(a)) : a.status === 'tired' ? esc(recoveryText(a,usage)) : ''}</small><small>${esc(hoverHintText(a))}</small></div>`;
   }).join(''));
 }
 
 function renderRoster(list, P) {
   if (!list.length) {
-    return setHtml($("roster"), `<div class="empty"><div>辦公室還沒有人上班</div><div>在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來</div></div>`);
+    return setHtml($("roster"), `<div class="empty"><div>辦公室還沒有人上班</div><div>在 Claude Code、Codex、VS Code、t3code、Orca 或 Herdr 裡開啟任務，同事就會自動坐進來</div></div>`);
   }
-  const names = data.names ?? {}, palettes = assignPalettes(list);
+  const names = resolvedNames(data), palettes = assignPalettes(list);
   const interns = data.interns ?? {};
-  const sorted = [...list].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
+  const q = rosterQuery.trim().toLowerCase();
+  const filtered = list.filter((a) => {
+    if (rosterFilter === 'active' && !['working', 'blocked'].includes(a.status)) return false;
+    if (rosterFilter === 'attention' && !['blocked', 'done'].includes(a.status)) return false;
+    if (!q) return true;
+    const hay = [names[a.address], task(a), a.space_name, a.cwd, a.origin, a.worktree, toolOf(a), a.address].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  const sorted = [...filtered].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
   const locations = P.offices > 1 || Object.values(trips).some((step) => step.place);
   const row = (a) => {
     const name = names[a.address];
@@ -810,25 +941,37 @@ function renderRoster(list, P) {
     const outside = !!trips[a.address]?.place;
     const here = outside ? showCourtyard || dualOn() : (!showCourtyard || dualOn()) && officeOf[a.address] === P.floor;
     const where = locations ? `<span class="fl" style="color:var(--${here ? "foreground" : "dim"})">${outside ? "中庭" : `${officeOf[a.address] + 1}F`}</span>` : "";
-    const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
+    const srcBadge = sourceBadgeText(a);
+    const tip = [a.space_name, a.worktree ? `worktree: ${a.worktree}` : '', srcBadge ? `來源: ${srcBadge}` : '', a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
     return `<div class="agent${a.focused ? " focused" : ""}" data-addr="${esc(a.address)}" title="${esc(tip)}">`
       + `<img src="/img/head-${palettes[a.address]}.svg" style="width:18px;height:16px;flex:none" alt="">${where}`
       + `<span class="tool-tag">${esc(toolOf(a).replace(' Code', ''))}</span>`
+      + (srcBadge ? `<span class="source-tag ext">${esc(srcBadge)}</span>` : '')
+      + (a.worktree ? `<span class="wt-tag" title="Worktree：${esc(a.worktree)}">${esc(a.worktree)}</span>` : '')
       + `<div class="who">${name ? `<span class="nm">${esc(name)}</span>` : ""}`
       + `<span class="task" style="color:var(--${name ? "muted" : "foreground"})">${esc(task(a) || a.space_name)}</span>`
-      + (a.status === 'working' ? `<span class="activity">${esc(inferActivity(a).label)}</span>` : '')
+      + (a.status === 'working' ? `<span class="activity">${esc(activeLabelOf(a))}</span>` : '')
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
       + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名">✎</button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
   };
   const colors = {};
   for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
   const groups = groupRoster(sorted, colors), mode = rosterMode ?? (data.rosterGroup === 'flat' ? 'flat' : 'project');
-  const header = `<div class="roster-heading"><span>${groups.length} 組 · ${list.length} 位</span><div>${[['project','分組'],['flat','平鋪']].map(([value,label]) => `<button type="button" data-roster-mode="${value}" aria-pressed="${mode === value}"${rosterPending ? ' disabled' : ''}>${label}</button>`).join('')}</div></div>`;
-  const content = mode === 'flat' ? sorted.map(row).join('') : groups.map((g) => {
+  const activeCount = list.filter((a) => ['working', 'blocked'].includes(a.status)).length;
+  const attnCount = list.filter((a) => ['blocked', 'done'].includes(a.status)).length;
+  const tools = `<div class="roster-tools"><input id="roster-search" class="roster-search" type="search" value="${esc(rosterQuery)}" placeholder="搜尋同事、專案或工具…（按 /）" aria-label="搜尋同事"><div class="roster-filters">${[['all', `全部 ${list.length}`], ['active', `運作中 ${activeCount}`], ['attention', `待處理 ${attnCount}`]].map(([v, l]) => `<button type="button" data-roster-filter="${v}" aria-pressed="${rosterFilter === v}">${l}</button>`).join('')}<span class="spacer"></span>${[['project','分組'],['flat','平鋪']].map(([value,label]) => `<button type="button" data-roster-mode="${value}" aria-pressed="${mode === value}"${rosterPending ? ' disabled' : ''}>${label}</button>`).join('')}</div></div>`;
+  const header = `<div class="roster-heading"><span>${groups.length} 組 · ${sorted.length}${sorted.length !== list.length ? ` / ${list.length}` : ''} 位</span></div>`;
+  const content = !sorted.length ? '<div class="empty">沒有符合篩選條件的同事</div>' : mode === 'flat' ? sorted.map(row).join('') : groups.map((g) => {
     const collapsed = collapsedGroups.has(g.key);
     return `<section class="roster-group"><button type="button" class="group-heading" data-roster-key="${esc(g.key)}" aria-expanded="${!collapsed}" title="${esc(g.label)}"><i style="background:${g.color ?? RUGS[0]}"></i><b>${esc(g.label)}</b>${g.spaceName && g.spaceName !== g.label ? `<small>· ${esc(g.spaceName)}</small>` : ''}<span>${g.agents.length}</span><em>${collapsed ? '▸' : '▾'}</em></button>${collapsed ? '' : g.agents.map(row).join('')}</section>`;
   }).join('');
-  setHtml($('roster'), header + content);
+  const wasFocused = typeof document !== 'undefined' && document.activeElement?.id === 'roster-search';
+  const selStart = wasFocused ? document.activeElement.selectionStart : null;
+  setHtml($('roster'), tools + header + content);
+  if (wasFocused && $('roster-search')) {
+    $('roster-search').focus();
+    if (selStart != null && $('roster-search').setSelectionRange) $('roster-search').setSelectionRange(selStart, selStart);
+  }
 }
 
 // ---------- errands (as main.js's errandTick) ----------
@@ -908,7 +1051,7 @@ function renderCourtyard(d, secondary = false) {
     else if (prev.at !== here) walking[a.address] = Date.now() + WALK.duration;
     last[a.address] = { key, at: here };
     const pose = walking[a.address] ? "walk" : finalPose;
-    const name = d.names?.[a.address], what = task(a) || projectGroupOf(a).label;
+    const name = resolvedNames(d)[a.address], what = task(a) || projectGroupOf(a).label;
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div><small>點一下在 Herdr 裡前往</small></div>`;
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick">▼</div>` : "";
     const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(POSE_H[pose] ?? 21),
@@ -918,8 +1061,10 @@ function renderCourtyard(d, secondary = false) {
     const subs = d.interns?.[a.address] ?? [];
     subs.slice(0, 4).forEach((sub, i) => {
       const [dx, dy] = [[-19, 0], [19, 0], [-28, 6], [28, 6]][i], ks = s * 0.72;
-      const pose = sub.status === "blocked" ? "wave" : sub.status === "done" ? "cheer" : "stand";
-      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + (POSE_H[finalPose] ?? 21) - 21 * 0.72 + dy), R(16 * ks), R(21 * ks), figure(pose, paletteOf(sub.id), ks), () => sub.kind === "hc" ? perform("peek", { terminal: sub.id }) : focusAgent(a.address));
+      const w = R(16 * ks), h = R(21 * ks), pal = paletteOf(sub.id);
+      const fig = sub.status === "blocked" ? flip(internSprite("waveA", pal, ks), internSprite("waveB", pal, ks), w, h, 600)
+        : sub.status === "done" ? internSprite("cheer", pal, ks) : internSprite("stand", pal, ks);
+      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + (POSE_H[finalPose] ?? 21) - 21 * 0.72 + dy), w, h, fig, () => sub.kind === "hc" ? perform("peek", { terminal: sub.id }) : focusAgent(a.address));
       el.dataset.addr = sub.kind === "hc" ? sub.id : a.address;
       el.dataset.intern = sub.kind === "hc" ? "true" : "";
       el.title = `子代理（${sub.type}）：${sub.text}\n點一下前往主代理`;
@@ -928,14 +1073,14 @@ function renderCourtyard(d, secondary = false) {
   }
   prune(layer, present);
   prune(ilayer, iseen);
-  renderNameLayers(d.agents.flatMap((a) => trips[a.address]?.place ? [{ a, place:trips[a.address].place }] : []), { scale:s, maxX:COURT_W*s, maxY:COURT_H*s, names:d.names ?? {}, ui, usage:d.usage, palettes, feet:get('court-feet'), hovers:get('court-hovers') });
+  renderNameLayers(d.agents.flatMap((a) => trips[a.address]?.place ? [{ a, place:trips[a.address].place }] : []), { scale:s, maxX:COURT_W*s, maxY:COURT_H*s, names:resolvedNames(d), ui, usage:d.usage, palettes, feet:get('court-feet'), hovers:get('court-hovers') });
 }
 
 // ---------- loop ----------
 
 function inspectorTarget(address = inspectorAddress) {
   const agent = data?.agents.find((a) => a.address === address);
-  if (agent) return { ...agent, name: data.names?.[address] ?? '' };
+  if (agent) return { ...agent, name: resolvedNames(data)[address] ?? '', customName: data.names?.[address] ?? '' };
   const child = Object.values(data?.interns ?? {}).flat().find((a) => a.kind === 'hc' && a.id === address);
   return child ? { ...child, address: child.id, name: child.text || child.id, intern: true } : null;
 }
@@ -958,7 +1103,8 @@ async function refreshPeek(force = false) {
     const value = await response.json();
     if (version !== peekVersion || !canPeek() || inspectorAddress !== address) return;
     $('terminal-peek').textContent = value.lines.join('\n');
-    $('peek-status').textContent = data.demo ? '示範終端機 · 每 2.5 秒更新' : '即時終端機 · 每 2.5 秒更新';
+    const cur = inspectorTarget();
+    $('peek-status').textContent = data.demo ? '示範終端機 · 每 2.5 秒更新' : isStandalone(cur) ? '即時對話紀錄 · 每 2.5 秒更新' : '即時終端機 · 每 2.5 秒更新';
   } catch (e) {
     if (version === peekVersion && canPeek()) $('peek-status').textContent = `無法讀取：${e.message}`;
   } finally { if (version === peekVersion) peekBusy = false; }
@@ -971,12 +1117,21 @@ function renderInspector() {
   $('inspector-live').hidden = inspectorTab !== 'live';
   $('inspector-timeline').hidden = inspectorTab !== 'history';
   for (const button of $('inspector-tabs').querySelectorAll('[data-inspector-tab]')) button.setAttribute('aria-pressed', String(button.dataset.inspectorTab === inspectorTab));
-  const label = (id) => id === 'you' ? '你' : data.names?.[id] ?? id ?? '未知';
+  const names = resolvedNames(data);
+  const label = (id) => id === 'you' ? '你' : names[id] ?? id ?? '未知';
   setHtml($('inspector-timeline'), (data.talkHistory ?? []).map((entry, i) => `<button type="button" data-inspect-history="${i}"><small>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</small><span>${esc(entry.text)}</span></button>`).join('') || '<div class="empty">尚無對話紀錄</div>');
-  setHtml($('inspector-person'), agent ? `<img src="/img/head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span><small>${esc(agent.intern ? '子代理' : projectGroupOf(agent).label)} · ${esc(STATUS[agent.status]?.label ?? agent.status)}</small>` : '<small>目前沒有同事</small>');
-  setHtml($('inspector-actions'), agent ? [['focus','前往'],['rename','改名'],['pin',agent.pinned ? '取消釘選' : '釘選'],['interrupt','喊停'],['kill','收工']].map(([action,text]) => `<button type="button" data-inspector-action="${action}">${text}</button>`).join('') : '');
-  const disabled = !agent || data.demo || ['blocked', 'tired'].includes(agent.status);
-  $('inline-send').disabled = inlineBusy || disabled; $('inline-input').disabled = inlineBusy || disabled;
+  const srcTag = agent && sourceBadgeText(agent) ? `<span class="source-tag ext">${esc(sourceBadgeText(agent))}</span>` : '';
+  const wtTag = agent?.worktree ? `<span class="wt-tag">${esc(agent.worktree)}</span>` : '';
+  setHtml($('inspector-person'), agent ? `<img src="/img/head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span>${srcTag}${wtTag}<small>${esc(agent.intern ? '子代理' : projectGroupOf(agent).label)} · ${esc(STATUS[agent.status]?.label ?? agent.status)}${agent.status === 'working' && agent.activeTool ? ` · ${esc(activeLabelOf(agent))}` : ''}</small>` : '<small>目前沒有同事</small>');
+  const actions = !agent ? [] : isStandalone(agent)
+    ? [...(agent.cwd ? [['open-folder', '開啟資料夾']] : []), ['rename', '改名']]
+    : [['focus','前往'],['rename','改名'],['pin',agent.pinned ? '取消釘選' : '釘選'],['interrupt','喊停'],['kill','收工']];
+  setHtml($('inspector-actions'), actions.map(([action,text]) => `<button type="button" data-inspector-action="${action}">${text}</button>`).join(''));
+  const canDispatch = !!agent && !data.demo && canDo(agent, 'dispatch') && !['blocked', 'tired'].includes(agent.status);
+  $('inline-send').disabled = inlineBusy || !canDispatch; $('inline-input').disabled = inlineBusy || !canDispatch;
+  $('inline-input').placeholder = agent && !canDo(agent, 'dispatch')
+    ? '此同事由外部工具啟動，目前支援即時檢視紀錄、改名與開啟資料夾'
+    : 'Enter 送出 · Shift+Enter 換行';
   if ($('inline-input').dataset.terminal !== inspectorAddress) {
     $('inline-input').dataset.terminal = inspectorAddress; $('inline-input').value = ''; $('inline-status').textContent = '';
   }
@@ -1009,6 +1164,7 @@ $('inspector-actions').addEventListener('click', (event) => {
   const action = event.target.closest('[data-inspector-action]')?.dataset.inspectorAction, agent = inspectorTarget();
   if (!agent) return;
   if (action === 'focus') return focusAgent(agent.address);
+  if (action === 'open-folder') return perform('open-folder', { terminal: agent.address });
   if (action === 'pin') return perform('pin', { terminal: agent.address, pinned: !agent.pinned });
   if (['rename','interrupt','kill'].includes(action)) openActionDialog(action, agent);
 });
@@ -1025,6 +1181,7 @@ window.addEventListener('resize', () => { if (data) render(); });
 
 function render() {
   if (!data) return;
+  checkStatusChimes(data.agents);
   if (!data.demo) rosterMode = null;
   // The preview's "floor=2" shows that office once, when the line changes.
   if (data.demoFloor !== demoFloor) { demoFloor = data.demoFloor; if (demoFloor) floor = demoFloor - 1; }
@@ -1059,24 +1216,31 @@ function showError(text) {
 async function poll() {
   try {
     const r = await fetch("/api/state", { cache: "no-store" });
-    if (!r.ok) throw new Error(`讀不到 Herdr 的狀態（${(await r.text()).slice(0, 120)}）。Herdr 有開著嗎？`);
+    if (!r.ok) throw new Error(`讀不到辦公室狀態（${(await r.text()).slice(0, 120)}）`);
     data = await r.json();
     showError(null);
     render();
   } catch (e) {
-    showError(e instanceof TypeError ? "辦公室伺服器停了。請從 Herdr 辦公室的齒輪選單再開一次桌面視窗。" : e.message);
+    showError(e instanceof TypeError ? "辦公室伺服器停了。請重新執行啟動指令或從 Herdr 開啟桌面視窗。" : e.message);
   }
 }
 
 async function focusAgent(terminal) {
   if (isWide() && terminal) selectInspector(terminal);
   if (!terminal || data?.demo) return;
+  const target = targetAgent(terminal);
+  if (target && !canDo(target, 'focus')) return;
   try {
     await post("focus", { terminal });
   } catch (e) { showError(e.message); }
 }
 
+$("roster").addEventListener("input", (e) => {
+  if (e.target?.id === "roster-search") { rosterQuery = e.target.value ?? ""; render(); }
+});
 $("roster").addEventListener("click", (e) => {
+  const filter = e.target.closest('[data-roster-filter]');
+  if (filter) { rosterFilter = filter.dataset.rosterFilter; render(); return; }
   const mode = e.target.closest('[data-roster-mode]');
   if (mode) return setRosterMode(mode.dataset.rosterMode);
   const group = e.target.closest('[data-roster-key]');
@@ -1144,6 +1308,56 @@ $("action-cancel").addEventListener("click", () => $("action-dialog").close());
 $("action-dialog").addEventListener("close", () => { actionDialog = null; if (returnFocus?.isConnected) returnFocus.focus(); });
 $("history-button").addEventListener("click", () => { renderHistory(); $("history-drawer").showModal(); });
 $("history-close").addEventListener("click", () => $("history-drawer").close());
+$("sound-toggle")?.addEventListener("click", () => {
+  soundEnabled = !soundEnabled;
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(SOUND_STORAGE, soundEnabled ? '1' : '0'); } catch { /* optional */ }
+  updateSoundButton();
+  if (soundEnabled) playChime('done');
+});
+$("help-button")?.addEventListener("click", () => {
+  const dlg = $("help-dialog");
+  if (dlg) dlg.open ? dlg.close() : dlg.showModal();
+});
+$("help-close")?.addEventListener("click", () => $("help-dialog")?.close());
+$("meeting-cancel")?.addEventListener("click", () => $("meeting-dialog")?.close());
+$("meeting-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const topic = $("meeting-topic")?.value?.trim();
+  const rounds = Number($("meeting-rounds")?.value ?? 2);
+  const members = [...($("meeting-members")?.querySelectorAll?.('input:checked') ?? [])].map((el) => el.value);
+  if (!topic) { $("meeting-error").textContent = "請先輸入討論題目"; return; }
+  if (members.length < 2) { $("meeting-error").textContent = "請至少選擇 2 位同事參與會議"; return; }
+  $("meeting-submit").disabled = true;
+  $("meeting-error").textContent = "";
+  try {
+    await post("start-meeting", { topic, rounds, participants: members });
+    $("meeting-dialog").close();
+    showError(null);
+  } catch (e) { $("meeting-error").textContent = e.message; }
+  finally { $("meeting-submit").disabled = false; }
+});
+document.addEventListener("keydown", (event) => {
+  const tag = event.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.metaKey || event.altKey) return;
+  if ($("action-dialog")?.open || $("meeting-dialog")?.open) return;
+  if (event.key === '/') {
+    const input = $("roster-search");
+    if (input) { event.preventDefault(); input.focus(); }
+  } else if (event.key === 'm' || event.key === 'M') {
+    $("sound-toggle")?.click();
+  } else if (event.key === 'd' || event.key === 'D') {
+    if (isWide()) { dualScene = !dualScene; render(); }
+  } else if (event.key === 'b' || event.key === 'B') {
+    const next = data && nextInQueue(data.agents);
+    if (next) { goTo(next.address); focusAgent(next.address); }
+  } else if (event.key === '?') {
+    const dlg = $("help-dialog");
+    if (dlg) dlg.open ? dlg.close() : dlg.showModal();
+  } else if (/^[1-5]$/.test(event.key)) {
+    const style = STYLES[Number(event.key) - 1];
+    if (style) void setStyle(style.id);
+  }
+});
 $("history-list").addEventListener("click", (event) => {
   const row = event.target.closest("[data-history]");
   if (!row) return;

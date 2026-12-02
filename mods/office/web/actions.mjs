@@ -15,7 +15,7 @@ export async function dispatchText(terminal, text, hc, pause = (ms) => new Promi
   if (["idle", "done"].includes(state) && (after.turn ?? 0) <= (before.turn ?? 0)) await hc(["keys", terminal, "enter"]);
 }
 
-export function createOfficeActions({ hc, herdr, readState, knownAgents, updateShared, writeTalk, invalidate, pause, openMinutes }) {
+export function createOfficeActions({ hc, herdr, readState, knownAgents, updateShared, writeTalk, invalidate, pause, openMinutes, openFolder, startMeeting, stopMeeting }) {
   return async (action, body) => {
     if (!body || typeof body !== "object" || Array.isArray(body)) fail("bad body");
     if (action === 'set-roster-group') {
@@ -29,6 +29,31 @@ export function createOfficeActions({ hc, herdr, readState, knownAgents, updateS
       await updateShared((shared) => { shared['office.style'] = body.style; });
       invalidate();
       return { ok: true, style: body.style };
+    }
+    if (action === "start-meeting") {
+      if (!startMeeting) fail("目前模式不支援召開會議", 501);
+      const state = await readState();
+      if (state.demo) fail("預覽模式不會操作真的 Agent", 409);
+      const topic = typeof body.topic === "string" ? body.topic.trim() : "";
+      const rounds = Number(body.rounds ?? 2);
+      const participants = Array.isArray(body.participants) ? [...new Set(body.participants)] : [];
+      if (!topic || topic.length > 500) fail("請輸入討論題目");
+      if (!Number.isInteger(rounds) || rounds < 1 || rounds > 3) fail("輪數必須是 1 到 3");
+      if (participants.length < 2 || participants.length > 6 || participants.some((a) => !addressOK(a))) fail("請選擇 2 到 6 位參與同事");
+      const valid = new Set(state.agents.filter((a) => a.source !== "standalone").map((a) => a.address));
+      if (participants.some((a) => !valid.has(a))) fail("僅支援 Herdr 裡的同事參與會議", 400);
+      await startMeeting({ topic, rounds, participants, state });
+      invalidate();
+      return { ok: true };
+    }
+    if (action === "stop-meeting") {
+      if (!stopMeeting) fail("目前模式不支援結束會議", 501);
+      const state = await readState();
+      if (state.demo) fail("預覽模式不會操作真的 Agent", 409);
+      if (!state.meeting) fail("目前沒有進行中的會議", 404);
+      await stopMeeting(state.meeting);
+      invalidate();
+      return { ok: true };
     }
     if (action === "open-minutes" || action === "dispatch-minutes") {
       const state = await readState(), m = state.meeting;
@@ -52,7 +77,7 @@ export function createOfficeActions({ hc, herdr, readState, knownAgents, updateS
       }
       return { ok: failed.length === 0, sent, failed };
     }
-    if (!["focus", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent"].includes(action)) fail("not found", 404);
+    if (!["focus", "dispatch", "rename", "pin", "peek", "interrupt", "kill", "start-agent", "open-folder"].includes(action)) fail("not found", 404);
     const terminal = body.terminal;
     if (action !== "start-agent" && !addressOK(terminal)) fail("bad terminal");
     if (action === "dispatch" && (typeof body.text !== "string" || !body.text.trim() || body.text.length > 3000)) fail("bad text");
@@ -65,14 +90,29 @@ export function createOfficeActions({ hc, herdr, readState, knownAgents, updateS
       || (body.task !== undefined && (typeof body.task !== "string" || body.task.length > 3000)))) fail("bad start parameters");
     const state = await readState();
     if (state.demo) fail("預覽模式不會操作真的 Agent", 409);
+    const agentObj = action !== "start-agent" ? state.agents.find((a) => a.address === terminal) : null;
     if (action !== "start-agent") {
       const targets = [...state.agents.map((a) => a.address), ...Object.values(state.interns ?? {}).flat().filter((x) => x.kind === "hc").map((x) => x.id)];
       if (!targets.includes(terminal)) fail("找不到這個 Agent", 404);
     }
-    if (action === "dispatch") {
+    if (action === "open-folder") {
+      if (!openFolder) fail("不支援開啟資料夾", 501);
+      if (!agentObj?.cwd) fail("這個 Agent 沒有工作資料夾", 404);
+      await openFolder(agentObj.cwd);
+    } else if (action === "dispatch") {
+      if (agentObj?.source === "standalone") fail("此同事由外部工具啟動，無法直接派工", 400);
       await dispatchText(terminal, body.text.trim(), hc, pause);
       await writeTalk({ at: Date.now(), from: "you", to: terminal, text: body.text.trim().slice(0, 120) });
-    } else if (action === "rename") await hc(["label", terminal, `office.name=${body.name.trim()}`]);
+    } else if (action === "rename") {
+      const trimmed = body.name.trim();
+      if (agentObj?.source === "standalone") {
+        await updateShared((shared) => {
+          const map = { ...(shared["office.names"] ?? {}) };
+          if (trimmed) map[terminal] = trimmed; else delete map[terminal];
+          shared["office.names"] = map;
+        });
+      } else await hc(["label", terminal, `office.name=${trimmed}`]);
+    }
     else if (action === "interrupt") await hc(["interrupt", terminal]);
     else if (action === "focus" || action === "peek" || action === "pin" || action === "kill") {
       const verb = { focus: "agent.focus", peek: "terminal.peek", pin: "terminal.pin", kill: "terminal.kill" }[action];

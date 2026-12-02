@@ -2,14 +2,17 @@
 // Original art, drawn here in code; five worlds, outlined shapes.
 // Run from ~/.config/herdr-app:  node mods/office/art/generate.mjs
 
-import { writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARCHETYPES, POSE_H, RACK } from "../logic.js";
+import { ARCHETYPES, INTERN_ARCHETYPES, POSE_H, RACK } from "../logic.js";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "img");
-rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+for (const entry of readdirSync(OUT)) {
+  if (entry === "icons") continue;
+  rmSync(join(OUT, entry), { recursive: true, force: true });
+}
 
 // ---------- palettes ----------
 // One room, five worlds. BASE is "modern": glass walls, pale concrete, light oak, white furniture.
@@ -977,17 +980,194 @@ function creaturePose(index,pose){
  return g.grid();
 }
 
+// ---------- Soft-Block Meeple characters (primary agents) ----------
+// Rounded soft-vinyl block meeples: clean silhouette, cute blush dots, cozy scarf/collar,
+// and 12 unmistakable headgear silhouettes readable from both front and back views.
+const MEEPLE_PALETTES = [
+  // 0: 耳機積木偶 (coral vinyl + cyan headphones)
+  { F: '#fff4e6', L: '#ffffff', B: '#e8785a', D: '#c4583d', S: '#f7d688', A: '#49c5d6', Q: '#8ef0fa', R: '#f6a2a8', K: '#202836', P: '#475062' },
+  // 1: 毛球帽偶 (mustard knit + navy beanie + cream pom)
+  { F: '#fff5e8', L: '#ffffff', B: '#e4b34b', D: '#bc8d2d', S: '#f2f4f8', A: '#3a5784', Q: '#ffffff', R: '#f59fa6', K: '#202836', P: '#4a453f' },
+  // 2: 貓耳積木偶 (lavender vinyl + cat ears + pink inner)
+  { F: '#faf2ff', L: '#ffffff', B: '#9478d6', D: '#7055b0', S: '#ffd1dc', A: '#6f54ad', Q: '#ff9ec2', R: '#f59cb8', K: '#202836', P: '#463d5c' },
+  // 3: 鴨舌帽偶 (mint vinyl + crimson backwards cap)
+  { F: '#fff4e6', L: '#ffffff', B: '#67bd99', D: '#469776', S: '#f6e7c1', A: '#d9534f', Q: '#f28b82', R: '#f5a0a6', K: '#202836', P: '#3c524b' },
+  // 4: 嫩芽積木偶 (caramel vinyl + fresh orchard sprout)
+  { F: '#fff4e6', L: '#ffffff', B: '#c9885b', D: '#a3643c', S: '#e8e2c5', A: '#5fb85a', Q: '#9ae283', R: '#f59da0', K: '#202836', P: '#594233' },
+  // 5: 貝雷帽偶 (cream vinyl + burgundy artist beret)
+  { F: '#fff6ec', L: '#ffffff', B: '#dcd4c6', D: '#b8ae9c', S: '#a63f52', A: '#963448', Q: '#c45b6e', R: '#f59ea5', K: '#202836', P: '#4a3d3c' },
+  // 6: 兜帽駭客偶 (deep navy hoodie + cyan collar)
+  { F: '#eef4fb', L: '#ffffff', B: '#3b5785', D: '#273c61', S: '#66d6e8', A: '#354f7a', Q: '#5373a8', R: '#eb9eb3', K: '#1a2436', P: '#29344a' },
+  // 7: 護目鏡偶 (sky workwear + amber goggles)
+  { F: '#fff4e6', L: '#ffffff', B: '#669fd8', D: '#467bb0', S: '#f2d085', A: '#e88b3a', Q: '#ffdf8c', R: '#f59fa6', K: '#202836', P: '#3d4c5c' },
+  // 8: 小皇冠偶 (indigo vinyl + warm gold crown)
+  { F: '#fff5ea', L: '#ffffff', B: '#5768b8', D: '#3d4b94', S: '#f2d98d', A: '#f2c144', Q: '#fff0a8', R: '#f5a0a8', K: '#202836', P: '#383d5e' },
+  // 9: 蝴蝶結偶 (peach vinyl + sunny yellow bow)
+  { F: '#fff4ec', L: '#ffffff', B: '#eb8ca5', D: '#c76883', S: '#fff0b3', A: '#f7ca48', Q: '#ffeb94', R: '#f27c92', K: '#202836', P: '#593d47' },
+  // 10: 光環積木偶 (silver vinyl + ice-blue halo)
+  { F: '#f4f8fc', L: '#ffffff', B: '#8d9cb0', D: '#6a798f', S: '#c2e8f7', A: '#6cd8f5', Q: '#c9f6ff', R: '#efb0be', K: '#202836', P: '#424b59' },
+  // 11: 雙丸子偶 (teal vinyl + cocoa twin buns)
+  { F: '#fff4e8', L: '#ffffff', B: '#4ea3a8', D: '#347f84', S: '#f7cfa0', A: '#734b3b', Q: '#9e6d58', R: '#f59fa5', K: '#202836', P: '#374d4f' },
+];
+
+function meepleHead(index, back, pose = 'stand') {
+  const g = pixels(12, 11);
+  const slump = pose.startsWith('slump');
+  const cheer = pose === 'cheer';
+  // Base soft-vinyl rounded block head: x=2..9, y=3..9 (leaves y=0..2 and x=0..1,10..11 for headgear)
+  g.rect(3, 3, 6, 7, 'F').rect(2, 4, 8, 5, 'F');
+  // Soft top specular highlight
+  g.rect(4, 3, 4, 1, 'L');
+  if (back) {
+    // Back of head tinted with body/hair accent so back view looks solid & cozy
+    g.rect(3, 3, 6, 7, 'B').rect(2, 4, 8, 5, 'B');
+    g.rect(4, 3, 4, 1, 'L');
+  } else {
+    // Minimalist expressive eyes + soft blush dots (no nose, no mouth)
+    if (slump) {
+      g.rect(3, 6, 2, 1, 'K').rect(7, 6, 2, 1, 'K');
+    } else if (cheer) {
+      g.rect(3, 6, 2, 1, 'K').rect(7, 6, 2, 1, 'K');
+      g.rect(3, 7, 1, 1, 'R').rect(8, 7, 1, 1, 'R');
+    } else {
+      g.rect(4, 5, 1, 2, 'K').rect(7, 5, 1, 2, 'K');
+      g.rect(3, 7, 1, 1, 'R').rect(8, 7, 1, 1, 'R');
+    }
+  }
+  // 12 distinct silhouettes readable from front, back, head, and seated typing views
+  if (index === 0) {
+    // 大耳罩耳機 (headband + protruding side earcups)
+    g.rect(3, 2, 6, 1, 'A').rect(1, 4, 1, 4, 'A').rect(10, 4, 1, 4, 'A').rect(1, 5, 1, 2, 'Q').rect(10, 5, 1, 2, 'Q');
+  } else if (index === 1) {
+    // 毛球帽 (beanie + top pom-pom)
+    g.rect(5, 1, 2, 1, 'Q').rect(3, 2, 6, 2, 'A').rect(2, 3, 8, 1, 'A').rect(3, 4, 6, 1, 'Q');
+  } else if (index === 2) {
+    // 貓耳 (pointed twin ears)
+    g.rect(2, 1, 2, 2, 'A').rect(8, 1, 2, 2, 'A').rect(3, 2, 1, 1, 'Q').rect(8, 2, 1, 1, 'Q');
+  } else if (index === 3) {
+    // 反戴鴨舌帽 (cap + protruding right brim)
+    g.rect(3, 2, 6, 2, 'A').rect(2, 3, 8, 1, 'A').rect(10, 3, 2, 2, 'Q');
+  } else if (index === 4) {
+    // 頭頂嫩芽 (stem + twin leaves)
+    g.rect(5, 2, 2, 1, 'A').rect(3, 1, 2, 1, 'Q').rect(7, 1, 2, 1, 'A');
+  } else if (index === 5) {
+    // 歪戴貝雷帽 (tilted left artist beret)
+    g.rect(3, 1, 2, 1, 'A').rect(1, 2, 8, 2, 'A').rect(2, 2, 5, 1, 'Q');
+  } else if (index === 6) {
+    // 兜帽駭客 (wide cozy hood framing the whole head)
+    g.rect(4, 1, 4, 1, 'Q').rect(2, 2, 8, 2, 'A').rect(1, 3, 1, 6, 'A').rect(10, 3, 1, 6, 'A');
+    if (back) g.rect(2, 3, 8, 6, 'A').rect(4, 2, 4, 1, 'Q');
+  } else if (index === 7) {
+    // 額頭護目鏡 (wide strap + twin lenses + tiny tuft)
+    g.rect(6, 2, 1, 1, 'B').rect(1, 3, 10, 2, 'A');
+    if (!back) g.rect(3, 3, 2, 2, 'Q').rect(7, 3, 2, 2, 'Q');
+  } else if (index === 8) {
+    // 三齒小皇冠 (three-pronged gold crown)
+    g.rect(3, 1, 1, 2, 'A').rect(5, 1, 2, 2, 'Q').rect(8, 1, 1, 2, 'A').rect(3, 2, 6, 1, 'A');
+  } else if (index === 9) {
+    // 歪戴大蝴蝶結 (asymmetric right ribbon bow)
+    g.rect(6, 1, 2, 2, 'A').rect(9, 1, 2, 2, 'A').rect(8, 2, 1, 1, 'Q');
+  } else if (index === 10) {
+    // 懸浮光環 (floating halo with air gap)
+    g.rect(3, 1, 6, 1, 'A').rect(4, 1, 4, 1, 'Q');
+  } else if (index === 11) {
+    // 雙丸子 (plump twin buns on top corners)
+    g.rect(1, 1, 3, 3, 'A').rect(8, 1, 3, 3, 'A').rect(2, 1, 1, 1, 'Q').rect(9, 1, 1, 1, 'Q');
+  }
+  return g.grid();
+}
+
+function meeplePose(index, pose) {
+  if (pose === 'head') return meepleHead(index, false, 'stand');
+  const height = POSE_H[pose] ?? 21;
+  const g = pixels(16, height);
+  const back = ['back', 'standBack', 'typeA', 'typeB', 'slumpBack'].includes(pose);
+  const slump = pose.startsWith('slump');
+  const seated = ['back', 'typeA', 'typeB', 'typeFront'].includes(pose);
+  const sofa = pose === 'sofa';
+  const wave = pose === 'waveA' || pose === 'waveB' || pose === 'cheer';
+  const cheer = pose === 'cheer';
+
+  if (slump) {
+    // Exhausted slump over desk: head rests low on folded arms
+    g.rect(3, 10, 10, 4, 'B').rect(4, 10, 8, 1, 'S').rect(2, 12, 12, 2, 'D');
+    g.paste(meepleHead(index, back, pose), 2, 2);
+    return g.grid();
+  }
+
+  // Soft-block meeple torso + cozy scarf/collar
+  const bodyTop = 10;
+  const bodyBottom = seated ? 15 : sofa ? 16 : 17;
+  g.rect(4, bodyTop, 8, bodyBottom - bodyTop, 'B');
+  g.rect(3, bodyTop + 1, 10, Math.max(1, bodyBottom - bodyTop - 1), 'B');
+  // Bottom shading on tunic/sweater
+  g.rect(4, bodyBottom - 1, 8, 1, 'D');
+  // Scarf / collar accent across neckline
+  g.rect(4, bodyTop, 8, 2, 'S');
+  if (!back && bodyBottom - bodyTop >= 4) g.rect(9, bodyTop + 2, 2, 1, 'S');
+
+  // Arms
+  if (wave) {
+    const rx = pose === 'waveB' ? 13 : 12;
+    const ry = pose === 'waveB' ? 7 : 8;
+    g.rect(rx, ry, 2, 4, 'B').rect(rx, ry, 2, 1, 'F');
+    if (cheer) {
+      g.rect(2, 7, 2, 4, 'B').rect(2, 7, 2, 1, 'F');
+    } else {
+      g.rect(2, bodyTop + 2, 1, 3, 'B');
+    }
+  } else if (pose === 'typeA') {
+    g.rect(2, 12, 2, 2, 'F').rect(12, 13, 2, 2, 'D');
+  } else if (pose === 'typeB') {
+    g.rect(2, 13, 2, 2, 'D').rect(12, 12, 2, 2, 'F');
+  } else if (pose === 'walkA') {
+    g.rect(2, 11, 1, 3, 'B').rect(13, 12, 1, 3, 'D');
+  } else if (pose === 'walkB') {
+    g.rect(2, 12, 1, 3, 'D').rect(13, 11, 1, 3, 'B');
+  } else {
+    g.rect(2, bodyTop + 2, 1, 3, 'D').rect(13, bodyTop + 2, 1, 3, 'D');
+  }
+
+  // Feet / shoes (hidden when seated at desk)
+  if (!seated) {
+    const fy = sofa ? 16 : 17;
+    if (pose === 'walkA') {
+      g.rect(4, fy, 3, 3, 'P').rect(9, fy - 1, 3, 3, 'P');
+    } else if (pose === 'walkB') {
+      g.rect(4, fy - 1, 3, 3, 'P').rect(9, fy, 3, 3, 'P');
+    } else if (sofa) {
+      g.rect(4, fy, 3, 2, 'P').rect(9, fy, 3, 2, 'P');
+    } else {
+      g.rect(4, fy, 3, 3, 'P').rect(9, fy, 3, 3, 'P');
+    }
+  }
+
+  // Head pasted on top (y=0..10), keeping top 7 rows identical between standBack and typeA
+  g.paste(meepleHead(index, back, pose), 2, 0);
+  return g.grid();
+}
+
 function characters() {
   const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
+  const internPoses=['stand','waveA','waveB','cheer'];
   let n=0;
-  if(PALETTES.length!==ARCHETYPES.length)throw new Error('archetype palette mismatch');
-  PALETTES.forEach((pal,index)=>poses.forEach((pose)=>{
-    const grid=creaturePose(index,pose), width=pose==='head'?12:16, height=pose==='head'?11:POSE_H[pose];
+  if(MEEPLE_PALETTES.length!==ARCHETYPES.length)throw new Error('archetype palette mismatch');
+  if(PALETTES.length!==INTERN_ARCHETYPES.length)throw new Error('intern archetype palette mismatch');
+  MEEPLE_PALETTES.forEach((pal,index)=>poses.forEach((pose)=>{
+    const grid=meeplePose(index,pose), width=pose==='head'?12:16, height=pose==='head'?11:POSE_H[pose];
     if(grid.length!==height||grid.some(row=>row.length!==width))throw new Error('invalid sprite size: '+pose+' '+index);
     const cv=new Canvas(width,height);
     cv.parts.push('<title>'+ARCHETYPES[index]+' · '+pose+'</title>');
     cv.map(0,0,outline(grid),{'#':'#202b38',...pal});
     cv.save(pose+'-'+index+'.svg'); n++;
+  }));
+  PALETTES.forEach((pal,index)=>internPoses.forEach((pose)=>{
+    const grid=creaturePose(index,pose), width=16, height=POSE_H[pose];
+    if(grid.length!==height||grid.some(row=>row.length!==width))throw new Error('invalid intern sprite size: '+pose+' '+index);
+    const cv=new Canvas(width,height);
+    cv.parts.push('<title>'+INTERN_ARCHETYPES[index]+' · '+pose+'</title>');
+    cv.map(0,0,outline(grid),{'#':'#202b38',...pal});
+    cv.save('intern-'+pose+'-'+index+'.svg'); n++;
   }));
   return n;
 }

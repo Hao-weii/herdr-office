@@ -22,7 +22,7 @@ import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay
 import * as fs from "fs/promises";
 import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
-  STATUS, ORDER, ARCHETYPES, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
+  STATUS, ORDER, ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
@@ -144,10 +144,19 @@ export default class Office extends View {
     if (changed) cx.notify();
   }
 
+  speechBubble(box, tailColor) {
+    return v_flex().items_center()
+      .child(box)
+      .child(div().text_size(8).text_color(tailColor).mt(-3).child("▾"));
+  }
+
   // What an agent on an errand is up to, over its head once it gets there.
   doing(text) {
-    return div().h(16).px(5).rounded(8).bg(styleOf().ui.label).border(1).border_color(styleOf().ui.labelBorder)
-      .text_color(styleOf().ui.text).text_size(10).flex().items_center().child(text);
+    return this.speechBubble(
+      div().h(17).px(6).rounded(9).bg("#fffdf7").border(1).border_color("#5a544a")
+        .text_color("#2b2620").text_size(10).flex().items_center().child(text),
+      "#5a544a",
+    );
   }
 
   // ---------- talk and meetings ----------
@@ -255,11 +264,11 @@ export default class Office extends View {
     const top = py + parentH - 21 * k + dy;
     const pal = paletteOf(x.id);
     const figure = x.status === "blocked"
-      ? this.flip(this.sprite("waveA", pal, ks), this.sprite("waveB", pal, ks), w, h, 600)
+      ? this.flip(this.internSprite("waveA", pal, ks), this.internSprite("waveB", pal, ks), w, h, 600)
       : x.status === "done"
-        ? this.sprite("cheer", pal, ks)
+        ? this.internSprite("cheer", pal, ks)
         : div().relative().w(w).h(h).child(div().absolute().left(0)
-          .loop("top", { from: 0, to: x.status === "working" ? -1.5 * s : 0, period: 700 }).child(this.sprite("stand", pal, ks)));
+          .loop("top", { from: 0, to: x.status === "working" ? -1.5 * s : 0, period: 700 }).child(this.internSprite("stand", pal, ks)));
     // Claude Code's own subagents have no terminal of their own: they run inside the parent's
     // session, so a click goes to the parent (right-click: the parent's menu).
     const tip = x.kind !== "hc" ? `子代理（${x.type}）：${x.text}\n點一下前往主代理` : `子 Agent（${x.type}）：${x.text}`;
@@ -284,21 +293,24 @@ export default class Office extends View {
 
   // A speech bubble: what a character says right now.
   bubble(text, t) {
-    return div().h(18).px(6).rounded(9).bg("#ffffff").border(1).border_color("#3a3a3c").text_color("#1c1c1e")
-      .text_size(10.5).flex().items_center().max_w(190).truncate().child(text);
+    return this.speechBubble(
+      div().h(19).px(7).rounded(10).bg("#ffffff").border(1).border_color("#3a3a3c").text_color("#1c1c1e")
+        .text_size(10.5).flex().items_center().max_w(190).truncate().child(text),
+      "#3a3a3c",
+    );
   }
 
   // ---------- names ----------
   // A name lives on the agent's terminal as the label `office.name`, so it goes with that
   // terminal and never passes to a new one that reuses its address.
 
-  names() {
+  names(list = null) {
     const out = {};
     for (const term of terminals()) {
       const n = term.labels?.["office.name"];
       if (n) out[term.address] = n;
     }
-    return out;
+    return assignDefaultNames(list ?? this.people(), out);
   }
 
   refresh(cx) {
@@ -315,6 +327,10 @@ export default class Office extends View {
 
   sprite(pose, pal, s) {
     return image(`mods/office/img/${pose}-${pal}.svg`).w(Math.round(16 * s)).h(Math.round(POSE_H[pose] * s));
+  }
+
+  internSprite(pose, pal, s) {
+    return image(`mods/office/img/intern-${pose}-${pal}.svg`).w(Math.round(16 * s)).h(Math.round(POSE_H[pose] * s));
   }
 
   // Two frames, the top one blinking in and out: the loop swings far past 0..1, so the
@@ -348,8 +364,11 @@ export default class Office extends View {
     const st = STATUS[a.status];
     if (!st?.mark) return null;
     const color = t[a.status];
-    const el = h_flex().h(18).px(6).gap(3).rounded(5).items_center().bg(color).text_color(t.background)
-      .text_size(11).font_semibold().child(st.mark).child(st.label);
+    const el = this.speechBubble(
+      h_flex().h(19).px(7).gap(3).rounded(10).items_center().bg(color).text_color(t.background)
+        .text_size(11).font_semibold().child(st.mark).child(st.label),
+      color,
+    );
     return a.status === "blocked" ? el.loop("opacity", { from: 0.45, to: 1, period: 900 }) : el;
   }
 
@@ -450,8 +469,11 @@ export default class Office extends View {
   }
 
   speaking(text, t) {
-    return h_flex().h(18).px(6).gap(3).rounded(5).items_center().bg(t.accent).text_color(t.accent_foreground)
-      .text_size(11).font_semibold().child("●").child(text).loop("opacity", { from: 0.55, to: 1, period: 1100 });
+    return this.speechBubble(
+      h_flex().h(19).px(7).gap(3).rounded(10).items_center().bg(t.accent).text_color(t.accent_foreground)
+        .text_size(11).font_semibold().child("●").child(text),
+      t.accent,
+    ).loop("opacity", { from: 0.55, to: 1, period: 1100 });
   }
 
   zone(text, x, y, s) {
