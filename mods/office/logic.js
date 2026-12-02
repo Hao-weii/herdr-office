@@ -91,7 +91,7 @@ export function detectPanelDock(tree) {
 
 export function repositionPanelLayout(tree, dock) {
   if (!tree || typeof tree !== 'object' || !DOCKS.some((d) => d.id === dock)) return null;
-  const next = structuredClone(tree);
+  const next = JSON.parse(JSON.stringify(tree));
   const host = findPanelHost(next);
   if (!host) return null;
   const panelIdx = host.children.findIndex((c) => c?.id === 'panel');

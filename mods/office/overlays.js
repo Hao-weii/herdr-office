@@ -443,11 +443,13 @@ export const overlays = {
     const dockTree = typeof currentLayout === "function" ? currentLayout() : null;
     const currentDock = detectPanelDock(dockTree);
     const moveDock = (dock) => {
-      const next = repositionPanelLayout(dockTree, dock);
-      if (!next) return notify({ title: "無法調整位置", body: "目前的版面不支援移動面板，請使用個人版面（如 office 或 spectra-workspace）", level: "info" });
-      setShared("office.dock", dock);
       try {
+        const tree = typeof currentLayout === "function" ? currentLayout() : null;
+        const next = repositionPanelLayout(tree, dock);
+        if (!next) return notify({ title: "無法調整位置", body: "目前的版面不支援移動面板，請使用個人版面（如 office 或 spectra-workspace）", level: "info" });
+        setShared("office.dock", dock);
         run("layout.set", { layout: next });
+        run("layout.resize", { id: "panel", px: dock === "top" || dock === "bottom" ? 320 : 400 });
       } catch (e) {
         notify({ title: "無法調整位置", body: String(e?.message ?? e), level: "error" });
       }
