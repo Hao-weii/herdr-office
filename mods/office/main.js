@@ -574,7 +574,8 @@ export default class Office extends View {
     return h_flex().absolute().left(Math.round(4 * s)).top(Math.round(6 * s)).max_w(width).flex_wrap().gap(4)
       .children(spaces.slice(0, shown).map(([space, name]) => div().id(`rug-tag-${space}`).h(16).px(6).rounded(5).max_w(width)
         .bg(colors[space]).border(1).border_color("#00000026").text_color("#ffffff").text_size(10).font_semibold()
-        .truncate().flex().items_center().tooltip(`${name} · ${counts[space] ?? 0} 位`).child(name)))
+        .truncate().flex().items_center().tooltip(`${name} · ${counts[space] ?? 0} 位（點一下輪流前往）`)
+        .on_click((_e, cx) => this.cycleSpace(space, cx)).child(name)))
       .when(rest.length > 0, (el) => el.child(div().id("rug-tag-more").h(16).px(6).rounded(5)
         .bg(styleOf().ui.label).border(1).border_color(styleOf().ui.labelBorder).text_color(styleOf().ui.text)
         .text_size(10).font_semibold().flex().items_center()
@@ -845,17 +846,41 @@ export default class Office extends View {
         () => openOverlay({ mod: "office", kind: "dialog", width: 420, props: { meetingSetup: true } })));
   }
 
+  cycleSpace(space, cx) {
+    const list = this.people();
+    const matches = list.filter((a) => a.space === space).sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || (b.seq ?? 0) - (a.seq ?? 0));
+    if (!matches.length) return;
+    this.spaceCursor ??= {};
+    const idx = (this.spaceCursor[space] ?? 0) % matches.length;
+    this.spaceCursor[space] = (idx + 1) % matches.length;
+    const target = matches[idx];
+    this.hovered = target.address;
+    this.goTo(target.address, this.plan(list), cx);
+    if (!this.demoMode) run("agent.focus", { terminal: target.address });
+  }
+
+  cycleStatus(status, list, P, cx) {
+    const matches = list.filter((a) => a.status === status).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || String(a.address).localeCompare(String(b.address)));
+    if (!matches.length) return;
+    this.statusCursor ??= {};
+    const idx = (this.statusCursor[status] ?? 0) % matches.length;
+    this.statusCursor[status] = (idx + 1) % matches.length;
+    const target = matches[idx];
+    this.hovered = target.address;
+    this.goTo(target.address, P, cx);
+    if (!this.demoMode) run("agent.focus", { terminal: target.address });
+  }
+
   header(list, t, P) {
     const count = (s) => list.filter((a) => a.status === s).length;
     const overlay = props()?.overlay;
-    // With more than one office, a status count takes you to the office of the first one in it.
-    const jump = (s) => (P.offices > 1 || this.showCourtyard) && s !== "idle";
     return h_flex().h(38).px(12).gap(8).items_center().flex_none().border_b(1).border_color(t.border)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("辦公室"))
       .child(h_flex().flex_1().gap(5).children(["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
         h_flex().id(`count-${s}`).h(22).gap(4).px(6).rounded(11).bg(t.raised).items_center().text_size(11).text_color(t.muted)
-          .when(jump(s), (el) => el.hover((st) => st.bg(t.hover)).tooltip(`到${STATUS[s].label}的人所在的辦公室`)
-            .on_click((_e, cx) => this.goTo(list.find((a) => a.status === s)?.address, P, cx)))
+          .hover((st) => st.bg(t.hover).text_color(t.foreground))
+          .tooltip(`點一下輪流前往「${STATUS[s].label}」的同事（共 ${count(s)} 位）`)
+          .on_click((_e, cx) => this.cycleStatus(s, list, P, cx))
           .child(div().w(6).h(6).rounded(3).bg(statusColor(t, s)))
           .child(`${STATUS[s].label} ${count(s)}`))))
       .child(this.meetingControl(t))

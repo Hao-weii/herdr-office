@@ -192,7 +192,7 @@ function resetStage() {
   frontCard = 'scene'; saveCardOffsets(); applyStageView();
 }
 
-const STAGE_INTERACTIVE = '.char, .intern, .plate[data-addr], .seat-spot, .orchard, #your-desk, .zone.link, #stage-tools, button';
+const STAGE_INTERACTIVE = '.char, .intern, .plate[data-addr], .seat-spot, .orchard, #your-desk, .zone.link, .tag[data-space], #stage-tools, button';
 const isStageInteractive = (target) => !!target.closest?.(STAGE_INTERACTIVE);
 
 function finishStageDrag(event, suppress = false) {
@@ -615,7 +615,7 @@ function spaceLegend(spaces, colors, counts, s, ui) {
   const shown = packTags(spaces.map(([, name]) => tagWidth(name)), width);
   const rest = spaces.slice(shown);
   const tags = spaces.slice(0, shown).map(([space, name]) =>
-    `<div class="tag" title="${esc(`${name} · ${counts[space] ?? 0} 位`)}" style="max-width:${width}px;background:${colors[space]}">${esc(name)}</div>`).join("");
+    `<div class="tag" data-space="${esc(space)}" title="${esc(`${name} · ${counts[space] ?? 0} 位（點一下輪流前往）`)}" style="cursor:pointer;max-width:${width}px;background:${colors[space]}">${esc(name)}</div>`).join("");
   const more = rest.length
     ? `<div class="tag" title="${esc(rest.map(([space, name]) => `${name} · ${counts[space] ?? 0} 位`).join("\n"))}" style="${chip(ui)}">+${rest.length}</div>`
     : "";
@@ -857,7 +857,7 @@ function renderHeader(list) {
     setHtml(badge, `<i></i><span>${text}</span>`);
   }
   setHtml($("counts"), ["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
-    `<div class="count" data-status="${s}"><div class="dot" style="background:var(--${s})"></div>${STATUS[s].label} ${count(s)}</div>`).join(""));
+    `<div class="count" data-status="${s}" title="點一下輪流前往「${STATUS[s].label}」的同事（共 ${count(s)} 位）"><div class="dot" style="background:var(--${s})"></div>${STATUS[s].label} ${count(s)}</div>`).join(""));
   const m = data.meeting;
   const herdrCount = list.filter((a) => !isStandalone(a)).length;
   const canStartMeeting = !data.demo && !meetingOn(m) && herdrCount >= 2;
@@ -1267,12 +1267,34 @@ for (const id of ['scene', 'courtyard-scene', 'roster']) {
     highlightAgent(next?.dataset.addr ?? null);
   });
 }
+const statusCursor = {};
 $("counts").addEventListener("click", (e) => {
   const c = e.target.closest(".count");
-  if (!c || !data || c.dataset.status === "idle") return;
-  goTo(data.agents.find((a) => a.status === c.dataset.status)?.address);
+  if (!c || !data) return;
+  const s = c.dataset.status;
+  const matches = data.agents.filter((a) => a.status === s).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || String(a.address).localeCompare(String(b.address)));
+  if (!matches.length) return;
+  const idx = (statusCursor[s] ?? 0) % matches.length;
+  statusCursor[s] = (idx + 1) % matches.length;
+  const target = matches[idx];
+  goTo(target.address);
+  highlightAgent(target.address);
+  focusAgent(target.address);
 });
+const spaceCursor = {};
 $("scene").addEventListener("click", (e) => {
+  const spaceTag = e.target.closest(".tag[data-space]");
+  if (spaceTag && data) {
+    const sp = spaceTag.dataset.space;
+    const matches = data.agents.filter((a) => a.space === sp).sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || (b.seq ?? 0) - (a.seq ?? 0));
+    if (matches.length) {
+      const idx = (spaceCursor[sp] ?? 0) % matches.length;
+      spaceCursor[sp] = (idx + 1) % matches.length;
+      const target = matches[idx];
+      goTo(target.address); highlightAgent(target.address); focusAgent(target.address);
+    }
+    return;
+  }
   const seat = e.target.closest("[data-seat]");
   if (seat) return startAt(seatLocations.get(seat.dataset.seat));
   const plate = e.target.closest(".plate[data-addr]");
