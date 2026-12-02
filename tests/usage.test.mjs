@@ -47,8 +47,11 @@ function fakeHome() {
   return home;
 }
 
-function run(home, appHome = join(home, ".config", "herdr-app")) {
-  const out = execFileSync(process.execPath, [USAGE], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: appHome } });
+function run(home, appHome = join(home, ".config", "herdr-app"), extraEnv = {}) {
+  const out = execFileSync(process.execPath, [USAGE], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: appHome, OFFICE_SKIP_AGY_CLI: "1", ...extraEnv },
+  });
   return JSON.parse(out);
 }
 
@@ -209,5 +212,53 @@ test("quota-cache preserves last known good quota and agy sums local brain token
     const second = Object.fromEntries(run(home).providers.map((p) => [p.id, p]));
     assert.equal(second.codex.plan, "plus");
     assert.deepEqual(second.codex.windows.map((w) => w.used), [33]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("agy official /usage JSON parses 5h/weekly windows, caches for 5m and preserves last known good", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-agy-quota-"));
+  try {
+    const now = Date.now();
+    const agyBase = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(agyBase, { recursive: true });
+    writeFileSync(join(agyBase, "history.jsonl"), JSON.stringify({ timestamp: now, conversationId: "c1", display: "hi" }) + "\n");
+    const sampleFile = join(home, "agy-usage.json");
+    writeFileSync(sampleFile, JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.79, reset_time: new Date(now + 86400_000).toISOString() },
+                { id: "gemini-5h", window: "5h", remaining_fraction: 0.99, reset_time: new Date(now + 3600_000).toISOString() },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-weekly", window: "weekly", remaining_fraction: 0.45, reset_time: new Date(now + 36000_000).toISOString() },
+                { id: "3p-5h", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+              ],
+            },
+          ],
+        },
+      },
+    }));
+
+    const first = run(home, undefined, { OFFICE_SKIP_AGY_CLI: "0", AGY_USAGE_FILE: sampleFile });
+    const agy = first.providers.find((p) => p.id === "agy");
+    assert.deepEqual(agy.windows.map((w) => [w.label, w.minutes, Math.round(w.used)]), [
+      ["Gem 5h", 300, 1],
+      ["Gem 週", 10080, 21],
+      ["3P 5h", 300, 0],
+      ["3P 週", 10080, 55],
+    ]);
+    assert.equal(agy.windows[2].resets_at, null);
+
+    // Subsequent call without CLI reuses cached quota-cache.json seamlessly.
+    const cached = run(home, undefined, { OFFICE_SKIP_AGY_CLI: "1" });
+    assert.equal(cached.providers.find((p) => p.id === "agy").windows.length, 4);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

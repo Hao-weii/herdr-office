@@ -7,10 +7,14 @@
 //    how far each file was read and the replies of the last day.
 //  - claudePlan: the plan percentages, only if a status line script saved them (claude-usage.json).
 
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, stat, open, readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const HOME = homedir();
 const defaultHerdrHome = join(HOME, ".config", "herdr-app");
@@ -197,6 +201,53 @@ async function agy() {
   return { prompts, conversations: convs.size, today, hours5 };
 }
 
+function parseAgyUsageJson(raw) {
+  const doc = typeof raw === "string" ? JSON.parse(raw) : raw;
+  const groups = doc?.command?.data?.groups;
+  if (!Array.isArray(groups) || !groups.length) return null;
+  const windows = [];
+  for (const group of groups) {
+    const gname = String(group?.name ?? "");
+    const prefix = /gemini/i.test(gname) ? "Gem" : /claude|gpt/i.test(gname) ? "3P" : gname.slice(0, 4);
+    const buckets = [...(group?.buckets ?? [])].sort((a, b) => (a.window === "5h" ? -1 : b.window === "5h" ? 1 : 0));
+    for (const b of buckets) {
+      if (typeof b?.remaining_fraction !== "number") continue;
+      const isWeekly = b.window === "weekly" || /week/i.test(b.id ?? b.name ?? "");
+      const used = Math.max(0, Math.min(100, Math.round((1 - b.remaining_fraction) * 1000) / 10));
+      const ts = b.reset_time ? Date.parse(b.reset_time) : NaN;
+      // Epoch 0 (1970-01-01) means the window is untouched (100% remaining), not expired.
+      const resets_at = Number.isFinite(ts) && ts > 86400000 ? Math.floor(ts / 1000) : null;
+      windows.push({
+        label: `${prefix} ${isWeekly ? "週" : "5h"}`,
+        minutes: isWeekly ? 10080 : 300,
+        used,
+        resets_at,
+      });
+    }
+  }
+  return windows.length ? { windows, at: Date.now() } : null;
+}
+
+async function agyQuota(cached) {
+  const TTL = 5 * 60000;
+  if (cached?.windows?.length && Date.now() - (cached.fetchedAt ?? 0) < TTL) return cached;
+  if (process.env.OFFICE_SKIP_AGY_CLI === "1") return null;
+  if (process.env.AGY_USAGE_FILE) {
+    try {
+      const parsed = parseAgyUsageJson(await readFile(process.env.AGY_USAGE_FILE, "utf8"));
+      return parsed ? { ...parsed, fetchedAt: Date.now() } : null;
+    } catch { return null; }
+  }
+  const bin = process.env.AGY_BIN || (process.platform === "win32" ? "agy.exe" : "agy");
+  try {
+    const { stdout } = await execFileAsync(bin, ["-p", "/usage", "--output-format", "json"], {
+      timeout: 8000, windowsHide: true, maxBuffer: 2 << 20,
+    });
+    const parsed = parseAgyUsageJson(stdout);
+    return parsed ? { ...parsed, fetchedAt: Date.now() } : null;
+  } catch { return null; }
+}
+
 // When a tool was last used, from the files it writes; null when it isn't installed.
 async function lastUsed(paths) {
   let latest = 0;
@@ -217,8 +268,8 @@ const quotaCacheFile = join(DATA, "quota-cache.json");
 let quotaCache = {};
 try { quotaCache = JSON.parse(await readFile(quotaCacheFile, "utf8")); } catch { quotaCache = {}; }
 
-const [cxRaw, cl, planRaw, ag] = await Promise.all([
-  codex().catch(() => null), claude().catch(() => null), claudePlan(), agy().catch(() => null),
+const [cxRaw, cl, planRaw, ag, agQuotaRaw] = await Promise.all([
+  codex().catch(() => null), claude().catch(() => null), claudePlan(), agy().catch(() => null), agyQuota(quotaCache.agy).catch(() => null),
 ]);
 
 // Last-known-good persistence: never drop valid quota rings back to "沒有額度資料"
@@ -237,6 +288,15 @@ if (plan?.windows?.length) {
   cacheDirty = true;
 } else if (quotaCache.claude?.windows?.length && now - (quotaCache.claude.savedAt ?? 0) < WEEK) {
   plan = quotaCache.claude;
+}
+let agPlan = agQuotaRaw;
+if (agPlan?.windows?.length) {
+  if (agPlan !== quotaCache.agy) {
+    quotaCache.agy = { ...agPlan, savedAt: now };
+    cacheDirty = true;
+  }
+} else if (quotaCache.agy?.windows?.length && now - (quotaCache.agy.savedAt ?? 0) < WEEK) {
+  agPlan = quotaCache.agy;
 }
 if (cacheDirty) await atomicWriteJson(quotaCacheFile, quotaCache).catch(() => {});
 
@@ -268,6 +328,7 @@ if (seenCodex && now - seenCodex < WEEK) {
 if (seenAgy && now - seenAgy < WEEK) {
   const totalToday = (ag?.today?.input ?? 0) + (ag?.today?.output ?? 0);
   const total5h = (ag?.hours5?.input ?? 0) + (ag?.hours5?.output ?? 0);
+  const agWindows = (agPlan?.windows ?? []).map((w) => resetIfExpired(w));
   const counts = ag ? [
     { value: ag.prompts, label: "今天提問" },
     ...(ag.today?.replies ? [{ value: fmtShortTokens(totalToday), label: "今天消耗" }] : []),
@@ -276,11 +337,12 @@ if (seenAgy && now - seenAgy < WEEK) {
     ? `；今日 ${ag.today.replies} 次呼叫，輸出 ${ag.today.output}、輸入 ${ag.today.input}、快取 ${ag.today.cached} Token（近 5 小時 ${total5h} Token）`
     : "";
   providers.push({
-    id: "agy", name: "agy", icon: "icons/antigravity.svg", tint: null, seen: seenAgy, windows: [],
+    id: "agy", name: "agy", icon: "icons/antigravity.svg", tint: null, seen: seenAgy,
+    windows: agWindows,
     count: ag ? { value: ag.prompts, label: "今天提問" } : null,
     counts,
-    detail: ag ? `今天 ${ag.prompts} 次提問、${ag.conversations} 個對話${tokenSummary}（伺服器剩餘 % 無法由本機讀取）` : null,
+    detail: ag ? `今天 ${ag.prompts} 次提問、${ag.conversations} 個對話${tokenSummary}` : null,
   });
 }
 providers.sort((a, b) => b.seen - a.seen);
-console.log(JSON.stringify({ providers, codex: cx, claude: cl, claudePlan: plan, agy: ag }));
+console.log(JSON.stringify({ providers, codex: cx, claude: cl, claudePlan: plan, agy: ag, agyPlan: agPlan }));
