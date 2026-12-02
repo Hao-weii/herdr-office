@@ -100,8 +100,8 @@ export function repositionPanelLayout(tree, dock) {
   const vertical = dock === 'top' || dock === 'bottom';
   const before = dock === 'left' || dock === 'top';
   host.type = vertical ? 'column' : 'row';
-  panel.size = { px: vertical ? 320 : 400 };
-  panel.min = vertical ? 200 : 280;
+  panel.size = { px: vertical ? 360 : 400 };
+  panel.min = vertical ? 240 : 280;
   panel.max = vertical ? 720 : 900;
   panel.hidden = false;
   host.children.splice(before ? mainIdx : mainIdx + 1, 0, panel);

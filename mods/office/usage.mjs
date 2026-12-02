@@ -232,6 +232,7 @@ async function agyQuota(cached) {
   const TTL = 5 * 60000;
   if (cached?.windows?.length && Date.now() - (cached.fetchedAt ?? 0) < TTL) return cached;
   if (process.env.OFFICE_SKIP_AGY_CLI === "1") return null;
+  if (!process.env.AGY_USAGE_FILE && !existsSync(join(HOME, ".gemini", "antigravity-cli"))) return null;
   if (process.env.AGY_USAGE_FILE) {
     try {
       const parsed = parseAgyUsageJson(await readFile(process.env.AGY_USAGE_FILE, "utf8"));

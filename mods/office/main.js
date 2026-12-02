@@ -18,11 +18,11 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay, appHome, checking, shared, setShared, readTextFile, notify } from "herdr";
+import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay, appHome, checking, shared, setShared, readTextFile, notify, layout as currentLayout } from "herdr";
 import * as fs from "fs/promises";
 import {
   SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
-  STATUS, ORDER, ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
+  STATUS, ORDER, ARCHETYPES, assignDefaultNames, detectPanelDock, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
 } from "./logic.js";
@@ -648,9 +648,16 @@ export default class Office extends View {
 
   // ---------- offices ----------
 
+  isHorizontalDock() {
+    if (props()?.overlay) return false;
+    const dock = typeof currentLayout === "function" ? detectPanelDock(currentLayout()) : "right";
+    return dock === "top" || dock === "bottom";
+  }
+
   // The height the office size is worked out for: the stage as if the roster were full and the
   // navigation row shown, so a newcomer doesn't change the office size and reshuffle everyone.
   capHeight(n) {
+    if (this.isHorizontalDock()) return this.stageH;
     const roster = n > 0 ? Math.min(n * 28 + 12, ROSTER_MAX) : ROSTER_MAX;
     return this.stageH - (ROSTER_MAX - roster);
   }
@@ -772,7 +779,7 @@ export default class Office extends View {
       .children(inside.filter((p) => this.hovered === p.a.address).map((p) => this.hoverName(p.a, p.place, s, t, names[p.a.address], L.w * s, palettes[p.a.address])));
   }
 
-  roster(list, t, P) {
+  roster(list, t, P, fill = false) {
     const sorted = [...list].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
     const names = this.names(), palettes = assignPalettes(list);
     const interns = this.interns(list);
@@ -819,7 +826,8 @@ export default class Office extends View {
         .when(!!g.spaceName && g.spaceName !== g.label, (el) => el.child(div().text_size(9).text_color(t.dim).truncate().child(`· ${g.spaceName}`)))
         .child(div().px(4).rounded(5).bg(t.raised).text_size(9).text_color(t.muted).child(String(g.agents.length))))
       .children(g.agents.map(row)));
-    return div().id('office-roster').flex_none().mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).max_h(ROSTER_MAX + 28).overflow_y_scrollbar()
+    const box = div().id('office-roster').mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_y_scrollbar();
+    return (fill ? box.flex_1().min_h(0) : box.flex_none().max_h(ROSTER_MAX + 28))
       .child(h_flex().px(8).h(28).gap(4).items_center()
         .child(div().flex_1().text_size(10).text_color(t.muted).child(`${groups.length} 組 · ${list.length} 位`))
         .children([['project','分組'],['flat','平鋪']].map(([value,label]) => div().id(`roster-${value}`).px(6).py(3).rounded(6).bg(mode === value ? t.selected : t.raised).text_size(10).text_color(mode === value ? t.foreground : t.muted)
@@ -911,22 +919,32 @@ export default class Office extends View {
     const list = this.people();
     this.arrivals(list);
     const P = this.plan(list);
-    // The room takes whatever height is left and scales to fit it both ways.
+    const horizontal = this.isHorizontalDock();
+    const stage = h_flex().id("office-stage").flex_1().min_h(0).w_full().px(10).pt(8).justify_center().items_center().overflow_hidden()
+      .on_size_change((size, cx) => {
+        const w = Math.floor(size.width) - 20, h = Math.floor(size.height) - 8;
+        if (w !== this.stageW || h !== this.stageH) { this.stageW = w; this.stageH = h; cx.notify(); }
+      })
+      .child(div().rounded(8).overflow_hidden().border(1).border_color(t.border)
+        .child(this.showCourtyard ? this.courtyard(list, t, P) : this.scene(list, t, P)));
+    const emptyState = v_flex().flex_none().p(16).gap(4).items_center().text_size(12).text_color(t.muted)
+      .child("辦公室還沒有人上班")
+      .child("在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來");
+    // In top/bottom dock (wide, short strip), split side-by-side so the room keeps full height.
     const view = v_flex().size_full().overflow_hidden().bg(t.surface)
       .child(this.header(list, t, P))
-      .child(this.usageStrip(t))
-      .child(this.officeTabs(list, P, t))
-      .child(h_flex().id("office-stage").flex_1().min_h(0).w_full().px(10).pt(8).justify_center().items_center().overflow_hidden()
-        .on_size_change((size, cx) => {
-          const w = Math.floor(size.width) - 20, h = Math.floor(size.height) - 8;
-          if (w !== this.stageW || h !== this.stageH) { this.stageW = w; this.stageH = h; cx.notify(); }
-        })
-        .child(div().rounded(8).overflow_hidden().border(1).border_color(t.border)
-          .child(this.showCourtyard ? this.courtyard(list, t, P) : this.scene(list, t, P))))
-      .when(list.length > 0, (el) => el.child(this.roster(list, t, P)))
-      .when(list.length === 0, (el) => el.child(v_flex().flex_none().p(16).gap(4).items_center().text_size(12).text_color(t.muted)
-        .child("辦公室還沒有人上班")
-        .child("在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來")));
+      .when(horizontal, (el) => el.child(h_flex().id("office-horizontal-body").flex_1().min_h(0).w_full().overflow_hidden()
+        .child(v_flex().flex_1().min_w(0).h_full().pb(8)
+          .child(this.officeTabs(list, P, t))
+          .child(stage))
+        .child(v_flex().w(360).flex_none().h_full().border_l(1).border_color(t.border)
+          .child(this.usageStrip(t))
+          .child(list.length > 0 ? this.roster(list, t, P, true) : emptyState))))
+      .when(!horizontal, (el) => el
+        .child(this.usageStrip(t))
+        .child(this.officeTabs(list, P, t))
+        .child(stage)
+        .child(list.length > 0 ? this.roster(list, t, P, false) : emptyState));
     this.scheduleTick();
     return view;
   }
