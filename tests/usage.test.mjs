@@ -141,3 +141,37 @@ test("codex picks the newest rate_limits by timestamp and resets expired windows
     assert.deepEqual(by.claude.windows.map((w) => [w.label, w.used]), [["5 小時", 0], ["每週", 84]]);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("empty codex rate_limits and fresh claude sessions do not erase saved quota", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-empty-rl-"));
+  try {
+    const now = Date.now();
+    const d = new Date();
+    const ymd = [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
+    const codexDir = join(home, ".codex", "sessions", ...ymd);
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, "rollout-valid.jsonl"), JSON.stringify({
+      timestamp: new Date(now - 60_000).toISOString(),
+      payload: { rate_limits: { plan_type: "team", primary: { used_percent: 40, window_minutes: 300, resets_at: Math.floor(now / 1000) + 3600 } } },
+    }) + "\n");
+    writeFileSync(join(codexDir, "rollout-empty-premium.jsonl"), JSON.stringify({
+      timestamp: new Date(now).toISOString(),
+      payload: { rate_limits: { limit_id: "premium", primary: null, secondary: null, plan_type: null } },
+    }) + "\n");
+
+    const data = join(home, ".config", "herdr-app", "data", "office");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "claude-usage.json"), JSON.stringify({ windows: [{ label: "5 小時額度", used: 22, resets_at: Math.floor(now / 1000) + 3600 }], at: now }));
+    // Fresh Claude session without rate_limits must keep existing claude-usage.json intact.
+    execFileSync(process.execPath, [join(process.cwd(), "mods/office/statusline.mjs")], {
+      input: JSON.stringify({ model: { display_name: "Claude" } }),
+      env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: join(home, ".config", "herdr-app") },
+      encoding: "utf8",
+    });
+
+    const by = Object.fromEntries(run(home).providers.map((p) => [p.id, p]));
+    assert.equal(by.codex.plan, "team");
+    assert.deepEqual(by.codex.windows.map((w) => [w.minutes, w.used]), [[300, 40]]);
+    assert.deepEqual(by.claude.windows.map((w) => [w.label, w.used]), [["5 小時", 22]]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

@@ -3,7 +3,7 @@
 //   "statusLine": { "type": "command", "command": "node C:/Users/<you>/.config/herdr-app/mods/office/statusline.mjs" }
 // Writes ~/.config/herdr-app/data/office/claude-usage.json.
 
-import { writeFileSync, mkdirSync, renameSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync, renameSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -23,8 +23,8 @@ process.stdin.on("end", () => {
     const dir = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "claude-usage.json");
-    // Only overwrite with real numbers: one session without them must not erase another's.
-    if (windows.length || !raw.includes("rate_limits")) {
+    // Only overwrite with real numbers: a fresh session without rate_limits must never erase saved quota.
+    if (windows.length || !existsSync(file)) {
       writeFileSync(`${file}.tmp`, JSON.stringify({ windows, has_rate_limits: "rate_limits" in input, at: Date.now() }));
       renameSync(`${file}.tmp`, file);
     }

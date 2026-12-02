@@ -59,12 +59,14 @@ async function codex() {
         const row = JSON.parse(line);
         const rl = row.payload?.rate_limits ?? row.rate_limits;
         if (!rl) continue;
+        const win = (w) => w && typeof w.used_percent === "number" && { used: w.used_percent, minutes: w.window_minutes, resets_at: w.resets_at };
+        const windows = [win(rl.primary), win(rl.secondary)].filter(Boolean);
+        if (!windows.length) continue;
         const ts = row.timestamp ? Date.parse(row.timestamp) : NaN;
         const at = Number.isFinite(ts) ? ts : s.mtimeMs;
         if (at > bestAt) {
           bestAt = at;
-          const win = (w) => w && { used: w.used_percent, minutes: w.window_minutes, resets_at: w.resets_at };
-          best = { plan: rl.plan_type ?? null, windows: [win(rl.primary), win(rl.secondary)].filter(Boolean), at: row.timestamp ?? null };
+          best = { plan: rl.plan_type ?? null, windows, at: row.timestamp ?? null };
         }
         break;
       } catch { /* a cut-off first line */ }
