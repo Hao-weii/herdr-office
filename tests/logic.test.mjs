@@ -1,7 +1,7 @@
 // The office's pure logic: where agents go, which layout fits, and text formatting.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARCHETYPES, DEFAULT_NAMES, assignDefaultNames, POSE_H, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
+import { ARCHETYPES, DEFAULT_NAMES, assignDefaultNames, DOCKS, detectPanelDock, repositionPanelLayout, POSE_H, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt } from '../mods/office/logic.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
@@ -520,6 +520,34 @@ test('assignDefaultNames gives unique short nicknames and preserves explicit cus
   // Stable across re-ordering
   const reversed = assignDefaultNames([...list].reverse(), { a0: '隊長' });
   assert.deepEqual(reversed, names);
+});
+
+test('repositionPanelLayout moves Herdr panel between left, right, top and bottom cleanly', () => {
+  const base = {
+    id: 'root', type: 'row',
+    children: [
+      { id: 'sidebar', type: 'column' },
+      { id: 'work', type: 'column', children: [
+        { id: 'work-body', type: 'row', children: [
+          { id: 'main', type: 'block' },
+          { id: 'panel', type: 'column', hidden: true, size: { px: 368 }, children: [{ id: 'panel-body', type: 'stack' }] },
+        ] },
+      ] },
+    ],
+  };
+  assert.equal(detectPanelDock(base), 'right');
+  const snapshot = JSON.stringify(base);
+  for (const dock of DOCKS.map((d) => d.id)) {
+    const moved = repositionPanelLayout(base, dock);
+    assert.equal(detectPanelDock(moved), dock);
+    const body = moved.children[1].children[0];
+    assert.equal(body.type, dock === 'top' || dock === 'bottom' ? 'column' : 'row');
+    const panel = body.children.find((c) => c.id === 'panel');
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.children[0].id, 'panel-body');
+  }
+  assert.equal(JSON.stringify(base), snapshot);
+  assert.equal(repositionPanelLayout(base, 'center'), null);
 });
 
 import { footLabelWidth, layoutFootLabels, sceneFootLabels } from '../mods/office/logic.js';

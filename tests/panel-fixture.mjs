@@ -34,7 +34,7 @@ const api = {
     exec: async () => ({ stdout: "{}", code: 0 }), hc: async () => ({ stdout: "{}", code: 0 }),
     home: () => "C:/Users/test", appHome: () => "C:/Users/test/.config/herdr-app", checking: () => checking,
     shared: (key) => store[key], setShared: (key, value) => { store[key] = value; writes.push(key); },
-    readTextFile: async (file) => file.endsWith("/talk.jsonl") ? historySource : null, window: () => ({ platform: "windows" }),
+    readTextFile: async (file) => file.endsWith("/talk.jsonl") ? historySource : null, layout: () => null, window: () => ({ platform: "windows" }),
   },
   "fs/promises": Object.fromEntries(["mkdir", "appendFile", "writeFile", "rename", "readdir", "stat"].map((name) => [name, async () => { throw new Error(`unexpected file operation: ${name}`); }])),
 };

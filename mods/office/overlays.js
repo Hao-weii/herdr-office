@@ -1,8 +1,8 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, knownAgents, theme, run, props, openOverlay, closeOverlay, exec, appHome, setShared, readTextFile, notify, window as herdrWindow } from "herdr";
+import { agents, knownAgents, theme, run, props, openOverlay, closeOverlay, exec, appHome, setShared, readTextFile, notify, layout as currentLayout, window as herdrWindow } from "herdr";
 import * as fs from "fs/promises";
-import { MEET_SEATS, toolOf, paletteOf, task, menuItems, DISPATCH_TITLE, STYLES, openFileCommand, agoText, parseTalkHistory } from "./logic.js";
+import { MEET_SEATS, toolOf, paletteOf, task, menuItems, DISPATCH_TITLE, STYLES, DOCKS, detectPanelDock, repositionPanelLayout, openFileCommand, agoText, parseTalkHistory } from "./logic.js";
 
 import { statusColor, LAYOUTS, DAYNIGHT, styleOf, layoutOf, daynightOf, spaceById, startAgent, logTalk, dialogButton, openDesktop, runHc, nodeBin } from "./view-support.js";
 
@@ -440,10 +440,32 @@ export const overlays = {
         if (props()?.overlay) closeOverlay(props().overlay);
       })
       .child(text);
+    const dockTree = typeof currentLayout === "function" ? currentLayout() : null;
+    const currentDock = detectPanelDock(dockTree);
+    const moveDock = (dock) => {
+      const next = repositionPanelLayout(dockTree, dock);
+      if (!next) return notify({ title: "無法調整位置", body: "目前的版面不支援移動面板，請使用個人版面（如 office 或 spectra-workspace）", level: "info" });
+      setShared("office.dock", dock);
+      try {
+        run("layout.set", { layout: next });
+      } catch (e) {
+        notify({ title: "無法調整位置", body: String(e?.message ?? e), level: "error" });
+      }
+    };
+    const dockRow = v_flex().gap(6)
+      .child(div().text_size(11).text_color(t.dim).child("面板位置（上下左右）"))
+      .child(h_flex().gap(4).p(3).rounded(8).bg(t.raised)
+        .children(DOCKS.map((it) => h_flex().id(`office-dock-${it.id}`).flex_1().h(26).rounded(6).justify_center().items_center()
+          .text_size(12).text_color(it.id === currentDock ? t.foreground : t.muted)
+          .when(it.id === currentDock, (el) => el.bg(t.popover).border(1).border_color(t.border))
+          .when(it.id !== currentDock, (el) => el.hover((st) => st.text_color(t.foreground)))
+          .on_click(() => moveDock(it.id))
+          .child(it.label))));
     return v_flex().size_full().p(12).gap(12).bg(t.popover)
       .child(row("風格", STYLES, styleOf().id, "office.style"))
       .child(row("佈局", LAYOUTS, layoutOf().id, "office.layout"))
       .child(row("日夜", DAYNIGHT, daynightOf().id, "office.daynight"))
+      .child(dockRow)
       .child(v_flex().gap(6)
         .child(div().text_size(11).text_color(t.dim).child("視窗"))
         .child(windowButton("office-popout", "以浮動視窗開啟（在 Herdr 裡）", () => run("mod.open", { name: "office" })))

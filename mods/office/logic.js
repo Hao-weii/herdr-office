@@ -60,6 +60,54 @@ export const toolOf = (a) => TOOL_NAMES[a.app] ?? TOOL_NAMES[a.program?.key] ?? 
 export const meetingOn = (m) => !!m && (m.status === "running" || m.status === "summarizing") && Date.now() - (m.updated_at ?? 0) < 40 * 60000;
 export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
 export const PALETTES = 12;
+export const DOCKS = [
+  { id: 'left', label: '左' },
+  { id: 'right', label: '右' },
+  { id: 'top', label: '上' },
+  { id: 'bottom', label: '下' },
+];
+
+function findPanelHost(node) {
+  if (!node || typeof node !== 'object' || !Array.isArray(node.children)) return null;
+  const hasMain = node.children.some((c) => c?.id === 'main');
+  const hasPanel = node.children.some((c) => c?.id === 'panel');
+  if (hasMain && hasPanel) return node;
+  for (const child of node.children) {
+    const found = findPanelHost(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function detectPanelDock(tree) {
+  const host = findPanelHost(tree);
+  if (!host) return 'right';
+  const mainIdx = host.children.findIndex((c) => c?.id === 'main');
+  const panelIdx = host.children.findIndex((c) => c?.id === 'panel');
+  const before = panelIdx < mainIdx;
+  if (host.type === 'column') return before ? 'top' : 'bottom';
+  return before ? 'left' : 'right';
+}
+
+export function repositionPanelLayout(tree, dock) {
+  if (!tree || typeof tree !== 'object' || !DOCKS.some((d) => d.id === dock)) return null;
+  const next = structuredClone(tree);
+  const host = findPanelHost(next);
+  if (!host) return null;
+  const panelIdx = host.children.findIndex((c) => c?.id === 'panel');
+  const [panel] = host.children.splice(panelIdx, 1);
+  const mainIdx = host.children.findIndex((c) => c?.id === 'main');
+  const vertical = dock === 'top' || dock === 'bottom';
+  const before = dock === 'left' || dock === 'top';
+  host.type = vertical ? 'column' : 'row';
+  panel.size = { px: vertical ? 320 : 400 };
+  panel.min = vertical ? 200 : 280;
+  panel.max = vertical ? 720 : 900;
+  panel.hidden = false;
+  host.children.splice(before ? mainIdx : mainIdx + 1, 0, panel);
+  return next;
+}
+
 export const ARCHETYPES = ['耳機積木偶', '毛球帽偶', '貓耳積木偶', '鴨舌帽偶', '嫩芽積木偶', '貝雷帽偶', '兜帽駭客偶', '護目鏡偶', '小皇冠偶', '蝴蝶結偶', '光環積木偶', '雙丸子偶'];
 export const INTERN_ARCHETYPES = ['轉生史萊姆', '栗子毛球精', '黑魔導法師', '暖爐火惡魔', '閃電雷氣鼠', '紫影壞壞鬼', '粉紅星噗噗', '楓葉菇菇精', '假面無臉靈', '森林灰毛怪', '九尾小靈狐', '金角小神龍'];
 export const DEFAULT_NAMES = [

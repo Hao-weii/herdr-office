@@ -890,7 +890,7 @@ export default class Office extends View {
         .child("對話"))
       .child(div().id("office-settings").p(4).rounded(5).tooltip("設定")
         .hover((st) => st.bg(t.hover))
-        .on_click(() => openOverlay({ mod: "office", kind: "popup", width: 304, height: 332, props: { settings: true } }))
+        .on_click(() => openOverlay({ mod: "office", kind: "popup", width: 304, height: 396, props: { settings: true } }))
         .child(svg("mods/workspace-chrome/settings.svg").size(14).text_color(t.muted)))
       .when(!!overlay, (el) => el.child(div().id("office-close").px(6).rounded(4).text_color(t.muted)
         .hover((st) => st.bg(t.hover).text_color(t.foreground))
