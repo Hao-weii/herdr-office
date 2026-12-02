@@ -44,13 +44,14 @@ export const usageView = {
     const u = this.usage;
     const list = u?.providers ?? [];
     const groups = list.map((p) => {
+      const tip = p.detail?.replace(/(\d{4,})/g, (n) => tokens(Number(n)));
+      const counters = p.counts?.length ? p.counts : p.count ? [p.count] : [];
       const figures = p.windows?.length
         ? p.windows.map((w, i) => this.gauge(`${p.id}-${i}`, w.label ?? windowName(w.minutes), w.used, w.resets_at, t, w.minutes))
-        : p.count
-          ? [this.counter(`${p.id}-count`, p.count.value, p.count.label, p.detail, t)]
+        : counters.length
+          ? counters.map((c, i) => this.counter(`${p.id}-count-${i}`, c.value, c.label, tip, t))
           : [div().h(40).flex().items_center().text_size(11).text_color(t.dim).child("沒有額度資料")];
       const plan = p.plan ? ` · ${p.plan[0].toUpperCase()}${p.plan.slice(1)}` : "";
-      const tip = p.detail?.replace(/(\d{4,})/g, (n) => tokens(Number(n)));
       return this.provider(p.id, p.icon, p.tint, `${p.name}${plan}`, figures, p.windows?.length ? tip : null, t);
     });
     const strip = h_flex().id("office-usage").flex_none().h(102).mx(10).mt(8).px(12).py(9).gap(10).items_start().overflow_x_scrollbar()

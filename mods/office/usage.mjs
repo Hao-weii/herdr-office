@@ -8,7 +8,7 @@
 //  - claudePlan: the plan percentages, only if a status line script saved them (claude-usage.json).
 
 import { existsSync } from "node:fs";
-import { readdir, stat, open, readFile, writeFile, mkdir } from "node:fs/promises";
+import { readdir, stat, open, readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -16,6 +16,20 @@ const HOME = homedir();
 const defaultHerdrHome = join(HOME, ".config", "herdr-app");
 const DATA = process.env.OFFICE_DATA_DIR ?? join(process.env.HERDR_APP_HOME ?? (existsSync(defaultHerdrHome) ? defaultHerdrHome : join(HOME, ".config", "agent-office")), "data", "office");
 const DAY = 86400000;
+
+async function atomicWriteJson(file, data) {
+  await mkdir(DATA, { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(data));
+  await rename(tmp, file);
+}
+
+function fmtShortTokens(n) {
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(Math.round(n));
+}
 
 async function newestDirs(dir, depth) {
   if (depth === 0) return [dir];
@@ -40,7 +54,7 @@ async function readRange(file, from, end) {
 async function codex() {
   const days = await newestDirs(join(HOME, ".codex", "sessions"), 3);
   const files = [];
-  for (const d of days.slice(0, 3)) {
+  for (const d of days.slice(0, 5)) {
     let names = [];
     try { names = await readdir(d); } catch { continue; }
     for (const n of names.filter((n) => n.endsWith(".jsonl"))) {
@@ -51,7 +65,7 @@ async function codex() {
   files.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs);
   let best = null;
   let bestAt = -1;
-  for (const { f, s } of files.slice(0, 8)) {
+  for (const { f, s } of files.slice(0, 24)) {
     const lines = (await readRange(f, Math.max(0, s.size - 400_000), s.size)).toString("utf8").split("\n").reverse();
     for (const line of lines) {
       if (!line.includes('"rate_limits"')) continue;
@@ -133,19 +147,54 @@ async function claudePlan() {
 // agy (Antigravity CLI) keeps no quota on disk: it asks Google each time. What it keeps is a
 // history of prompts with timestamps, so the office shows how many it got today.
 async function agy() {
-  const file = join(HOME, ".gemini", "antigravity-cli", "history.jsonl");
-  const s = await stat(file);
+  const base = join(HOME, ".gemini", "antigravity-cli");
   const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-  const text = (await readRange(file, Math.max(0, s.size - 2_000_000), s.size)).toString("utf8");
+  const sinceToday = midnight.getTime();
+  const since5h = Date.now() - 5 * 3600000;
   let prompts = 0;
   const convs = new Set();
-  for (const line of text.split("\n")) {
-    try {
-      const row = JSON.parse(line);
-      if (row.timestamp >= midnight.getTime()) { prompts++; if (row.conversationId) convs.add(row.conversationId); }
-    } catch { /* a cut-off first line */ }
-  }
-  return { prompts, conversations: convs.size };
+  try {
+    const file = join(base, "history.jsonl");
+    const s = await stat(file);
+    const text = (await readRange(file, Math.max(0, s.size - 2_000_000), s.size)).toString("utf8");
+    for (const line of text.split("\n")) {
+      try {
+        const row = JSON.parse(line);
+        if (row.timestamp >= sinceToday) { prompts++; if (row.conversationId) convs.add(row.conversationId); }
+      } catch { /* a cut-off first line */ }
+    }
+  } catch { /* history optional */ }
+
+  // Sum token consumption from today's local brain transcripts (PLANNER_RESPONSE entries).
+  const today = { replies: 0, input: 0, output: 0, cached: 0 };
+  const hours5 = { replies: 0, input: 0, output: 0, cached: 0 };
+  const brain = join(base, "brain");
+  try {
+    const dirs = await readdir(brain, { withFileTypes: true });
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      const tf = join(brain, d.name, ".system_generated", "logs", "transcript.jsonl");
+      let s;
+      try { s = await stat(tf); } catch { continue; }
+      if (s.mtimeMs < Math.min(sinceToday, since5h)) continue;
+      const text = (await readRange(tf, Math.max(0, s.size - 2_000_000), s.size)).toString("utf8");
+      for (const line of text.split("\n")) {
+        if (!line.includes('"PLANNER_RESPONSE"')) continue;
+        try {
+          const row = JSON.parse(line);
+          if (row.type !== "PLANNER_RESPONSE") continue;
+          const ts = Date.parse(row.created_at ?? "");
+          if (!Number.isFinite(ts)) continue;
+          const inp = Number(row.input_tokens) || 0;
+          const out = Number(row.output_tokens) || 0;
+          const cache = Number(row.cache_read_tokens) || 0;
+          if (ts >= sinceToday) { today.replies++; today.input += inp; today.output += out; today.cached += cache; }
+          if (ts >= since5h) { hours5.replies++; hours5.input += inp; hours5.output += out; hours5.cached += cache; }
+        } catch { /* partial line */ }
+      }
+    }
+  } catch { /* brain dir optional */ }
+  return { prompts, conversations: convs.size, today, hours5 };
 }
 
 // When a tool was last used, from the files it writes; null when it isn't installed.
@@ -164,9 +213,33 @@ async function newestCodexFile() {
 
 const WEEK = 7 * DAY;
 const now = Date.now();
-const [cx, cl, plan, ag] = await Promise.all([
+const quotaCacheFile = join(DATA, "quota-cache.json");
+let quotaCache = {};
+try { quotaCache = JSON.parse(await readFile(quotaCacheFile, "utf8")); } catch { quotaCache = {}; }
+
+const [cxRaw, cl, planRaw, ag] = await Promise.all([
   codex().catch(() => null), claude().catch(() => null), claudePlan(), agy().catch(() => null),
 ]);
+
+// Last-known-good persistence: never drop valid quota rings back to "沒有額度資料"
+// on transient empty sessions or partial writes.
+let cacheDirty = false;
+let cx = cxRaw;
+if (cx?.windows?.length) {
+  quotaCache.codex = { ...cx, savedAt: now };
+  cacheDirty = true;
+} else if (quotaCache.codex?.windows?.length && now - (quotaCache.codex.savedAt ?? 0) < WEEK) {
+  cx = quotaCache.codex;
+}
+let plan = planRaw;
+if (plan?.windows?.length) {
+  quotaCache.claude = { ...plan, savedAt: now };
+  cacheDirty = true;
+} else if (quotaCache.claude?.windows?.length && now - (quotaCache.claude.savedAt ?? 0) < WEEK) {
+  plan = quotaCache.claude;
+}
+if (cacheDirty) await atomicWriteJson(quotaCacheFile, quotaCache).catch(() => {});
+
 // After the readers: claude() writes the cache this looks at.
 const [seenClaude, seenCodex, seenAgy] = await Promise.all([
   lastUsed([join(DATA, "claude-cache.json"), join(DATA, "claude-usage.json")]),
@@ -178,7 +251,7 @@ const [seenClaude, seenCodex, seenAgy] = await Promise.all([
 const resetIfExpired = (w) => (w.resets_at && w.resets_at * 1000 <= now ? { ...w, used: 0 } : w);
 const providers = [];
 if (seenClaude && now - seenClaude < WEEK) {
-  const fresh = plan?.windows?.length && now - plan.at < WEEK;
+  const fresh = plan?.windows?.length && now - (plan.at ?? plan.savedAt ?? 0) < WEEK;
   providers.push({
     id: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: "#d97757", seen: seenClaude,
     windows: fresh ? plan.windows.map((w) => resetIfExpired({ label: w.label.replace("額度", ""), minutes: /週|week/i.test(w.label) ? 10080 : 300, used: w.used, resets_at: w.resets_at })) : [],
@@ -193,11 +266,21 @@ if (seenCodex && now - seenCodex < WEEK) {
   });
 }
 if (seenAgy && now - seenAgy < WEEK) {
+  const totalToday = (ag?.today?.input ?? 0) + (ag?.today?.output ?? 0);
+  const total5h = (ag?.hours5?.input ?? 0) + (ag?.hours5?.output ?? 0);
+  const counts = ag ? [
+    { value: ag.prompts, label: "今天提問" },
+    ...(ag.today?.replies ? [{ value: fmtShortTokens(totalToday), label: "今天消耗" }] : []),
+  ] : [];
+  const tokenSummary = ag?.today?.replies
+    ? `；今日 ${ag.today.replies} 次呼叫，輸出 ${ag.today.output}、輸入 ${ag.today.input}、快取 ${ag.today.cached} Token（近 5 小時 ${total5h} Token）`
+    : "";
   providers.push({
     id: "agy", name: "agy", icon: "icons/antigravity.svg", tint: null, seen: seenAgy, windows: [],
     count: ag ? { value: ag.prompts, label: "今天提問" } : null,
-    detail: ag ? `今天 ${ag.prompts} 次提問、${ag.conversations} 個對話。agy 的額度只存在 Google 的伺服器上，本機讀不到。` : null,
+    counts,
+    detail: ag ? `今天 ${ag.prompts} 次提問、${ag.conversations} 個對話${tokenSummary}（伺服器剩餘 % 無法由本機讀取）` : null,
   });
 }
 providers.sort((a, b) => b.seen - a.seen);
-console.log(JSON.stringify({ providers, codex: cx, claude: cl, claudePlan: plan }));
+console.log(JSON.stringify({ providers, codex: cx, claude: cl, claudePlan: plan, agy: ag }));

@@ -175,3 +175,39 @@ test("empty codex rate_limits and fresh claude sessions do not erase saved quota
     assert.deepEqual(by.claude.windows.map((w) => [w.label, w.used]), [["5 小時", 22]]);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("quota-cache preserves last known good quota and agy sums local brain token usage", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-lkg-agy-"));
+  try {
+    const now = Date.now();
+    const d = new Date();
+    const ymd = [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
+    const codexDir = join(home, ".codex", "sessions", ...ymd);
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, "rollout-1.jsonl"), JSON.stringify({
+      timestamp: new Date(now).toISOString(),
+      payload: { rate_limits: { plan_type: "plus", primary: { used_percent: 33, window_minutes: 300, resets_at: Math.floor(now / 1000) + 3600 } } },
+    }) + "\n");
+    const agyBase = join(home, ".gemini", "antigravity-cli");
+    const brainLog = join(agyBase, "brain", "conv-1", ".system_generated", "logs");
+    mkdirSync(brainLog, { recursive: true });
+    writeFileSync(join(agyBase, "history.jsonl"), JSON.stringify({ timestamp: now, conversationId: "conv-1", display: "hi" }) + "\n");
+    writeFileSync(join(brainLog, "transcript.jsonl"), JSON.stringify({
+      type: "PLANNER_RESPONSE", created_at: new Date(now).toISOString(),
+      input_tokens: 150000, output_tokens: 25000, cache_read_tokens: 90000,
+    }) + "\n");
+
+    const first = Object.fromEntries(run(home).providers.map((p) => [p.id, p]));
+    assert.deepEqual(first.codex.windows.map((w) => w.used), [33]);
+    assert.deepEqual(first.agy.counts, [{ value: 1, label: "今天提問" }, { value: "175K", label: "今天消耗" }]);
+
+    // Even if all Codex session logs later contain only empty rate_limits, quota-cache keeps last known good!
+    writeFileSync(join(codexDir, "rollout-1.jsonl"), JSON.stringify({
+      timestamp: new Date(now + 1000).toISOString(),
+      payload: { rate_limits: { primary: null, secondary: null } },
+    }) + "\n");
+    const second = Object.fromEntries(run(home).providers.map((p) => [p.id, p]));
+    assert.equal(second.codex.plan, "plus");
+    assert.deepEqual(second.codex.windows.map((w) => w.used), [33]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

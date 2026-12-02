@@ -459,16 +459,17 @@ function renderUsage(u) {
   const list = u.providers ?? [];
   if (!list.length) return setHtml($("usage"), `<div class="note">最近一週沒有偵測到 Claude Code、Codex 或 agy 的使用紀錄</div>`);
   const groups = list.map((p) => {
+    const tip = p.detail?.replace(/(\d{4,})/g, (n) => tokens(Number(n))) ?? null;
+    const counters = p.counts?.length ? p.counts : p.count ? [p.count] : [];
     const figures = p.windows?.length
       ? p.windows.map((w) => gauge(w.label ?? windowName(w.minutes), w.used, w.resets_at, w.minutes)).join("")
-      : p.count
-        ? counter(p.count.value, p.count.label, p.detail)
+      : counters.length
+        ? counters.map((c) => counter(c.value, c.label, tip)).join("")
         : `<div class="note" style="height:40px">沒有額度資料</div>`;
     const plan = p.plan ? ` · ${p.plan[0].toUpperCase()}${p.plan.slice(1)}` : "";
-    const tip = p.windows?.length ? p.detail?.replace(/(\d{4,})/g, (n) => tokens(Number(n))) : null;
     const src = `/herdr/${encodeURI(p.icon ?? "")}`;
     const icon = p.tint ? `<span class="icon">${mask(src, esc(p.tint))}</span>` : `<img class="icon" src="${esc(src)}" alt="">`;
-    return `<div class="provider"${tip ? ` title="${esc(tip)}"` : ""}><div class="name">${icon}<span>${esc(p.name + plan)}</span></div><div class="gauges">${figures}</div></div>`;
+    return `<div class="provider"${p.windows?.length && tip ? ` title="${esc(tip)}"` : ""}><div class="name">${icon}<span>${esc(p.name + plan)}</span></div><div class="gauges">${figures}</div></div>`;
   });
   setHtml($("usage"), groups.join(`<div class="sep"></div>`));
 }
