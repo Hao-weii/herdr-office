@@ -59,6 +59,7 @@ export default class Office extends View {
     this.errands = {};
     this.rested = {};
     this.showCourtyard = props()?.scene === "courtyard";
+    this.showUsage = props()?.scene === "usage";
     // Newcomers standing in the doorway (address -> since).
     this.entering = {};
     this.clock = clockText();
@@ -316,7 +317,7 @@ export default class Office extends View {
   refresh(cx) {
     cx.spawn(async (cx) => {
       try {
-        const r = await runNode([`${appHome()}/mods/office/usage.mjs`], { timeout: 20000 });
+        const r = await runNode([`${appHome()}/mods/office/usage.mjs`], { timeout: 25000 });
         this.usage = JSON.parse(r.stdout);
       } catch { /* keep the last reading */ }
       cx.notify();
@@ -689,6 +690,7 @@ export default class Office extends View {
     const f = P.meeting?.participants.includes(address) ? 0 : P.officeOf[address];
     if (f == null) return;
     this.floor = f;
+    if (this.showUsage) this.showUsage = false;
     this.showCourtyard = !!P.trips[address]?.place;
     cx?.notify();
   }
@@ -704,14 +706,16 @@ export default class Office extends View {
       .child(div().font_semibold().child(label));
     const outside = Object.values(P.trips).filter((step) => step.place).length;
     return h_flex().id("office-tabs").flex_none().h(TABS_H).px(10).pt(8).gap(6).items_center().overflow_x_scroll()
-      .child(tab("office-tab-courtyard", "中庭", this.showCourtyard)
-        .on_click((_e, cx) => { this.showCourtyard = true; cx.notify(); })
+      .child(tab("office-tab-courtyard", "中庭", this.showCourtyard && !this.showUsage)
+        .on_click((_e, cx) => { this.showCourtyard = true; this.showUsage = false; cx.notify(); })
         .when(outside > 0, (el) => el.child(div().text_color(t.dim).child(String(outside)))))
-      .children(by.map((o, i) => tab(`office-tab-${i}`, P.offices === 1 ? "辦公室" : `${i + 1}F`, !this.showCourtyard && i === P.floor)
-        .on_click((_e, cx) => { this.floor = i; this.showCourtyard = false; cx.notify(); })
+      .children(by.map((o, i) => tab(`office-tab-${i}`, P.offices === 1 ? "辦公室" : `${i + 1}F`, !this.showCourtyard && !this.showUsage && i === P.floor)
+        .on_click((_e, cx) => { this.floor = i; this.showCourtyard = false; this.showUsage = false; cx.notify(); })
         .child(div().text_color(t.dim).child(String(o.n)))
         .when(o.blocked > 0, (el) => el.child(div().w(7).h(7).rounded(4).bg(t.blocked)
-          .tooltip(`${o.blocked} 位等你回覆`).loop("opacity", { from: 0.25, to: 1, period: 900 })))));
+          .tooltip(`${o.blocked} 位等你回覆`).loop("opacity", { from: 0.25, to: 1, period: 900 })))))
+      .child(tab("office-tab-usage", "用量", this.showUsage)
+        .on_click((_e, cx) => { this.showUsage = true; this.showCourtyard = false; cx.notify(); }));
   }
 
   trackWalk(placed, key) {
@@ -826,13 +830,14 @@ export default class Office extends View {
         .when(!!g.spaceName && g.spaceName !== g.label, (el) => el.child(div().text_size(9).text_color(t.dim).truncate().child(`· ${g.spaceName}`)))
         .child(div().px(4).rounded(5).bg(t.raised).text_size(9).text_color(t.muted).child(String(g.agents.length))))
       .children(g.agents.map(row)));
-    const box = div().id('office-roster').mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_y_scrollbar();
-    return (fill ? box.flex_1().min_h(0) : box.flex_none().max_h(ROSTER_MAX + 28))
-      .child(h_flex().px(8).h(28).gap(4).items_center()
+    const box = v_flex().id('office-roster').mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_hidden();
+    const scroll = v_flex().id('office-roster-scroll').w_full().p(5).overflow_y_scrollbar().children(entries);
+    return (fill ? box.flex_1().min_h(0) : box.flex_none())
+      .child(h_flex().flex_none().px(8).h(28).gap(4).items_center()
         .child(div().flex_1().text_size(10).text_color(t.muted).child(`${groups.length} 組 · ${list.length} 位`))
         .children([['project','分組'],['flat','平鋪']].map(([value,label]) => div().id(`roster-${value}`).px(6).py(3).rounded(6).bg(mode === value ? t.selected : t.raised).text_size(10).text_color(mode === value ? t.foreground : t.muted)
           .on_click((_e,cx) => { setShared('office.rosterGroup',value); cx.notify(); }).child(label))))
-      .child(v_flex().p(5).children(entries));
+      .child(fill ? scroll.flex_1().min_h(0) : scroll.max_h(ROSTER_MAX));
   }
 
   // Start a meeting; while one runs, its progress and a stop button; after, its minutes.
@@ -925,8 +930,10 @@ export default class Office extends View {
         const w = Math.floor(size.width) - 20, h = Math.floor(size.height) - 8;
         if (w !== this.stageW || h !== this.stageH) { this.stageW = w; this.stageH = h; cx.notify(); }
       })
-      .child(div().rounded(8).overflow_hidden().border(1).border_color(t.border)
-        .child(this.showCourtyard ? this.courtyard(list, t, P) : this.scene(list, t, P)));
+      .child(this.showUsage
+        ? div().size_full().rounded(8).overflow_hidden().border(1).border_color(t.border).bg(t.surface).child(this.usageBoard(t))
+        : div().rounded(8).overflow_hidden().border(1).border_color(t.border)
+            .child(this.showCourtyard ? this.courtyard(list, t, P) : this.scene(list, t, P)));
     const emptyState = v_flex().flex_none().p(16).gap(4).items_center().text_size(12).text_color(t.muted)
       .child("辦公室還沒有人上班")
       .child("在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來");

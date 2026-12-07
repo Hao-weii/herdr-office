@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -50,9 +51,47 @@ function fakeHome() {
 function run(home, appHome = join(home, ".config", "herdr-app"), extraEnv = {}) {
   const out = execFileSync(process.execPath, [USAGE], {
     encoding: "utf8",
-    env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: appHome, OFFICE_SKIP_AGY_CLI: "1", ...extraEnv },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, "AppData", "Roaming"),
+      LOCALAPPDATA: join(home, "AppData", "Local"),
+      XDG_CONFIG_HOME: join(home, ".config"),
+      CODEX_HOME: "",
+      CODEX_USAGE_FILE: "",
+      AGY_USAGE_FILE: "",
+      HERDR_APP_HOME: appHome,
+      OFFICE_SKIP_AGY_CLI: "1",
+      OFFICE_SKIP_CODEX_CLI: "1",
+      ...extraEnv,
+    },
   });
   return JSON.parse(out);
+}
+
+function createCodexLogsDb(codexHome, rows) {
+  mkdirSync(codexHome, { recursive: true });
+  const db = new DatabaseSync(join(codexHome, "logs_2.sqlite"));
+  try {
+    db.exec(`
+      CREATE TABLE logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER,
+        ts_nanos INTEGER,
+        target TEXT,
+        feedback_log_body TEXT
+      );
+    `);
+    const stmt = db.prepare(
+      "INSERT INTO logs (ts, ts_nanos, target, feedback_log_body) VALUES (?, ?, ?, ?)"
+    );
+    for (const r of rows) {
+      stmt.run(r.ts, r.ts_nanos ?? 0, r.target ?? "codex_api::endpoint::responses_websocket", r.body);
+    }
+  } finally {
+    db.close();
+  }
 }
 
 test("HERDR_APP_HOME overrides the default app data directory", () => {
@@ -260,5 +299,544 @@ test("agy official /usage JSON parses 5h/weekly windows, caches for 5m and prese
     // Subsequent call without CLI reuses cached quota-cache.json seamlessly.
     const cached = run(home, undefined, { OFFICE_SKIP_AGY_CLI: "1" });
     assert.equal(cached.providers.find((p) => p.id === "agy").windows.length, 4);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex sqlite reads codex.rate_limits websocket events", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-sqlite-rl-"));
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const reset5h = nowSec + 3600;
+    const reset7d = nowSec + 86400;
+    createCodexLogsDb(join(home, ".codex"), [
+      {
+        ts: nowSec - 10,
+        body: `websocket event: ${JSON.stringify({
+          type: "codex.rate_limits",
+          rate_limits: {
+            plan_type: "pro",
+            limit_id: "codex",
+            primary: { used_percent: 37, window_minutes: 300, reset_at: reset5h },
+            secondary: { used_percent: 62, window_minutes: 10080, reset_at: reset7d },
+          },
+        })}`,
+      },
+    ]);
+
+    const u = run(home);
+    const codex = u.providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.equal(codex.plan, "pro");
+    assert.equal(u.codex.source, "sqlite");
+    assert.deepEqual(
+      codex.windows.map((w) => [w.minutes, w.used, w.resets_at]),
+      [
+        [300, 37, reset5h],
+        [10080, 62, reset7d],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex sqlite reads error usage_limit_reached headers with reset-after seconds", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-sqlite-err-"));
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const eventTs = nowSec - 15;
+    const reset7d = nowSec + 86400;
+    createCodexLogsDb(join(home, ".codex"), [
+      {
+        ts: eventTs,
+        body: `websocket event: ${JSON.stringify({
+          type: "error",
+          error: { code: "usage_limit_reached", message: "limit reached" },
+          headers: {
+            "X-Codex-Primary-Used-Percent": "100",
+            "X-Codex-Primary-Reset-After-Seconds": "7200",
+            "X-Codex-Secondary-Used-Percent": "64",
+            "X-Codex-Secondary-Reset-At": String(reset7d),
+          },
+        })}`,
+      },
+    ]);
+
+    const u = run(home);
+    const codex = u.providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.equal(u.codex.source, "sqlite-error");
+    assert.deepEqual(
+      codex.windows.map((w) => [w.minutes, w.used, w.resets_at]),
+      [
+        [300, 100, eventTs + 7200],
+        [10080, 64, reset7d],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex sqlite 100% exhausted window is not overwritten by newer same-cycle jsonl reading", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-sqlite-merge-"));
+  try {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const reset5h = nowSec + 3600;
+    const reset7d = nowSec + 86400;
+    const d = new Date(now);
+    const ymd = [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
+
+    createCodexLogsDb(join(home, ".codex"), [
+      {
+        ts: nowSec - 60,
+        body: `websocket event: ${JSON.stringify({
+          type: "codex.rate_limits",
+          rate_limits: {
+            plan_type: "team",
+            limit_id: "codex",
+            primary: { used_percent: 100, window_minutes: 300, reset_at: reset5h },
+            secondary: { used_percent: 50, window_minutes: 10080, reset_at: reset7d },
+          },
+        })}`,
+      },
+    ]);
+
+    const codexDir = join(home, ".codex", "sessions", ...ymd);
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, "rollout-newer.jsonl"), JSON.stringify({
+      timestamp: new Date(now - 10_000).toISOString(),
+      payload: {
+        type: "token_count",
+        rate_limits: {
+          plan_type: "team",
+          limit_id: "codex",
+          primary: { used_percent: 82, window_minutes: 300, resets_at: reset5h },
+          secondary: { used_percent: 55, window_minutes: 10080, resets_at: reset7d },
+        },
+      },
+    }) + "\n");
+
+    const codex = run(home).providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.deepEqual(
+      codex.windows.map((w) => [w.minutes, w.used]),
+      [
+        [300, 100],
+        [10080, 55],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex jsonl prefers limit_id codex over newer specialized limit_id", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-jsonl-limitid-"));
+  try {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const d = new Date(now);
+    const ymd = [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
+    const codexDir = join(home, ".codex", "sessions", ...ymd);
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, "rollout-limit-id.jsonl"), [
+      JSON.stringify({
+        timestamp: new Date(now - 60_000).toISOString(),
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "plus",
+            limit_id: "codex",
+            primary: { used_percent: 42, window_minutes: 300, resets_at: nowSec + 3600 },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(now - 5_000).toISOString(),
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "plus",
+            limit_id: "spark",
+            primary: { used_percent: 91, window_minutes: 300, resets_at: nowSec + 3600 },
+          },
+        },
+      }),
+    ].join("\n") + "\n");
+
+    const codex = run(home).providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.deepEqual(codex.windows.map((w) => [w.minutes, w.used]), [[300, 42]]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex jsonl scans archived_sessions when sessions dir is absent", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-jsonl-archived-"));
+  try {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const archivedDir = join(home, ".codex", "archived_sessions");
+    mkdirSync(archivedDir, { recursive: true });
+    writeFileSync(join(archivedDir, "rollout-archived.jsonl"), JSON.stringify({
+      timestamp: new Date(now - 30_000).toISOString(),
+      payload: {
+        type: "token_count",
+        rate_limits: {
+          plan_type: "plus",
+          limit_id: "codex",
+          primary: { used_percent: 58, window_minutes: 300, resets_at: nowSec + 3600 },
+        },
+      },
+    }) + "\n");
+
+    const codex = run(home).providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.equal(codex.plan, "plus");
+    assert.deepEqual(codex.windows.map((w) => [w.minutes, w.used]), [[300, 58]]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex jsonl marks highest active window as 100% on newer task_complete usage_limit_exceeded", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-jsonl-reject-"));
+  try {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const d = new Date(now);
+    const ymd = [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
+    const codexDir = join(home, ".codex", "sessions", ...ymd);
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, "rollout-reject.jsonl"), [
+      JSON.stringify({
+        timestamp: new Date(now - 60_000).toISOString(),
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "team",
+            limit_id: "codex",
+            primary: { used_percent: 88, window_minutes: 300, resets_at: nowSec + 3600 },
+            secondary: { used_percent: 30, window_minutes: 10080, resets_at: nowSec + 86400 },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(now - 10_000).toISOString(),
+        payload: {
+          type: "task_complete",
+          error: { codex_error_info: "usage_limit_exceeded" },
+        },
+      }),
+    ].join("\n") + "\n");
+
+    const codex = run(home).providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.deepEqual(
+      codex.windows.map((w) => [w.minutes, w.used]),
+      [
+        [300, 100],
+        [10080, 30],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("codex app-server response via CODEX_USAGE_FILE parses rateLimitsByLimitId.codex", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-codex-appserver-"));
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const reset5h = nowSec + 3600;
+    const reset7d = nowSec + 86400;
+    const sampleFile = join(home, "codex-appserver.json");
+    writeFileSync(sampleFile, JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: {
+        rateLimitsByLimitId: {
+          spark: {
+            limitId: "spark",
+            planType: "pro",
+            primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: reset5h },
+          },
+          codex: {
+            limitId: "codex",
+            planType: "pro",
+            primary: { usedPercent: 54, windowDurationMins: 10080, resetsAt: reset7d },
+            secondary: { usedPercent: 19, windowDurationMins: 300, resetsAt: reset5h },
+          },
+        },
+      },
+    }));
+
+    const u = run(home, undefined, { CODEX_USAGE_FILE: sampleFile });
+    const codex = u.providers.find((p) => p.id === "codex");
+    assert.ok(codex);
+    assert.equal(codex.plan, "pro");
+    assert.equal(u.codex.source, "app-server");
+    assert.deepEqual(
+      codex.windows.map((w) => [w.minutes, w.used, w.resets_at]),
+      [
+        [300, 19, reset5h],
+        [10080, 54, reset7d],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("claude falls back to ~/.claude.json cachedUsageUtilization and ignores mismatched accountUuid", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-claude-json-"));
+  const mismatchHome = mkdtempSync(join(tmpdir(), "herdr-office-claude-mismatch-"));
+  try {
+    const now = Date.now();
+    const reset5h = new Date(Math.floor((now + 3600_000) / 1000) * 1000);
+    const reset7d = new Date(Math.floor((now + 86400_000) / 1000) * 1000);
+
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "acct-1" },
+      cachedUsageUtilization: {
+        accountUuid: "acct-1",
+        fetchedAtMs: now - 5_000,
+        utilization: {
+          five_hour: { utilization: 34.6, resets_at: reset5h.toISOString() },
+          seven_day: { utilization: 61.2, resets_at: reset7d.toISOString() },
+        },
+      },
+    }));
+
+    const matched = run(home);
+    const claude = matched.providers.find((p) => p.id === "claude");
+    assert.ok(claude);
+    assert.equal(matched.claudePlan.source, "claude-json");
+    assert.deepEqual(
+      claude.windows.map((w) => [w.label, w.used, w.resets_at]),
+      [
+        ["5 小時", 35, Math.floor(reset5h.getTime() / 1000)],
+        ["每週", 61, Math.floor(reset7d.getTime() / 1000)],
+      ]
+    );
+
+    writeFileSync(join(mismatchHome, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "acct-current" },
+      cachedUsageUtilization: {
+        accountUuid: "acct-old",
+        fetchedAtMs: now - 5_000,
+        utilization: {
+          five_hour: { utilization: 80, resets_at: reset5h.toISOString() },
+        },
+      },
+    }));
+
+    const mismatched = run(mismatchHome);
+    assert.equal(mismatched.claudePlan, null);
+    assert.equal(mismatched.providers.find((p) => p.id === "claude"), undefined);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(mismatchHome, { recursive: true, force: true });
+  }
+});
+
+test("claude prefers ~/.claude/usage-status.json when newer than claude-usage.json", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-claude-usage-status-"));
+  try {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const data = join(home, ".config", "herdr-app", "data", "office");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "claude-usage.json"), JSON.stringify({
+      at: now - 60_000,
+      windows: [
+        { label: "5 小時額度", used: 15, resets_at: nowSec + 3600 },
+        { label: "每週額度", used: 30, resets_at: nowSec + 86400 },
+      ],
+    }));
+
+    const claudeDir = join(home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, "usage-status.json"), JSON.stringify({
+      _received_at_ts: nowSec - 5,
+      rate_limits: {
+        five_hour: { used_percentage: 48, resets_at: nowSec + 3600 },
+        seven_day: { used_percentage: 77, resets_at: nowSec + 86400 },
+      },
+    }));
+
+    const u = run(home);
+    const claude = u.providers.find((p) => p.id === "claude");
+    assert.ok(claude);
+    assert.equal(u.claudePlan.source, "usage-status");
+    assert.deepEqual(
+      claude.windows.map((w) => [w.label, w.used]),
+      [
+        ["5 小時", 48],
+        ["每週", 77],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("agy carries forward unexpired cached windows when newer probe returns partial buckets", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-agy-carry-"));
+  try {
+    const now = Date.now();
+    const agyBase = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(agyBase, { recursive: true });
+    writeFileSync(join(agyBase, "history.jsonl"), JSON.stringify({ timestamp: now, conversationId: "c1", display: "hi" }) + "\n");
+
+    const sampleFile = join(home, "agy-usage.json");
+    writeFileSync(sampleFile, JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                { id: "gemini-5h", window: "5h", remaining_fraction: 0.88, reset_time: new Date(now + 3600_000).toISOString() },
+                { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.75, reset_time: new Date(now + 86400_000).toISOString() },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-5h", window: "5h", remaining_fraction: 0.9, reset_time: new Date(now + 3600_000).toISOString() },
+                { id: "3p-weekly", window: "weekly", remaining_fraction: 0.45, reset_time: new Date(now + 86400_000).toISOString() },
+              ],
+            },
+          ],
+        },
+      },
+    }));
+
+    const first = run(home, undefined, { OFFICE_SKIP_AGY_CLI: "0", AGY_USAGE_FILE: sampleFile });
+    assert.equal(first.providers.find((p) => p.id === "agy").windows.length, 4);
+
+    // Expire the 5m AGY_TTL in quota-cache.json so the second run probes AGY_USAGE_FILE again.
+    const cacheFile = join(home, ".config", "herdr-app", "data", "office", "quota-cache.json");
+    const cache = JSON.parse(readFileSync(cacheFile, "utf8"));
+    cache.agy.fetchedAt = now - 10 * 60_000;
+    writeFileSync(cacheFile, JSON.stringify(cache));
+
+    writeFileSync(sampleFile, JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-5h", window: "5h", remaining_fraction: 0.6, reset_time: new Date(now + 3600_000).toISOString() },
+              ],
+            },
+          ],
+        },
+      },
+    }));
+
+    const second = run(home, undefined, { OFFICE_SKIP_AGY_CLI: "0", AGY_USAGE_FILE: sampleFile });
+    const agy = second.providers.find((p) => p.id === "agy");
+    assert.deepEqual(
+      agy.windows.map((w) => [w.label, w.minutes, Math.round(w.used)]),
+      [
+        ["Gem 5h", 300, 12],
+        ["Gem 週", 10080, 25],
+        ["3P 5h", 300, 40],
+        ["3P 週", 10080, 55],
+      ]
+    );
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("projectUsage aggregates today tokens across Claude Code, Codex, and agy sorted descending", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-proj-usage-"));
+  try {
+    const now = Date.now();
+    const d = new Date(now);
+    const ymd = [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
+
+    // 1. Claude Code: one project resolved from row.cwd, another from encoded project folder name.
+    const claudeProj1 = join(home, ".claude", "projects", "C--Users-me-GitHub-herdr-office");
+    const claudeProj2 = join(home, ".claude", "projects", "C--Users-me-GitHub-dir-only-app");
+    mkdirSync(claudeProj1, { recursive: true });
+    mkdirSync(claudeProj2, { recursive: true });
+    writeFileSync(join(claudeProj1, "session.jsonl"), JSON.stringify({
+      type: "assistant",
+      timestamp: new Date(now - 60_000).toISOString(),
+      cwd: "C:\\Users\\me\\GitHub\\herdr-office",
+      message: {
+        id: "cl_1",
+        usage: { output_tokens: 1000, input_tokens: 2000, cache_creation_input_tokens: 500, cache_read_input_tokens: 10000 },
+      },
+    }) + "\n");
+    writeFileSync(join(claudeProj2, "session.jsonl"), JSON.stringify({
+      type: "assistant",
+      timestamp: new Date(now - 50_000).toISOString(),
+      message: {
+        id: "cl_2",
+        usage: { output_tokens: 500, input_tokens: 1500, cache_creation_input_tokens: 0, cache_read_input_tokens: 3000 },
+      },
+    }) + "\n");
+
+    // 2. Codex: today's sessions/YYYY/MM/DD/*.jsonl with session_meta.cwd + token_count (both last_token_usage and total_token_usage).
+    const codexDir = join(home, ".codex", "sessions", ...ymd);
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, "rollout-shared.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { cwd: "C:/Users/me/GitHub/herdr-office" } }),
+      JSON.stringify({
+        timestamp: new Date(now - 30_000).toISOString(),
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: { input_tokens: 4000, cached_input_tokens: 1000, output_tokens: 500 } },
+        },
+      }),
+    ].join("\n") + "\n");
+    writeFileSync(join(codexDir, "rollout-big.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { cwd: "C:/Users/me/GitHub/big-codex-proj" } }),
+      JSON.stringify({
+        timestamp: new Date(now - 25_000).toISOString(),
+        payload: {
+          type: "token_count",
+          info: { total_token_usage: { input_tokens: 10000, cached_input_tokens: 2000, output_tokens: 1000 } },
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(now - 20_000).toISOString(),
+        payload: {
+          type: "token_count",
+          info: { total_token_usage: { input_tokens: 25000, cached_input_tokens: 5000, output_tokens: 3000 } },
+        },
+      }),
+    ].join("\n") + "\n");
+
+    // 3. agy: history.jsonl maps conv-agy -> herdr-office; conv-solo falls back to "Antigravity".
+    const agyBase = join(home, ".gemini", "antigravity-cli");
+    const brainShared = join(agyBase, "brain", "conv-agy", ".system_generated", "logs");
+    const brainSolo = join(agyBase, "brain", "conv-solo", ".system_generated", "logs");
+    mkdirSync(brainShared, { recursive: true });
+    mkdirSync(brainSolo, { recursive: true });
+    writeFileSync(join(agyBase, "history.jsonl"), [
+      JSON.stringify({ timestamp: now - 10_000, conversationId: "conv-agy", cwd: "C:/Users/me/GitHub/herdr-office", display: "hi" }),
+      JSON.stringify({ timestamp: now - 8_000, conversationId: "conv-solo", display: "solo" }),
+    ].join("\n") + "\n");
+    writeFileSync(join(brainShared, "transcript.jsonl"), JSON.stringify({
+      type: "PLANNER_RESPONSE",
+      created_at: new Date(now - 5_000).toISOString(),
+      input_tokens: 1000,
+      output_tokens: 200,
+      cache_read_tokens: 800,
+    }) + "\n");
+    writeFileSync(join(brainSolo, "transcript.jsonl"), JSON.stringify({
+      type: "PLANNER_RESPONSE",
+      created_at: new Date(now - 4_000).toISOString(),
+      input_tokens: 700,
+      output_tokens: 300,
+      cache_read_tokens: 0,
+    }) + "\n");
+
+    const u = run(home);
+    assert.ok(u.projectUsage);
+    assert.equal(u.projectUsage.totalToday, 54000);
+    assert.deepEqual(
+      u.projectUsage.today.map((p) => [p.name, p.tokens, p.sources]),
+      [
+        ["big-codex-proj", 28000, ["codex"]],
+        ["herdr-office", 20000, ["claude", "codex", "agy"]],
+        ["dir-only-app", 5000, ["claude"]],
+        ["Antigravity", 1000, ["agy"]],
+      ]
+    );
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

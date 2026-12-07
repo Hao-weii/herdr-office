@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue } from "/logic.js";
+import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -25,7 +25,7 @@ const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.inn
 
 let data = null;
 let stageW = 380, stageH = 640;
-let floor = 0, demoFloor = null, showCourtyard = false, lastFocus;
+let floor = 0, demoFloor = null, showCourtyard = false, showUsage = false, lastFocus;
 let trips = {}, courtyardNext = Infinity, watering = null;
 let clock = clockText();
 const last = {}, walking = {};
@@ -145,7 +145,12 @@ async function setRosterMode(mode) {
 }
 
 
+const PEEK_MODE_STORAGE = 'office.peek.mode.v1';
 let dualScene = false, inspectorTab = 'live', inspectorAddress = null;
+let peekMode = 'summary', lastPeekLines = [];
+try {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(PEEK_MODE_STORAGE) === 'raw') peekMode = 'raw';
+} catch { /* storage unavailable */ }
 let peekVersion = 0, peekBusy = false, peekFor = '', peekAt = 0, inlineBusy = false;
 const isWide = () => window.innerWidth >= 960;
 const dualOn = () => isWide() && dualScene;
@@ -208,6 +213,7 @@ function finishStageDrag(event, suppress = false) {
 
 $('stage').addEventListener('dragstart', (event) => event.preventDefault());
 $('stage').addEventListener('pointerdown', (event) => {
+  if (showUsage || event.target?.closest?.('#usage-board')) return;
   if (stageDrag || ![0, 1].includes(event.button) || event.button === 0 && isStageInteractive(event.target)) return;
   const card = event.button === 0 ? event.target.closest?.('#scene, #courtyard-scene') : null;
   const key = card ? card.id === 'courtyard-scene' ? 'courtyard' : 'scene' : null;
@@ -243,12 +249,14 @@ $('stage').addEventListener('click', (event) => {
 }, { capture: true });
 $('stage').addEventListener('auxclick', (event) => { if (event.button === 1) event.preventDefault(); });
 $('stage').addEventListener('wheel', (event) => {
+  if (showUsage || event.target?.closest?.('#usage-board')) return;
   event.preventDefault();
   if (stageDrag?.active) return;
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stageH : 1);
   zoomStage(stageZoom * Math.exp(-delta * 0.0015));
 }, { passive: false });
 $('stage').addEventListener('dblclick', (event) => {
+  if (showUsage || event.target?.closest?.('#usage-board')) return;
   if (!isStageInteractive(event.target) && !event.target.closest?.('#scene, #courtyard-scene')) { event.preventDefault(); resetStage(); }
 });
 $('stage-tools').addEventListener('click', (event) => {
@@ -685,9 +693,89 @@ const goTo = (address) => {
   const f = meetingOn(data?.meeting) && data.meeting.participants.includes(address) ? 0 : officeOf[address];
   if (f == null) return;
   floor = f;
+  showUsage = false;
   showCourtyard = !!trips[address]?.place;
   render();
 };
+
+const USAGE_BOARD_ACCENTS = { claude: "#e87a4a", codex: "#38bdf8", agy: "#638cff" };
+
+function renderUsageBoard(u) {
+  const el = $("usage-board");
+  if (!el) return;
+  if (!u) return setHtml(el, '<div class="ub-card"><div class="ub-empty">讀取用量中…</div></div>');
+  const providers = u.providers ?? [];
+  const cards = providers.map((p) => {
+    const accent = USAGE_BOARD_ACCENTS[p.id] ?? "var(--accent)";
+    const src = `/herdr/${encodeURI(p.icon ?? "")}`;
+    const icon = p.tint
+      ? `<span class="icon">${mask(esc(src), esc(p.tint))}</span>`
+      : `<img class="icon" src="${esc(src)}" alt="">`;
+    const plan = p.plan ? `<span class="ub-plan">${esc(p.plan[0].toUpperCase() + p.plan.slice(1))}</span>` : "";
+    const windows = p.windows ?? [];
+    const rows = windows.length
+      ? windows.map((w) => {
+          const used = w.resets_at && w.resets_at * 1000 <= Date.now() ? 0 : Math.max(0, Math.min(100, R(w.used)));
+          const barColor = used >= 85 ? "var(--blocked)" : used >= 60 ? "var(--working)" : accent;
+          const warning = quotaPacing({ used, minutes: w.minutes, resetsAt: w.resets_at });
+          const resetLabel = w.resets_at ? resetsIn(w.resets_at) : "尚無重置時間";
+          return `<div class="ub-row" style="--ub-bar:${barColor}">`
+            + `<div class="ub-row-top"><span class="ub-label">${esc(w.label ?? windowName(w.minutes))}</span><span class="ub-pct">${used}% 已用</span></div>`
+            + `<div class="ub-track"><div class="ub-fill" style="width:${used}%"></div><i class="ub-tick"></i></div>`
+            + `<div class="ub-row-sub"><span class="ub-warn">${warning ? `⚡ ${esc(warning)}` : ""}</span><span>${esc(resetLabel)}</span></div>`
+            + `</div>`;
+        }).join("")
+      : `<div class="ub-empty">目前沒有額度視窗資料</div>`;
+    return `<section class="ub-card" style="--ub-accent:${accent}">`
+      + `<div class="ub-head"><span class="ub-icon">${icon}</span><b>${esc(p.name)}</b>${plan}</div>`
+      + `<div class="ub-rows">${rows}</div>`
+      + `</section>`;
+  });
+
+  const toolItems = u.toolUsage?.today ?? [];
+  const totalToolToday = u.toolUsage?.totalToday ?? 0;
+  const toolHtml = toolItems.length
+    ? `<div class="ub-proj-list">${toolItems.map((item) => {
+        const share = totalToolToday > 0 ? R((item.tokens / totalToolToday) * 100) : 0;
+        const pct = Math.max(3, share);
+        const color = USAGE_BOARD_ACCENTS[item.id] ?? "var(--accent)";
+        const tip = `輸入 ${tokens(item.input ?? 0)} · 輸出 ${tokens(item.output ?? 0)} · 快取 ${tokens(item.cached ?? 0)}（${item.replies ?? 0} 次回覆）`;
+        return `<div class="ub-proj" title="${esc(tip)}">`
+          + `<div class="ub-proj-top"><span class="dot" style="background:${color};flex:none"></span><span class="ub-proj-name">${esc(item.name)} <small style="color:var(--dim);margin-left:4px">${share}%</small></span><span class="ub-proj-tok" style="color:${color}">${Number(item.tokens).toLocaleString()}</span></div>`
+          + `<div class="ub-proj-bar" style="margin-left:14px"><i style="width:${pct}%;background:${color}"></i></div>`
+          + `</div>`;
+      }).join("")}</div>`
+    : `<div class="ub-empty">今天尚未偵測到工具 Token 消耗紀錄</div>`;
+
+  cards.push(
+    `<section class="ub-card" style="--ub-accent:#a855f7">`
+      + `<div class="ub-head"><span class="ub-icon">⚡</span><b>今日工具用量</b>${totalToolToday > 0 ? `<span class="ub-total">合計 ${Number(totalToolToday).toLocaleString()} tok</span>` : ""}</div>`
+      + toolHtml
+      + `</section>`
+  );
+
+  const projects = u.projectUsage?.today ?? [];
+  const totalToday = u.projectUsage?.totalToday ?? 0;
+  const maxTok = projects[0]?.tokens || 1;
+  const projHtml = projects.length
+    ? `<div class="ub-proj-list">${projects.map((proj, idx) => {
+        const pct = Math.max(3, R((proj.tokens / maxTok) * 100));
+        const tip = `輸入 ${tokens(proj.input ?? 0)} · 輸出 ${tokens(proj.output ?? 0)} · 快取 ${tokens(proj.cached ?? 0)}（${proj.replies ?? 0} 次回覆）`;
+        return `<div class="ub-proj" title="${esc(tip)}">`
+          + `<div class="ub-proj-top"><span class="ub-rank">${idx + 1}</span><span class="ub-proj-name">${esc(proj.name)}</span><span class="ub-proj-tok">${Number(proj.tokens).toLocaleString()}</span></div>`
+          + `<div class="ub-proj-bar"><i style="width:${pct}%"></i></div>`
+          + `</div>`;
+      }).join("")}</div>`
+    : `<div class="ub-empty">今天尚未偵測到專案 Token 消耗紀錄</div>`;
+
+  cards.push(
+    `<section class="ub-card" style="--ub-accent:#22c55e">`
+      + `<div class="ub-head"><span class="ub-icon">📁</span><b>今日專案消耗</b>${totalToday > 0 ? `<span class="ub-total">合計 ${Number(totalToday).toLocaleString()} tok</span>` : ""}</div>`
+      + projHtml
+      + `</section>`
+  );
+  setHtml(el, cards.join(""));
+}
 
 // The offices as tabs above the room: "1F · 8"; one where somebody waits gets a blinking dot.
 function renderTabs(list, P) {
@@ -696,9 +784,10 @@ function renderTabs(list, P) {
   const by = Array.from({ length: P.offices }, () => ({ n: 0, blocked: 0 }));
   for (const a of list) { const o = by[officeOf[a.address]]; if (!o) continue; o.n++; if (a.status === "blocked") o.blocked++; }
   const outside = Object.values(trips).filter((step) => step.place).length;
-  setHtml(el, `<div class="tab${showCourtyard ? " on" : ""}" data-courtyard="true"><b>中庭</b>${outside ? `<span>${outside}</span>` : ""}</div>`
-    + by.map((o, i) => `<div class="tab${!showCourtyard && i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
+  setHtml(el, `<div class="tab${showCourtyard && !showUsage ? " on" : ""}" data-courtyard="true"><b>中庭</b>${outside ? `<span>${outside}</span>` : ""}</div>`
+    + by.map((o, i) => `<div class="tab${!showCourtyard && !showUsage && i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
     + `<b>${P.offices === 1 ? "辦公室" : `${i + 1}F`}</b><span>${o.n}</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join("")
+    + `<div class="tab${showUsage ? " on" : ""}" data-usage="true"><b>用量</b></div>`
     + `<div class="world-switcher" role="group" aria-label="世界風格" aria-busy="${stylePending}">${STYLES.map((s) => `<button type="button" class="${s.id === (data.style ?? 'modern') ? 'on' : ''}" data-style="${s.id}" aria-pressed="${s.id === (data.style ?? 'modern')}"${stylePending ? ' disabled' : ''}>${esc(s.label)}</button>`).join('')}</div>`);
 }
 
@@ -1092,20 +1181,62 @@ function selectInspector(address) {
   renderInspector();
 }
 
+function shortCwd(cwd) {
+  if (!cwd) return '';
+  const parts = String(cwd).replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts.length <= 2 ? parts.join('/') : parts.slice(-2).join('/');
+}
+
+function syncPeekModeUi() {
+  const feed = $('activity-feed'), raw = $('terminal-peek'), bar = $('peek-toolbar');
+  if (feed) feed.hidden = peekMode !== 'summary';
+  if (raw) raw.hidden = peekMode !== 'raw';
+  if (bar) {
+    for (const btn of bar.querySelectorAll?.('[data-peek-mode]') ?? []) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.peekMode === peekMode));
+    }
+  }
+}
+
+function renderActivityFeed(lines) {
+  const feed = $('activity-feed');
+  if (!feed) return;
+  const items = parsePeekItems(lines);
+  if (!items.length) {
+    setHtml(feed, '<div class="feed-empty">目前尚無可顯示的活動紀錄</div>');
+    return;
+  }
+  const atBottom = feed.scrollHeight != null && feed.clientHeight != null
+    ? (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 36
+    : true;
+  const html = items.map((item) => {
+    const head = item.kind === 'tool'
+      ? `<div class="feed-head"><span class="feed-badge">${esc(item.title)}</span><span>執行動作</span></div>`
+      : `<div class="feed-head">${esc(item.kind === 'user' ? '你' : item.kind === 'alert' ? '⚠ 提示' : item.title)}</div>`;
+    const body = item.body ? `<div class="feed-body">${esc(item.body)}</div>` : '';
+    const details = item.details?.length ? `<div class="feed-details">${esc(item.details.join('\n'))}</div>` : '';
+    return `<article class="feed-item kind-${esc(item.kind)}">${head}${body}${details}</article>`;
+  }).join('');
+  setHtml(feed, html);
+  if (atBottom && feed.scrollHeight != null) feed.scrollTop = feed.scrollHeight;
+}
+
 const canPeek = () => isWide() && inspectorTab === 'live' && !!inspectorTarget() && !document.hidden;
 async function refreshPeek(force = false) {
   if (!canPeek() || !force && (peekBusy || Date.now() - peekAt < 2500)) return;
   const address = inspectorAddress, version = ++peekVersion;
   peekBusy = true; peekAt = Date.now();
-  $('peek-status').textContent = '正在更新終端機…';
+  if (force && !lastPeekLines.length) $('peek-status').textContent = '讀取中…';
   try {
     const response = await fetch(`/api/peek?terminal=${encodeURIComponent(address)}`, { headers: { 'x-office-token': sessionToken }, cache: 'no-store' });
     if (!response.ok) throw new Error((await response.text()).slice(0, 150));
     const value = await response.json();
     if (version !== peekVersion || !canPeek() || inspectorAddress !== address) return;
-    $('terminal-peek').textContent = value.lines.join('\n');
+    lastPeekLines = Array.isArray(value.lines) ? value.lines : [];
+    $('terminal-peek').textContent = lastPeekLines.join('\n');
+    renderActivityFeed(lastPeekLines);
     const cur = inspectorTarget();
-    $('peek-status').textContent = data.demo ? '示範終端機 · 每 2.5 秒更新' : isStandalone(cur) ? '即時對話紀錄 · 每 2.5 秒更新' : '即時終端機 · 每 2.5 秒更新';
+    $('peek-status').textContent = data.demo ? '示範資料' : isStandalone(cur) ? '對話紀錄 · 自動更新' : '已同步 · 自動更新';
   } catch (e) {
     if (version === peekVersion && canPeek()) $('peek-status').textContent = `無法讀取：${e.message}`;
   } finally { if (version === peekVersion) peekBusy = false; }
@@ -1118,27 +1249,65 @@ function renderInspector() {
   $('inspector-live').hidden = inspectorTab !== 'live';
   $('inspector-timeline').hidden = inspectorTab !== 'history';
   for (const button of $('inspector-tabs').querySelectorAll('[data-inspector-tab]')) button.setAttribute('aria-pressed', String(button.dataset.inspectorTab === inspectorTab));
+  const historyList = data.talkHistory ?? [];
+  const histTab = $('inspector-history-tab');
+  if (histTab) setHtml(histTab, historyList.length ? `對話時間軸<span class="tab-count">${historyList.length}</span>` : '對話時間軸');
   const names = resolvedNames(data);
   const label = (id) => id === 'you' ? '你' : names[id] ?? id ?? '未知';
-  setHtml($('inspector-timeline'), (data.talkHistory ?? []).map((entry, i) => `<button type="button" data-inspect-history="${i}"><small>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</small><span>${esc(entry.text)}</span></button>`).join('') || '<div class="empty">尚無對話紀錄</div>');
+  setHtml($('inspector-timeline'), historyList.map((entry, i) => `<button type="button" data-inspect-history="${i}"><small>${esc(label(entry.from))} → ${esc(label(entry.to))} · ${esc(agoText(entry.at, Date.now()))}</small><span>${esc(entry.text)}</span></button>`).join('') || '<div class="empty">尚無對話紀錄<small style="color:var(--dim)">跨 Agent 傳話或交代的對話會記錄在這裡</small></div>');
   const srcTag = agent && sourceBadgeText(agent) ? `<span class="source-tag ext">${esc(sourceBadgeText(agent))}</span>` : '';
   const wtTag = agent?.worktree ? `<span class="wt-tag">${esc(agent.worktree)}</span>` : '';
-  setHtml($('inspector-person'), agent ? `<img src="/img/head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span>${srcTag}${wtTag}<small>${esc(agent.intern ? '子代理' : projectGroupOf(agent).label)} · ${esc(STATUS[agent.status]?.label ?? agent.status)}${agent.status === 'working' && agent.activeTool ? ` · ${esc(activeLabelOf(agent))}` : ''}</small>` : '<small>目前沒有同事</small>');
+  const stLabel = agent ? (STATUS[agent.status]?.label ?? agent.status) : '';
+  setHtml($('inspector-person'), agent ? `<img src="/img/head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span>${srcTag}${wtTag}<span class="status-pill st-${esc(agent.status)}"><i></i>${esc(stLabel)}</span>` : '<small>目前沒有同事</small>');
+
+  const summary = $('inspector-summary');
+  if (summary) {
+    if (!agent) {
+      summary.hidden = true;
+    } else {
+      const taskTitle = agent.intern ? (agent.text || agent.name || '子代理任務') : (task(agent) || projectGroupOf(agent).label || '待命中');
+      const meta = [];
+      meta.push(`<span>${esc(agent.intern ? '子代理' : projectGroupOf(agent).label)}</span>`);
+      if (agent.status === 'working') meta.push(`<span>${esc(activeLabelOf(agent))}</span>`);
+      else if (agent.status === 'blocked') meta.push('<span>等待終端機確認或回覆</span>');
+      else if (agent.status === 'tired' && agent.status_msg) meta.push(`<span>${esc(agent.status_msg)}</span>`);
+      if (agent.cwd) meta.push(`<span title="${esc(agent.cwd)}">${esc(shortCwd(agent.cwd))}</span>`);
+      const subs = data.interns?.[agent.address] ?? [];
+      const subsHtml = subs.length ? `<div class="summary-subs">子代理 ${subs.length} 位：${esc(subs.map((s) => s.text || s.type).slice(0, 3).join('、'))}${subs.length > 3 ? '…' : ''}</div>` : '';
+      summary.hidden = false;
+      setHtml(summary, `<div class="summary-task">${esc(taskTitle)}</div><div class="summary-meta">${meta.join('')}</div>${subsHtml}`);
+    }
+  }
+
   const actions = !agent ? [] : isStandalone(agent)
-    ? [...(agent.cwd ? [['open-folder', '開啟資料夾']] : []), ['rename', '改名']]
-    : [['focus','前往'],['rename','改名'],['pin',agent.pinned ? '取消釘選' : '釘選'],['interrupt','喊停'],['kill','收工']];
-  setHtml($('inspector-actions'), actions.map(([action,text]) => `<button type="button" data-inspector-action="${action}">${text}</button>`).join(''));
+    ? [...(agent.cwd ? [['open-folder', '開啟資料夾', 'btn-primary']] : []), ['rename', '改名', '']]
+    : [['focus', '前往', 'btn-primary'], ['rename', '改名', ''], ['pin', agent.pinned ? '取消釘選' : '釘選', ''], ['interrupt', '喊停', 'btn-danger'], ['kill', '收工', 'btn-danger']];
+  setHtml($('inspector-actions'), actions.map(([action, text, cls]) => `<button type="button"${cls ? ` class="${cls}"` : ''} data-inspector-action="${action}">${text}</button>`).join(''));
   const canDispatch = !!agent && !data.demo && canDo(agent, 'dispatch') && !['blocked', 'tired'].includes(agent.status);
   $('inline-send').disabled = inlineBusy || !canDispatch; $('inline-input').disabled = inlineBusy || !canDispatch;
+  const hint = $('dispatch-hint');
+  if (hint) {
+    const reason = !agent ? ''
+      : data.demo ? '預覽模式不會操作真的 Agent'
+      : !canDo(agent, 'dispatch') ? '外部工具啟動的同事目前僅支援檢視紀錄、改名與開啟資料夾'
+      : agent.status === 'blocked' ? '正在等待終端機確認或回覆，請先點上方「前往」處理'
+      : agent.status === 'tired' ? '目前額度受限，請稍候再交代工作'
+      : '';
+    hint.hidden = !reason;
+    hint.textContent = reason;
+  }
   $('inline-input').placeholder = agent && !canDo(agent, 'dispatch')
     ? '此同事由外部工具啟動，目前支援即時檢視紀錄、改名與開啟資料夾'
-    : 'Enter 送出 · Shift+Enter 換行';
+    : agent?.status === 'blocked'
+      ? '請先點「前往」在終端機回覆或核准'
+      : 'Enter 送出 · Shift+Enter 換行';
   if ($('inline-input').dataset.terminal !== inspectorAddress) {
     $('inline-input').dataset.terminal = inspectorAddress; $('inline-input').value = ''; $('inline-status').textContent = '';
   }
+  syncPeekModeUi();
   if (!canPeek()) { ++peekVersion; peekBusy = false; peekFor = ''; return; }
   if (peekFor !== inspectorAddress) {
-    peekFor = inspectorAddress; $('terminal-peek').textContent = '';
+    peekFor = inspectorAddress; lastPeekLines = []; $('terminal-peek').textContent = ''; renderActivityFeed([]);
     void refreshPeek(true);
   }
 }
@@ -1160,6 +1329,14 @@ $('dual-toggle').addEventListener('click', () => { if (isWide()) { dualScene = !
 $('inspector-tabs').addEventListener('click', (event) => {
   const tab = event.target.closest('[data-inspector-tab]');
   if (tab && ['live', 'history'].includes(tab.dataset.inspectorTab)) { inspectorTab = tab.dataset.inspectorTab; renderInspector(); }
+});
+$('peek-toolbar')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-peek-mode]');
+  if (btn && ['summary', 'raw'].includes(btn.dataset.peekMode)) {
+    peekMode = btn.dataset.peekMode;
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(PEEK_MODE_STORAGE, peekMode); } catch { /* optional */ }
+    syncPeekModeUi();
+  }
 });
 $('inspector-actions').addEventListener('click', (event) => {
   const action = event.target.closest('[data-inspector-action]')?.dataset.inspectorAction, agent = inspectorTarget();
@@ -1191,17 +1368,25 @@ function render() {
   renderHeader(list);
   renderUsage(data.usage);
   renderTabs(list, P);
-  const courtyardOnly = showCourtyard && !dualOn();
-  $('courtyard-scene').hidden = !dualOn();
-  $('dual-toggle').setAttribute('aria-pressed', String(dualOn()));
-  $('dual-toggle').classList.toggle('on', dualOn());
-  if ($("scene").dataset.view !== String(courtyardOnly)) {
-    $("scene").replaceChildren();
-    $("scene").dataset.view = String(courtyardOnly);
+  const stageCanvas = $("stage-canvas"), usageBoard = $("usage-board"), stageTools = $("stage-tools");
+  if (stageCanvas) stageCanvas.hidden = showUsage;
+  if (stageTools) stageTools.hidden = showUsage;
+  if (usageBoard) usageBoard.hidden = !showUsage;
+  if (showUsage) {
+    renderUsageBoard(data.usage);
+  } else {
+    const courtyardOnly = showCourtyard && !dualOn();
+    $('courtyard-scene').hidden = !dualOn();
+    $('dual-toggle').setAttribute('aria-pressed', String(dualOn()));
+    $('dual-toggle').classList.toggle('on', dualOn());
+    if ($("scene").dataset.view !== String(courtyardOnly)) {
+      $("scene").replaceChildren();
+      $("scene").dataset.view = String(courtyardOnly);
+    }
+    if (courtyardOnly) renderCourtyard(data);
+    else renderScene(data, P);
+    if (dualOn()) renderCourtyard(data, true);
   }
-  if (courtyardOnly) renderCourtyard(data);
-  else renderScene(data, P);
-  if (dualOn()) renderCourtyard(data, true);
   renderRoster(list, P);
   renderInspector();
   highlightAgent(linkedAddress);
@@ -1255,7 +1440,11 @@ $("tabs").addEventListener("click", (e) => {
   const world = e.target.closest('[data-style]');
   if (world) return setStyle(world.dataset.style);
   const tab = e.target.closest(".tab");
-  if (tab) { showCourtyard = !!tab.dataset.courtyard; if (!showCourtyard) floor = Number(tab.dataset.floor); render(); }
+  if (tab) {
+    if (tab.dataset.usage) { showUsage = true; showCourtyard = false; }
+    else { showUsage = false; showCourtyard = !!tab.dataset.courtyard; if (!showCourtyard) floor = Number(tab.dataset.floor); }
+    render();
+  }
 });
 for (const id of ['scene', 'courtyard-scene', 'roster']) {
   $(id).addEventListener('pointerover', (event) => {

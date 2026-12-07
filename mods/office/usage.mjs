@@ -1,20 +1,27 @@
 // Prints the usage the office shows, as JSON: { providers, codex, claude, claudePlan }.
 // `providers`: each tool used in the last week (Claude Code, Codex, agy), most recent first.
 // Run by the office mod with node (exec), about once a minute.
-//  - codex: the newest `rate_limits` Codex's session logs carry (~/.codex/sessions/YYYY/MM/DD/*.jsonl).
+//  - codex: merges Codex app-server (3m TTL), logs_2.sqlite websocket events, and session/archived JSONL.
 //  - claude: tokens Claude Code used today and in the last 5 hours, summed from its transcripts
 //    (~/.claude/projects/*/*.jsonl). Read incrementally: data/office/claude-cache.json remembers
 //    how far each file was read and the replies of the last day.
-//  - claudePlan: the plan percentages, only if a status line script saved them (claude-usage.json).
+//  - claudePlan: plan percentages from statusline (claude-usage.json / ~/.claude/usage-status.json),
+//    ~/.claude.json cachedUsageUtilization, or Claude Desktop history.
 
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, stat, open, readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import {
+  getCodexHome,
+  newestDirs,
+  projectNameFromClaudeDir,
+  projectNameFromPath,
+  readAgyQuota,
+  readClaudeQuota,
+  readCodexQuota,
+  readCodexTodayProjects,
+} from "./usage-providers.mjs";
 
 const HOME = homedir();
 const defaultHerdrHome = join(HOME, ".config", "herdr-app");
@@ -35,16 +42,6 @@ function fmtShortTokens(n) {
   return String(Math.round(n));
 }
 
-async function newestDirs(dir, depth) {
-  if (depth === 0) return [dir];
-  let names = [];
-  try { names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; }
-  names.sort().reverse();
-  const out = [];
-  for (const n of names.slice(0, 3)) out.push(...(await newestDirs(join(dir, n), depth - 1)));
-  return out;
-}
-
 // Bytes [from, end) of a file.
 async function readRange(file, from, end) {
   const fh = await open(file, "r");
@@ -55,47 +52,12 @@ async function readRange(file, from, end) {
   } finally { await fh.close(); }
 }
 
-async function codex() {
-  const days = await newestDirs(join(HOME, ".codex", "sessions"), 3);
-  const files = [];
-  for (const d of days.slice(0, 5)) {
-    let names = [];
-    try { names = await readdir(d); } catch { continue; }
-    for (const n of names.filter((n) => n.endsWith(".jsonl"))) {
-      const f = join(d, n);
-      files.push({ f, s: await stat(f) });
-    }
-  }
-  files.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs);
-  let best = null;
-  let bestAt = -1;
-  for (const { f, s } of files.slice(0, 24)) {
-    const lines = (await readRange(f, Math.max(0, s.size - 400_000), s.size)).toString("utf8").split("\n").reverse();
-    for (const line of lines) {
-      if (!line.includes('"rate_limits"')) continue;
-      try {
-        const row = JSON.parse(line);
-        const rl = row.payload?.rate_limits ?? row.rate_limits;
-        if (!rl) continue;
-        const win = (w) => w && typeof w.used_percent === "number" && { used: w.used_percent, minutes: w.window_minutes, resets_at: w.resets_at };
-        const windows = [win(rl.primary), win(rl.secondary)].filter(Boolean);
-        if (!windows.length) continue;
-        const ts = row.timestamp ? Date.parse(row.timestamp) : NaN;
-        const at = Number.isFinite(ts) ? ts : s.mtimeMs;
-        if (at > bestAt) {
-          bestAt = at;
-          best = { plan: rl.plan_type ?? null, windows, at: row.timestamp ?? null };
-        }
-        break;
-      } catch { /* a cut-off first line */ }
-    }
-  }
-  return best;
-}
-
 async function claude() {
-  let cache = { files: {}, replies: {} };
-  try { cache = JSON.parse(await readFile(join(DATA, "claude-cache.json"), "utf8")); } catch { /* first run */ }
+  let cache = { v: 2, files: {}, replies: {} };
+  try {
+    const loaded = JSON.parse(await readFile(join(DATA, "claude-cache.json"), "utf8"));
+    if (loaded?.v === 2 && loaded.files && loaded.replies) cache = loaded;
+  } catch { /* first run or schema upgrade */ }
   const now = Date.now();
   const root = join(HOME, ".claude", "projects");
   let projects = [];
@@ -123,8 +85,9 @@ async function claude() {
           if (row.type !== "assistant" || !u) continue;
           const t = Date.parse(row.timestamp);
           if (!(now - t < DAY)) continue;
+          const proj = projectNameFromPath(row.cwd) ?? projectNameFromClaudeDir(p.name) ?? "Claude";
           // Streaming writes one reply over several lines: the last one counts.
-          cache.replies[row.message.id ?? row.uuid] = [t, u.output_tokens ?? 0, (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), u.cache_read_input_tokens ?? 0];
+          cache.replies[row.message.id ?? row.uuid] = [t, u.output_tokens ?? 0, (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), u.cache_read_input_tokens ?? 0, proj];
         } catch { /* a line cut by the first read */ }
       }
       cache.files[f] = { size: s.size, offset: from + lastNl + 1 };
@@ -136,16 +99,20 @@ async function claude() {
   await writeFile(join(DATA, "claude-cache.json"), JSON.stringify(cache));
 
   const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const sinceToday = midnight.getTime();
   const sum = (since) => {
     const out = { replies: 0, output: 0, input: 0, cached: 0 };
     for (const [t, o, i, c] of Object.values(cache.replies)) if (t >= since) { out.replies++; out.output += o; out.input += i; out.cached += c; }
     return out;
   };
-  return { today: sum(midnight.getTime()), hours5: sum(now - 5 * 3600000) };
-}
-
-async function claudePlan() {
-  try { return JSON.parse(await readFile(join(DATA, "claude-usage.json"), "utf8")); } catch { return null; }
+  const todayByProject = {};
+  for (const [t, o, i, c, proj] of Object.values(cache.replies)) {
+    if (t < sinceToday) continue;
+    const name = proj || "Claude";
+    const b = (todayByProject[name] ??= { input: 0, output: 0, cached: 0, replies: 0 });
+    b.replies++; b.output += o; b.input += i; b.cached += c;
+  }
+  return { today: sum(sinceToday), hours5: sum(now - 5 * 3600000), todayByProject };
 }
 
 // agy (Antigravity CLI) keeps no quota on disk: it asks Google each time. What it keeps is a
@@ -157,6 +124,7 @@ async function agy() {
   const since5h = Date.now() - 5 * 3600000;
   let prompts = 0;
   const convs = new Set();
+  const convProject = new Map();
   try {
     const file = join(base, "history.jsonl");
     const s = await stat(file);
@@ -164,6 +132,10 @@ async function agy() {
     for (const line of text.split("\n")) {
       try {
         const row = JSON.parse(line);
+        if (row.conversationId) {
+          const pName = projectNameFromPath(row.cwd ?? row.workspace ?? row.projectPath ?? row.project);
+          if (pName) convProject.set(row.conversationId, pName);
+        }
         if (row.timestamp >= sinceToday) { prompts++; if (row.conversationId) convs.add(row.conversationId); }
       } catch { /* a cut-off first line */ }
     }
@@ -172,6 +144,7 @@ async function agy() {
   // Sum token consumption from today's local brain transcripts (PLANNER_RESPONSE entries).
   const today = { replies: 0, input: 0, output: 0, cached: 0 };
   const hours5 = { replies: 0, input: 0, output: 0, cached: 0 };
+  const todayByProject = {};
   const brain = join(base, "brain");
   try {
     const dirs = await readdir(brain, { withFileTypes: true });
@@ -181,6 +154,7 @@ async function agy() {
       let s;
       try { s = await stat(tf); } catch { continue; }
       if (s.mtimeMs < Math.min(sinceToday, since5h)) continue;
+      const proj = convProject.get(d.name) ?? "Antigravity";
       const text = (await readRange(tf, Math.max(0, s.size - 2_000_000), s.size)).toString("utf8");
       for (const line of text.split("\n")) {
         if (!line.includes('"PLANNER_RESPONSE"')) continue;
@@ -192,61 +166,17 @@ async function agy() {
           const inp = Number(row.input_tokens) || 0;
           const out = Number(row.output_tokens) || 0;
           const cache = Number(row.cache_read_tokens) || 0;
-          if (ts >= sinceToday) { today.replies++; today.input += inp; today.output += out; today.cached += cache; }
+          if (ts >= sinceToday) {
+            today.replies++; today.input += inp; today.output += out; today.cached += cache;
+            const b = (todayByProject[proj] ??= { input: 0, output: 0, cached: 0, replies: 0 });
+            b.replies++; b.input += inp; b.output += out; b.cached += cache;
+          }
           if (ts >= since5h) { hours5.replies++; hours5.input += inp; hours5.output += out; hours5.cached += cache; }
         } catch { /* partial line */ }
       }
     }
   } catch { /* brain dir optional */ }
-  return { prompts, conversations: convs.size, today, hours5 };
-}
-
-function parseAgyUsageJson(raw) {
-  const doc = typeof raw === "string" ? JSON.parse(raw) : raw;
-  const groups = doc?.command?.data?.groups;
-  if (!Array.isArray(groups) || !groups.length) return null;
-  const windows = [];
-  for (const group of groups) {
-    const gname = String(group?.name ?? "");
-    const prefix = /gemini/i.test(gname) ? "Gem" : /claude|gpt/i.test(gname) ? "3P" : gname.slice(0, 4);
-    const buckets = [...(group?.buckets ?? [])].sort((a, b) => (a.window === "5h" ? -1 : b.window === "5h" ? 1 : 0));
-    for (const b of buckets) {
-      if (typeof b?.remaining_fraction !== "number") continue;
-      const isWeekly = b.window === "weekly" || /week/i.test(b.id ?? b.name ?? "");
-      const used = Math.max(0, Math.min(100, Math.round((1 - b.remaining_fraction) * 1000) / 10));
-      const ts = b.reset_time ? Date.parse(b.reset_time) : NaN;
-      // Epoch 0 (1970-01-01) means the window is untouched (100% remaining), not expired.
-      const resets_at = Number.isFinite(ts) && ts > 86400000 ? Math.floor(ts / 1000) : null;
-      windows.push({
-        label: `${prefix} ${isWeekly ? "週" : "5h"}`,
-        minutes: isWeekly ? 10080 : 300,
-        used,
-        resets_at,
-      });
-    }
-  }
-  return windows.length ? { windows, at: Date.now() } : null;
-}
-
-async function agyQuota(cached) {
-  const TTL = 5 * 60000;
-  if (cached?.windows?.length && Date.now() - (cached.fetchedAt ?? 0) < TTL) return cached;
-  if (process.env.OFFICE_SKIP_AGY_CLI === "1") return null;
-  if (!process.env.AGY_USAGE_FILE && !existsSync(join(HOME, ".gemini", "antigravity-cli"))) return null;
-  if (process.env.AGY_USAGE_FILE) {
-    try {
-      const parsed = parseAgyUsageJson(await readFile(process.env.AGY_USAGE_FILE, "utf8"));
-      return parsed ? { ...parsed, fetchedAt: Date.now() } : null;
-    } catch { return null; }
-  }
-  const bin = process.env.AGY_BIN || (process.platform === "win32" ? "agy.exe" : "agy");
-  try {
-    const { stdout } = await execFileAsync(bin, ["-p", "/usage", "--output-format", "json"], {
-      timeout: 8000, windowsHide: true, maxBuffer: 2 << 20,
-    });
-    const parsed = parseAgyUsageJson(stdout);
-    return parsed ? { ...parsed, fetchedAt: Date.now() } : null;
-  } catch { return null; }
+  return { prompts, conversations: convs.size, today, hours5, todayByProject };
 }
 
 // When a tool was last used, from the files it writes; null when it isn't installed.
@@ -258,9 +188,18 @@ async function lastUsed(paths) {
   return latest || null;
 }
 
-async function newestCodexFile() {
-  const days = await newestDirs(join(HOME, ".codex", "sessions"), 3);
-  return days[0] ?? join(HOME, ".codex", "sessions");
+async function codexSeenPaths() {
+  const codexHome = getCodexHome(HOME);
+  const days = await newestDirs(join(codexHome, "sessions"), 3);
+  return [
+    days[0] ?? join(codexHome, "sessions"),
+    join(codexHome, "archived_sessions"),
+    join(codexHome, "logs_2.sqlite"),
+    join(codexHome, "logs_2.sqlite-wal"),
+    join(codexHome, "state_5.sqlite"),
+    join(codexHome, "sqlite", "codex.db"),
+    join(codexHome, "sqlite", "codex.db-wal"),
+  ];
 }
 
 const WEEK = 7 * DAY;
@@ -269,8 +208,13 @@ const quotaCacheFile = join(DATA, "quota-cache.json");
 let quotaCache = {};
 try { quotaCache = JSON.parse(await readFile(quotaCacheFile, "utf8")); } catch { quotaCache = {}; }
 
-const [cxRaw, cl, planRaw, ag, agQuotaRaw] = await Promise.all([
-  codex().catch(() => null), claude().catch(() => null), claudePlan(), agy().catch(() => null), agyQuota(quotaCache.agy).catch(() => null),
+const [cxRaw, cl, planRaw, ag, agQuotaRaw, cxProjects] = await Promise.all([
+  readCodexQuota({ home: HOME, cached: quotaCache.codex, now }).catch(() => null),
+  claude().catch(() => null),
+  readClaudeQuota({ home: HOME, dataDir: DATA, now }).catch(() => null),
+  agy().catch(() => null),
+  readAgyQuota({ home: HOME, dataDir: DATA, cached: quotaCache.agy, now }).catch(() => null),
+  readCodexTodayProjects({ home: HOME, now }).catch(() => ({})),
 ]);
 
 // Last-known-good persistence: never drop valid quota rings back to "沒有額度資料"
@@ -296,17 +240,25 @@ if (agPlan?.windows?.length) {
     quotaCache.agy = { ...agPlan, savedAt: now };
     cacheDirty = true;
   }
-} else if (quotaCache.agy?.windows?.length && now - (quotaCache.agy.savedAt ?? 0) < WEEK) {
-  agPlan = quotaCache.agy;
+} else {
+  if (agQuotaRaw?.signedOutAt) {
+    quotaCache.agy = { ...(quotaCache.agy ?? {}), signedOutAt: agQuotaRaw.signedOutAt };
+    cacheDirty = true;
+  }
+  if (quotaCache.agy?.windows?.length && now - (quotaCache.agy.savedAt ?? 0) < WEEK) {
+    agPlan = quotaCache.agy;
+  }
 }
 if (cacheDirty) await atomicWriteJson(quotaCacheFile, quotaCache).catch(() => {});
 
 // After the readers: claude() writes the cache this looks at.
-const [seenClaude, seenCodex, seenAgy] = await Promise.all([
-  lastUsed([join(DATA, "claude-cache.json"), join(DATA, "claude-usage.json")]),
-  newestCodexFile().then((d) => lastUsed([d])),
+const [seenClaudeFiles, seenCodexFiles, seenAgy] = await Promise.all([
+  lastUsed([join(DATA, "claude-cache.json"), join(DATA, "claude-usage.json"), join(HOME, ".claude", "usage-status.json")]),
+  codexSeenPaths().then((paths) => lastUsed(paths)),
   lastUsed([join(HOME, ".gemini", "antigravity-cli", "history.jsonl"), join(HOME, ".gemini", "antigravity-cli", "cli.log")]),
 ]);
+const seenClaude = Math.max(seenClaudeFiles ?? 0, planRaw?.at ?? 0) || null;
+const seenCodex = Math.max(seenCodexFiles ?? 0, cxRaw?.atMs ?? 0) || null;
 
 // Every tool used in the last week, most recent first.
 const resetIfExpired = (w) => (w.resets_at && w.resets_at * 1000 <= now ? { ...w, used: 0 } : w);
@@ -346,4 +298,53 @@ if (seenAgy && now - seenAgy < WEEK) {
   });
 }
 providers.sort((a, b) => b.seen - a.seen);
-console.log(JSON.stringify({ providers, codex: cx, claude: cl, claudePlan: plan, agy: ag, agyPlan: agPlan }));
+
+// Merge today's per-project token usage across Claude Code, Codex, and agy.
+const mergedProjects = new Map();
+const addProjectMap = (map, source) => {
+  if (!map || typeof map !== "object") return;
+  for (const [name, b] of Object.entries(map)) {
+    const total = (b.input ?? 0) + (b.output ?? 0) + (b.cached ?? 0);
+    if (total <= 0) continue;
+    const entry = mergedProjects.get(name) ?? { name, tokens: 0, input: 0, output: 0, cached: 0, replies: 0, sources: [] };
+    entry.tokens += total;
+    entry.input += b.input ?? 0;
+    entry.output += b.output ?? 0;
+    entry.cached += b.cached ?? 0;
+    entry.replies += b.replies ?? 0;
+    if (!entry.sources.includes(source)) entry.sources.push(source);
+    mergedProjects.set(name, entry);
+  }
+};
+addProjectMap(cl?.todayByProject, "claude");
+addProjectMap(cxProjects, "codex");
+addProjectMap(ag?.todayByProject, "agy");
+const todayProjects = [...mergedProjects.values()].sort((a, b) => b.tokens - a.tokens).slice(0, 8);
+const projectUsage = {
+  today: todayProjects,
+  totalToday: todayProjects.reduce((sum, p) => sum + p.tokens, 0),
+};
+
+const codexToday = Object.values(cxProjects ?? {}).reduce(
+  (acc, b) => ({
+    input: acc.input + (b.input ?? 0),
+    output: acc.output + (b.output ?? 0),
+    cached: acc.cached + (b.cached ?? 0),
+    replies: acc.replies + (b.replies ?? 0),
+  }),
+  { input: 0, output: 0, cached: 0, replies: 0 }
+);
+const todayTools = [
+  { id: "claude", name: "Claude Code", ...(cl?.today ?? { input: 0, output: 0, cached: 0, replies: 0 }) },
+  { id: "codex", name: "Codex", ...codexToday },
+  { id: "agy", name: "agy", ...(ag?.today ?? { input: 0, output: 0, cached: 0, replies: 0 }) },
+]
+  .map((x) => ({ ...x, tokens: (x.input ?? 0) + (x.output ?? 0) + (x.cached ?? 0) }))
+  .filter((x) => x.tokens > 0)
+  .sort((a, b) => b.tokens - a.tokens);
+const toolUsage = {
+  today: todayTools,
+  totalToday: todayTools.reduce((sum, x) => sum + x.tokens, 0),
+};
+
+console.log(JSON.stringify({ providers, projectUsage, toolUsage, codex: cx, claude: cl, claudePlan: plan, agy: ag, agyPlan: agPlan }));

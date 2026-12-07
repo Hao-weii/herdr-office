@@ -580,3 +580,54 @@ test('foot layout respects obstacles, top signs and emits foot-to-tag leaders wi
   for(const box of Object.values(boxes)) {assert.ok(box.top>=60||box.top+box.height<=40);if(box.leader){assert.equal(box.leader.top,42);assert.equal(box.leader.height,box.top-42);}}
   assert.ok(Object.values(boxes).some(b=>b.leader)); assert.deepEqual(layoutFootLabels([]),{});
 });
+
+import { parsePeekItems } from '../mods/office/logic.js';
+test('parsePeekItems filters TUI noise, classifies tool/user/alert entries, truncates tool details and merges assistant lines', () => {
+  assert.deepEqual(parsePeekItems([]), []);
+  assert.deepEqual(parsePeekItems(null), []);
+
+  const items = parsePeekItems([
+    '────────────────────────',
+    '╭──────────╮',
+    '(ctrl+b to run in background)',
+    '└ Allowed by auto mode',
+    'shift+tab to cycle modes',
+    '[你] 幫我跑單元測試',
+    '[工具] Bash npm test',
+    '[助理] 正在執行測試套件',
+    '• Bash(node --test tests/logic.test.mjs)',
+    '  └ Allowed by auto mode',
+    '  line 1',
+    '  └ line 2',
+    '  line 3',
+    '  line 4',
+    '  line 5',
+    'Error: ENOENT no such file',
+    'Heads up, usage limit soon',
+    'Permission required to write file',
+    '第一行摘要說明',
+    '第二行補充說明',
+    '• 第三行清單內容',
+  ]);
+
+  assert.deepEqual(items, [
+    { kind: 'user', title: '你', body: '幫我跑單元測試', details: [] },
+    { kind: 'tool', title: 'Bash', body: 'npm test', details: [] },
+    { kind: 'assistant', title: '助理', body: '正在執行測試套件', details: [] },
+    {
+      kind: 'tool',
+      title: 'Bash',
+      body: 'node --test tests/logic.test.mjs',
+      details: ['line 1', 'line 2', 'line 3', '…還有 2 行'],
+    },
+    { kind: 'alert', title: '提示', body: 'Error: ENOENT no such file', details: [] },
+    { kind: 'alert', title: '提示', body: 'Heads up, usage limit soon', details: [] },
+    { kind: 'alert', title: '提示', body: 'Permission required to write file', details: [] },
+    {
+      kind: 'assistant',
+      title: '輸出',
+      body: '第一行摘要說明\n第二行補充說明\n第三行清單內容',
+      details: [],
+    },
+  ]);
+});

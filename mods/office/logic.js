@@ -734,3 +734,82 @@ export function courtyardStep(route, elapsed) {
   }
   return null;
 }
+
+// Turn raw terminal / transcript peek lines into readable activity cards for the web inspector.
+const PEEK_RULE_RE = /^[\s─━═┄┅┈┉╭╮╰╯│┃┌┐└┘├┤┬┴┼\-_=·•]+$/;
+const PEEK_NOISE_RE = /^(?:\(ctrl\+[a-z][^)]*\)|(?:[└⎿L]\s*)?Allowed by auto mode|(?:shift\+tab|ctrl\+[a-z]|esc to|tab to|enter to|\? for shortcuts|Press Ctrl)\b|[←→↑↓<>\/\s·•]+(?:tabs|select|close|copy all))/i;
+const PEEK_TOOL_CALL_RE = /^[•●⏺✓✗⚡]\s*([A-Z][A-Za-z0-9_.-]{1,30})\s*\((.*)$/;
+const PEEK_CODEX_TOOL_RE = /^(Ran|Read|Edited|Updated|Created|Searched)\s+(.+)$/;
+const PEEK_ALERT_RE = /^(?:⚠|⚠️|Error:|ERROR\b|Heads up,|Permission\b|Rate limit|Usage limit|You have less than)/i;
+const PEEK_TREE_RE = /^(?:[└├⎿│]\s*|L\s+(?=\d+:|Running|Shell|Allowed|Error|Exit))/;
+
+export function parsePeekItems(lines) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const items = [];
+  const push = (item) => items.push(item);
+
+  for (const raw of lines) {
+    const str = String(raw ?? "");
+    const trimmed = str.trim();
+    if (!trimmed || PEEK_RULE_RE.test(trimmed) || PEEK_NOISE_RE.test(trimmed)) continue;
+
+    if (trimmed.startsWith("[你] ")) {
+      push({ kind: "user", title: "你", body: trimmed.slice(4).trim(), details: [] });
+      continue;
+    }
+    if (trimmed.startsWith("[工具] ")) {
+      const rest = trimmed.slice(5).trim();
+      const sp = rest.indexOf(" ");
+      const title = sp > 0 ? rest.slice(0, sp) : rest;
+      const body = sp > 0 ? rest.slice(sp + 1).trim() : "";
+      push({ kind: "tool", title, body, details: [] });
+      continue;
+    }
+    if (trimmed.startsWith("[助理] ")) {
+      push({ kind: "assistant", title: "助理", body: trimmed.slice(5).trim(), details: [] });
+      continue;
+    }
+    if (/^[❯›]\s+\S/.test(trimmed)) {
+      push({ kind: "user", title: "你", body: trimmed.replace(/^[❯›]\s+/, ""), details: [] });
+      continue;
+    }
+
+    const toolMatch = trimmed.match(PEEK_TOOL_CALL_RE);
+    if (toolMatch) {
+      const body = toolMatch[2].replace(/\)\s*$/, "").trim();
+      push({ kind: "tool", title: toolMatch[1], body, details: [] });
+      continue;
+    }
+    const codexTool = trimmed.match(PEEK_CODEX_TOOL_RE);
+    if (codexTool) {
+      push({ kind: "tool", title: codexTool[1], body: codexTool[2].trim(), details: [] });
+      continue;
+    }
+    if (PEEK_ALERT_RE.test(trimmed)) {
+      push({ kind: "alert", title: "提示", body: trimmed.replace(/^⚠\uFE0F?\s*/, ""), details: [] });
+      continue;
+    }
+
+    const prev = items[items.length - 1];
+    const isTreeOrIndented = PEEK_TREE_RE.test(trimmed) || (/^\s{2,}/.test(str) && prev?.kind === "tool");
+    if (isTreeOrIndented && prev?.kind === "tool") {
+      const clean = trimmed.replace(PEEK_TREE_RE, "").trim();
+      if (clean && !PEEK_NOISE_RE.test(clean)) prev.details.push(clean);
+      continue;
+    }
+
+    const text = trimmed.replace(/^[•●⏺]\s+/, "");
+    if (prev?.kind === "assistant" && prev.details.length === 0 && prev._lines < 5) {
+      prev.body += `\n${text}`;
+      prev._lines++;
+    } else {
+      push({ kind: "assistant", title: "輸出", body: text, details: [], _lines: 1 });
+    }
+  }
+
+  return items.slice(-16).map(({ kind, title, body, details }) => {
+    const shown = details.slice(0, 3);
+    if (details.length > 3) shown.push(`…還有 ${details.length - 3} 行`);
+    return { kind, title, body, details: shown };
+  });
+}

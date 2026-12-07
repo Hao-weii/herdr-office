@@ -598,3 +598,178 @@ test('UX upgrades: mode badge, roster search/filter, standalone badges and capab
   assert.match(b.ids.get('inspector-actions').innerHTML, /開啟資料夾/);
   assert.equal(b.ids.get('inline-send').disabled, true);
 });
+
+test('inspector summary, peek mode toggle, silent background polling, and blocked dispatch hint', async () => {
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  let releaseSecond = null;
+  let callCount = 0;
+  const b = browser({
+    width: 1280,
+    storage,
+    peekReply: (url) => {
+      callCount++;
+      const terminal = new URL('http://localhost' + url).searchParams.get('terminal');
+      if (callCount === 1) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ok: true, terminal, lines: ['• Bash(npm test)', '  all 10 tests passed'] }),
+        });
+      }
+      return new Promise((resolve) => {
+        releaseSecond = () => resolve({
+          ok: true,
+          json: async () => ({ ok: true, terminal, lines: ['• Bash(npm test)', '  updated output'] }),
+        });
+      });
+    },
+  });
+
+  b.run(`data = {
+    mode: 'herdr',
+    agents: [
+      { address: 'a1', status: 'working', seq: 2, space: 's1', space_name: 'Core', app: 'claude-code', tab_name: '重構右側面板', cwd: 'C:/Users/me/GitHub/herdr-office', activeTool: 'Edit' },
+      { address: 'a2', status: 'blocked', seq: 1, space: 's1', space_name: 'Core', app: 'codex', tab_name: '等待核准', cwd: 'C:/Users/me/GitHub/herdr-office' },
+    ],
+    spaces: [{ id: 's1', name: 'Core' }],
+    names: {},
+    interns: {
+      a1: [
+        { id: 'sub1', kind: 'claude', status: 'working', type: 'Explore', text: '搜尋測試檔' },
+        { id: 'sub2', kind: 'claude', status: 'working', type: 'Plan', text: '規劃案例' },
+      ],
+    },
+    talks: [],
+    watered: {},
+  }; render();`);
+
+  // Wait for initial peek fetch to settle.
+  await new Promise((r) => setTimeout(r, 0));
+
+  // 1. #inspector-summary shows task title, short cwd, and subagent info.
+  const summary = b.ids.get('inspector-summary');
+  assert.equal(summary.hidden, false);
+  assert.match(summary.innerHTML, /重構右側面板/);
+  assert.match(summary.innerHTML, /GitHub\/herdr-office/);
+  assert.match(summary.innerHTML, /子代理 2 位：搜尋測試檔、規劃案例/);
+
+  // 2. Default peek mode is summary (#activity-feed visible, #terminal-peek hidden); toggle to raw switches visibility.
+  assert.equal(b.ids.get('activity-feed').hidden, false);
+  assert.equal(b.ids.get('terminal-peek').hidden, true);
+  assert.match(b.ids.get('activity-feed').innerHTML, /feed-item kind-tool/);
+  assert.equal(b.ids.get('peek-status').textContent, '已同步 · 自動更新');
+
+  const clickPeekMode = (peekMode) => b.ids.get('peek-toolbar').events.click({
+    target: { closest: (sel) => sel === '[data-peek-mode]' ? { dataset: { peekMode } } : null },
+  });
+  clickPeekMode('raw');
+  assert.equal(b.ids.get('terminal-peek').hidden, false);
+  assert.equal(b.ids.get('activity-feed').hidden, true);
+  assert.equal(values.get('office.peek.mode.v1'), 'raw');
+
+  clickPeekMode('summary');
+  assert.equal(b.ids.get('activity-feed').hidden, false);
+  assert.equal(b.ids.get('terminal-peek').hidden, true);
+
+  // 3. Background periodic poll after content is loaded does not overwrite #peek-status with loading text.
+  b.tick(3000);
+  const pollPromise = b.run('refreshPeek()');
+  assert.equal(callCount, 2);
+  assert.equal(b.ids.get('peek-status').textContent, '已同步 · 自動更新');
+  assert.doesNotMatch(b.ids.get('peek-status').textContent, /讀取中|正在更新終端機/);
+  releaseSecond();
+  await pollPromise;
+  assert.match(b.ids.get('terminal-peek').textContent, /updated output/);
+
+  // 4. Blocked status shows dispatch hint guiding user to click "前往".
+  b.run(`selectInspector('a2');`);
+  const hint = b.ids.get('dispatch-hint');
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /前往/);
+  assert.equal(b.ids.get('inline-send').disabled, true);
+  assert.equal(b.ids.get('inline-input').disabled, true);
+});
+
+test('usage tab toggles #usage-board, renders provider bars and today project ranking, and returns via tab or goTo', () => {
+  const b = browser({ width: 1280 });
+  const futureReset = Math.floor(Date.now() / 1000) + 7200;
+  b.context.fixtureUsage = {
+    providers: [
+      {
+        id: 'claude',
+        name: 'Claude Code',
+        icon: 'icons/claude.svg',
+        tint: '#d97757',
+        windows: [{ label: '5 小時', minutes: 300, used: 42, resets_at: futureReset }],
+      },
+      {
+        id: 'codex',
+        name: 'Codex',
+        icon: 'icons/codex.svg',
+        tint: null,
+        plan: 'pro',
+        windows: [{ minutes: 10080, used: 78, resets_at: futureReset + 86400 }],
+      },
+    ],
+    projectUsage: {
+      today: [
+        { name: 'herdr-office', tokens: 20000, input: 6500, output: 1700, cached: 11800, replies: 4, sources: ['claude', 'codex', 'agy'] },
+        { name: 'api-server', tokens: 5000, input: 2000, output: 500, cached: 2500, replies: 2, sources: ['claude'] },
+      ],
+      totalToday: 25000,
+    },
+  };
+  b.run(`data = {
+    agents: [{ address: 't1', status: 'working', seq: 1, space: 's1', space_name: 'Core', app: 'claude-code' }],
+    spaces: [{ id: 's1', name: 'Core' }],
+    names: {}, interns: {}, talks: [], watered: {},
+    usage: fixtureUsage,
+  }; render();`);
+
+  // #tabs displays the "用量" tab (data-usage="true"), stage is visible and usage board is hidden by default.
+  assert.match(b.ids.get('tabs').innerHTML, /data-usage="true"[^>]*><b>用量<\/b>/);
+  assert.equal(b.ids.get('usage-board').hidden, true);
+  assert.equal(b.ids.get('stage-canvas').hidden, false);
+  assert.equal(b.ids.get('stage-tools').hidden, false);
+
+  // Click the "用量" tab -> #usage-board shows, #stage-canvas and #stage-tools hide.
+  const clickTab = (dataset) => b.ids.get('tabs').events.click({
+    target: { closest: (sel) => sel === '.tab' ? { dataset } : null },
+  });
+  clickTab({ usage: 'true' });
+  assert.equal(b.ids.get('usage-board').hidden, false);
+  assert.equal(b.ids.get('stage-canvas').hidden, true);
+  assert.equal(b.ids.get('stage-tools').hidden, true);
+  assert.match(b.ids.get('tabs').innerHTML, /class="tab on" data-usage="true"/);
+
+  // #usage-board renders provider cards with "已用" progress bars, reset countdowns, and "今日專案消耗" ranking.
+  const boardHtml = b.ids.get('usage-board').innerHTML;
+  assert.match(boardHtml, /Claude Code/);
+  assert.match(boardHtml, /Codex/);
+  assert.match(boardHtml, /ub-plan">Pro<\/span>/);
+  assert.match(boardHtml, /42% 已用/);
+  assert.match(boardHtml, /width:42%/);
+  assert.match(boardHtml, /78% 已用/);
+  assert.match(boardHtml, /width:78%/);
+  assert.match(boardHtml, /後重置/);
+  assert.match(boardHtml, /今日專案消耗/);
+  assert.match(boardHtml, /合計 25,000 tok/);
+  assert.match(boardHtml, /herdr-office/);
+  assert.match(boardHtml, /20,000/);
+  assert.match(boardHtml, /api-server/);
+  assert.match(boardHtml, /5,000/);
+
+  // Clicking back to "辦公室" tab restores stage and hides #usage-board.
+  clickTab({ floor: '0' });
+  assert.equal(b.ids.get('usage-board').hidden, true);
+  assert.equal(b.ids.get('stage-canvas').hidden, false);
+  assert.equal(b.ids.get('stage-tools').hidden, false);
+
+  // Calling goTo() while on usage tab also returns to stage and hides #usage-board.
+  clickTab({ usage: 'true' });
+  assert.equal(b.ids.get('usage-board').hidden, false);
+  b.run(`goTo('t1');`);
+  assert.equal(b.ids.get('usage-board').hidden, true);
+  assert.equal(b.ids.get('stage-canvas').hidden, false);
+  assert.equal(b.ids.get('stage-tools').hidden, false);
+});
