@@ -162,6 +162,9 @@
   .sign.st-blocked { --tail-color: var(--blocked); color: #ffffff; }
   .sign.st-done { --tail-color: var(--done); color: #0b2414; }
   .pulse { animation: pulse 1.8s ease-in-out infinite alternate; }
+  .time-badge { margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; background: color-mix(in srgb, var(--working) 22%, transparent); color: var(--working-txt, var(--working)); white-space: nowrap; }
+  .time-badge.alarm { background: var(--blocked); color: #fff; animation: pulse 1.2s ease-in-out infinite alternate; }
+  .time-badge.nap { background: transparent; color: var(--dim, var(--muted)); font-weight: 600; }
   .speaking { background: var(--accent); --tail-color: var(--accent); color: var(--accent-fg); font-weight: 600; animation: pulse 2.2s ease-in-out infinite alternate; }
   .label .bubble { background: #fff; border: 1px solid #3a3a3c; --tail-color: #ffffff; color: #1c1c1e; border-radius: 10px; font-size: 10.5px; max-width: 190px; display: block; line-height: 18px; }
   .label .bubble::before { content: ''; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 6px solid #3a3a3c; }

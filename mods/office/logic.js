@@ -984,3 +984,35 @@ export function parsePeekItems(lines) {
     return { kind, title, body, details: shown };
   });
 }
+
+// ---- Time-in-status (P4-1): how long each agent has been in its current status ----
+export const STATUS_TIME = { blockedAlarm: 5 * 60e3, overtime: 30 * 60e3, overtimeHeavy: 60 * 60e3, nap: 10 * 60e3 };
+
+// Pure: returns a new { address: { status, since } } map. A status change (or first sight)
+// restarts the clock; agents that disappeared are dropped. First sight uses `now`, never a guess.
+export function trackStatusSince(prev, agents, now) {
+  const next = {};
+  for (const a of agents) {
+    const old = prev?.[a.address];
+    next[a.address] = old && old.status === a.status ? old : { status: a.status, since: now };
+  }
+  return next;
+}
+
+// Derived flags for one agent. `alarm` = blocked for over 5 min; `overtime` is 0/1/2 for working
+// over 30/60 min; `nap` = idle over 10 min.
+export function timeFlags(status, since, now) {
+  const age = Number.isFinite(since) && Number.isFinite(now) ? Math.max(0, now - since) : 0;
+  return {
+    age,
+    alarm: status === "blocked" && age >= STATUS_TIME.blockedAlarm,
+    overtime: status === "working" ? (age >= STATUS_TIME.overtimeHeavy ? 2 : age >= STATUS_TIME.overtime ? 1 : 0) : 0,
+    nap: status === "idle" && age >= STATUS_TIME.nap,
+  };
+}
+
+export function waitText(ms) {
+  if (!Number.isFinite(ms) || ms < 60e3) return "";
+  const m = Math.floor(ms / 60e3);
+  return m < 60 ? `${m} 分鐘` : `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+}

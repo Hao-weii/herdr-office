@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems, ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, buildIsoSceneFrame } from "/logic.js";
+import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems, ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, buildIsoSceneFrame, trackStatusSince, timeFlags, waitText } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -24,6 +24,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
 
 let data = null;
+let statusSince = {}; // address -> { status, since } for waiting / overtime / nap flags
 let stageW = 380, stageH = 640;
 let floor = 0, demoFloor = null, showCourtyard = false, showUsage = false, lastFocus;
 let trips = {}, courtyardNext = Infinity, watering = null;
@@ -514,6 +515,16 @@ function figure(pose, pal, s, iso = false) {
   if (pose === "wave") return flip(sprite("waveA", pal, s, iso), sprite("waveB", pal, s, iso), w, h, 600);
   if (pose === "cheer") return bob(sprite("cheer", pal, s, iso), w, h, 600, -3 * s);
   return sprite(pose, pal, s, iso);
+}
+
+// Waiting / overtime / nap hints from how long the agent has been in its current status.
+function timeBadge(a) {
+  const f = timeFlags(a.status, statusSince[a.address]?.since, Date.now());
+  const t = waitText(f.age);
+  if (f.alarm) return `<span class="time-badge alarm" title="已等待 ${esc(t)}">HELP!! ${esc(t)}</span>`;
+  if (f.overtime) return `<span class="time-badge" title="已連續工作 ${esc(t)}">${f.overtime > 1 ? "加班中 ☕☕" : "加班中"} ${esc(t)}</span>`;
+  if (f.nap) return `<span class="time-badge nap" title="已閒置 ${esc(t)}">zZz ${esc(t)}</span>`;
+  return "";
 }
 
 function sign(a) {
@@ -1204,7 +1215,7 @@ function renderRoster(list, P) {
       + `<span class="task${isDup ? " dup" : ""}" style="color:var(--${name ? "muted" : "foreground"})">${esc(isDup ? "—" : rawTask)}</span>`
       + (a.status === 'working' ? `<span class="activity">${esc(activeLabelOf(a))}</span>` : '')
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
-      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
+      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}${timeBadge(a)}</div></div>`;
   };
   const colors = {};
   for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
@@ -1567,6 +1578,7 @@ async function poll() {
     const r = await fetch("/api/state", { cache: "no-store" });
     if (!r.ok) throw new Error(`讀不到辦公室狀態（${(await r.text()).slice(0, 120)}）`);
     data = await r.json();
+    statusSince = trackStatusSince(statusSince, data.agents ?? [], Date.now());
     showError(null);
     render();
   } catch (e) {
@@ -2033,7 +2045,13 @@ if (!isSnapshot) {
   }, 300);
   setInterval(() => { if (!isHidden()) errandTick(); }, 2000);
   // The wall clock, and the sky when the hour turns.
-  setInterval(() => { if (isHidden()) return; const c = clockText(); if (c !== clock) { clock = c; render(); } }, 10000);
+  let flagSig = "";
+  setInterval(() => {
+    if (isHidden()) return;
+    const c = clockText(), now = Date.now();
+    const sig = Object.entries(statusSince).map(([k, v]) => { const f = timeFlags(v.status, v.since, now); return `${k}:${f.alarm ? 1 : 0}${f.overtime}${f.nap ? 1 : 0}${Math.floor(f.age / 60e3)}`; }).join("|");
+    if (c !== clock || sig !== flagSig) { clock = c; flagSig = sig; render(); }
+  }, 10000);
 }
 
 // Stream first; a failed/unsupported EventSource uses the same polling recovery path.
@@ -2087,7 +2105,7 @@ function connectEvents() {
   try {
     events = new EventSource("/api/events");
     events.onmessage = (event) => {
-      try { data = JSON.parse(event.data); showError(null); render(); }
+      try { data = JSON.parse(event.data); statusSince = trackStatusSince(statusSince, data.agents ?? [], Date.now()); showError(null); render(); }
       catch { startPolling(); }
     };
     events.onerror = startPolling;

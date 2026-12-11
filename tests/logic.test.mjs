@@ -728,3 +728,34 @@ test('buildIsoSceneFrame places agents by status and applies meeting, trip, talk
   const far = L.buildIsoSceneFrame({ ...frame, placed: [{ a: mk("x", "idle"), seat: 2 }, { a: mk("y", "working"), seat: 3 }], list: [mk("x", "idle"), mk("y", "working")] }, opts);
   assert.deepEqual(far.farPlates.map((p) => p.a.address), ["x"]);
 });
+
+test('time-in-status tracking and waiting / overtime / nap flags', async () => {
+  const L = await import("../mods/office/logic.js");
+  const m = 60e3;
+  const t0 = 1_000_000;
+  let map = L.trackStatusSince({}, [{ address: "a", status: "blocked" }, { address: "b", status: "working" }], t0);
+  assert.deepEqual(map.a, { status: "blocked", since: t0 });
+  // Same status keeps its original clock (same object); a change restarts; vanished agents drop.
+  const map2 = L.trackStatusSince(map, [{ address: "a", status: "blocked" }, { address: "b", status: "idle" }, { address: "c", status: "idle" }], t0 + 10 * m);
+  assert.equal(map2.a, map.a);
+  assert.deepEqual(map2.b, { status: "idle", since: t0 + 10 * m });
+  assert.equal(L.trackStatusSince(map2, [{ address: "c", status: "idle" }], t0 + 11 * m).a, undefined);
+  assert.deepEqual(L.trackStatusSince(undefined, [{ address: "z", status: "done" }], 5), { z: { status: "done", since: 5 } });
+
+  assert.equal(L.timeFlags("blocked", 0, 5 * m - 1).alarm, false);
+  assert.equal(L.timeFlags("blocked", 0, 5 * m).alarm, true);
+  assert.equal(L.timeFlags("done", 0, 99 * m).alarm, false);
+  assert.equal(L.timeFlags("working", 0, 29 * m).overtime, 0);
+  assert.equal(L.timeFlags("working", 0, 30 * m).overtime, 1);
+  assert.equal(L.timeFlags("working", 0, 60 * m).overtime, 2);
+  assert.equal(L.timeFlags("idle", 0, 10 * m).nap, true);
+  assert.equal(L.timeFlags("idle", 0, 9 * m).nap, false);
+  assert.equal(L.timeFlags("working", 0, 60 * m).nap, false);
+  assert.deepEqual(L.timeFlags("blocked", undefined, 100), { age: 0, alarm: false, overtime: 0, nap: false });
+  assert.equal(L.timeFlags("blocked", 100, 50).age, 0); // clock skew never goes negative
+
+  assert.equal(L.waitText(30e3), "");
+  assert.equal(L.waitText(7 * m), "7 分鐘");
+  assert.equal(L.waitText(65 * m), "1 小時 5 分");
+  assert.equal(L.waitText(NaN), "");
+});
