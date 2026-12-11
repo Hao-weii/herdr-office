@@ -30,7 +30,7 @@ const HOME = process.env.HERDR_APP_HOME ?? (existsSync(defaultHerdrHome) ? defau
 const DATA = process.env.OFFICE_DATA_DIR ?? join(HOME, "data", "office");
 const PORT = Number(process.env.OFFICE_WEB_PORT) || 7421;
 const URL_BASE = `http://127.0.0.1:${PORT}`;
-const IDLE_MS = 5 * 60000;
+const IDLE_MS = 90 * 1000;
 const TOKEN = process.env.OFFICE_WEB_TOKEN || randomBytes(24).toString("hex");
 const escapeAttr = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const splitDirs = (value) => String(value ?? "").split(delimiter).map((s) => s.trim()).filter(Boolean);
@@ -476,7 +476,7 @@ function serve() {
         if (req.headers["x-office-token"] !== TOKEN) return send(res, 403, "forbidden");
         lastSeen = Date.now();
       }
-      if (p === "/api/ping") return send(res, 200, "office");
+      if (p === "/api/ping") { lastSeen = Date.now(); return send(res, 200, "office"); }
       if (p === '/api/peek' && req.method === 'GET') {
         const origin = req.headers.origin;
         if (req.headers['x-office-token'] !== TOKEN || origin && origin !== URL_BASE && origin !== `http://localhost:${PORT}`) return send(res, 403, 'forbidden');
@@ -534,7 +534,7 @@ function serve() {
   server.listen(PORT, "127.0.0.1", () => console.log(`[office] ${URL_BASE}`));
   // Close the last window and the server goes too.
   setInterval(() => { void publish(); }, 1000).unref();
-  setInterval(() => { if (shouldExitIdle(streams.size, lastSeen)) process.exit(0); }, 30000).unref();
+  setInterval(() => { if (shouldExitIdle(streams.size, lastSeen)) process.exit(0); }, 15000).unref();
 }
 
 // ---------- --open ----------

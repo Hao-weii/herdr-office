@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems } from "/logic.js";
+import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems, ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, buildIsoSceneFrame } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -43,6 +43,7 @@ const seatLocations = new Map();
 let currentMenu = null, actionDialog = null, knownPrograms = null, returnFocus = null;
 let stylePending = false, linkedAddress = null;
 let rosterMode = null, rosterPending = false;
+let worldMenuOpen = false, rosterToolsOpen = false;
 let rosterQuery = '', rosterFilter = 'all';
 const collapsedGroups = new Set();
 
@@ -154,7 +155,7 @@ try {
 let peekVersion = 0, peekBusy = false, peekFor = '', peekAt = 0, inlineBusy = false;
 const isWide = () => window.innerWidth >= 960;
 const dualOn = () => isWide() && dualScene;
-const sceneWidth = () => dualOn() ? Math.max(0, (stageW - 12) / 2) : stageW;
+const sceneWidth = () => dualOn() ? Math.max(0, (stageW - 12) / 2) : (isWide() ? stageW : Math.min(stageW, window.innerWidth || stageW));
 const sceneLayout = () => dualOn() ? 'tall' : data?.layout ?? 'auto';
 
 const CARD_STORAGE = 'office.stage.cards.v1';
@@ -320,19 +321,26 @@ async function getPrograms() {
   return knownPrograms;
 }
 
-function seatSpots(d, P, owner, spaceNames, npods, s) {
+function seatSpots(d, P, owner, spaceNames, npods, s, iso = false) {
   seatLocations.clear();
   const taken = new Set(d.agents.map((a) => P.A.seats[a.address]));
   for (const r of d.reserved ?? []) if (r.cap === P.cap && r.until > Date.now()) taken.add(r.seat);
   const active = d.spaces?.find((space) => space.active), base = P.floor * P.per;
+  const maxPods = iso ? Math.min(npods, 2) : npods;
   let html = "";
-  for (let seat = 0; seat < npods * SEATS_PER_POD; seat++) {
+  for (let seat = 0; seat < maxPods * SEATS_PER_POD; seat++) {
     if (taken.has(base + seat)) continue;
     const space = owner[Math.floor(seat / SEATS_PER_POD)] ?? active?.id;
     if (!space) continue;
-    const q = seatAt(seat), id = `${P.floor}:${seat}`, name = spaceNames[space] ?? d.spaces?.find((s) => s.id === space)?.name ?? space;
+    const id = `${P.floor}:${seat}`, name = spaceNames[space] ?? d.spaces?.find((s) => s.id === space)?.name ?? space;
     seatLocations.set(id, { space, seat: base + seat, cap: P.cap, name });
-    html += `<button class="seat-spot" data-seat="${id}" title="在 ${esc(name)} 開新的 Agent（右鍵：選擇要開哪個）" aria-label="在 ${esc(name)} 開新的 Agent" style="left:${R((q.x - 12) * s)}px;top:${R((q.north ? q.top + 2 : q.top + 56) * s)}px;width:${R(24 * s)}px;height:${R((q.north ? 12 : 16) * s)}px"></button>`;
+    if (iso) {
+      const q = isoSeatAt(seat);
+      html += `<button class="seat-spot" data-seat="${id}" title="在 ${esc(name)} 開新的 Agent（右鍵：選擇要開哪個）" aria-label="在 ${esc(name)} 開新的 Agent" style="left:${R((q.x - 14) * s)}px;top:${R((q.y + 4) * s)}px;width:${R(28 * s)}px;height:${R(22 * s)}px"></button>`;
+    } else {
+      const q = seatAt(seat);
+      html += `<button class="seat-spot" data-seat="${id}" title="在 ${esc(name)} 開新的 Agent（右鍵：選擇要開哪個）" aria-label="在 ${esc(name)} 開新的 Agent" style="left:${R((q.x - 12) * s)}px;top:${R((q.north ? q.top + 2 : q.top + 56) * s)}px;width:${R(24 * s)}px;height:${R((q.north ? 12 : 16) * s)}px"></button>`;
+    }
   }
   return html;
 }
@@ -447,19 +455,24 @@ function renderHistory() {
 
 // ---------- usage ----------
 
-const mask = (url, color) => `<i class="mask" style="--m:url('${url}');background:${color}"></i>`;
+const mask = (url, color, cls = "") => `<i class="mask${cls ? ` ${cls}` : ""}" style="--m:url('${url}');background:${color}"></i>`;
+
+const displayWindowLabel = (label) => String(label ?? "").replace(/^Gem\b/, "Gemini").replace(/^3P\b/, "外模");
 
 function gauge(label, used, resetsAt, minutes) {
   const u = resetsAt && resetsAt * 1000 <= Date.now() ? 0 : used;
   const rest = Math.max(0, Math.min(100, 100 - R(u)));
-  const color = rest <= 15 ? "var(--blocked)" : rest <= 40 ? "var(--working)" : "var(--ok)";
+  const color = rest <= 15 ? "var(--blocked)" : rest <= 40 ? "var(--working)" : rest < 70 ? "var(--mid)" : "var(--ok)";
+  const txtColor = rest <= 15 ? "var(--blocked)" : rest <= 40 ? "var(--working-txt)" : "var(--foreground)";
+  const ringCls = rest <= 15 ? " is-danger" : rest <= 40 ? " is-warn" : "";
   const warning = quotaPacing({ used: u, minutes, resetsAt });
-  const tip = warning + (warning ? "，" : "") + `剩 ${rest}%（已用 ${R(u)}%）${resetsAt ? `，${resetsIn(resetsAt)}` : ""}`;
-  return `<div class="gauge" title="${esc(tip)}"><div class="ring">${mask("/img/ring-track.svg", "var(--raised)")}${mask(`/img/ring-${rest}.svg`, color)}<span>${rest}%</span></div>${warning ? "⚡ " : ""}${esc(label)}</div>`;
+  const fullName = /^3P\b/.test(label) ? label.replace(/^3P/, "Claude / GPT") : /^Gem\b/.test(label) ? label.replace(/^Gem/, "Gemini") : label;
+  const tip = `${fullName}：剩餘 ${rest}%（已用 ${R(u)}%）${warning ? ` · ⚡ ${warning}` : ""}${resetsAt ? ` · ${resetsIn(resetsAt)}` : ""}`;
+  return `<div class="gauge" title="${esc(tip)}"><div class="ring${ringCls}" style="--ring-c:${color};--ring-txt:${txtColor}">${mask("/img/ring-track.svg", "rgba(15,23,42,0.45)")}${mask(`/img/ring-${rest}.svg`, color, "ring-fill")}<span>${rest}%</span></div><span class="gauge-lbl${warning ? " is-pacing" : ""}">${esc(displayWindowLabel(label))}</span></div>`;
 }
 
 function counter(value, label, tip) {
-  return `<div class="gauge" title="${esc(tip ?? "")}"><div class="ring">${mask("/img/ring-track.svg", "var(--raised)")}<span class="count">${esc(value)}</span></div>${esc(label)}</div>`;
+  return `<div class="gauge" title="${esc(tip ?? "")}"><div class="ring">${mask("/img/ring-track.svg", "rgba(15,23,42,0.45)")}<span class="count">${esc(value)}</span></div>${esc(label)}</div>`;
 }
 
 function renderUsage(u) {
@@ -474,32 +487,33 @@ function renderUsage(u) {
       : counters.length
         ? counters.map((c) => counter(c.value, c.label, tip)).join("")
         : `<div class="note" style="height:40px">沒有額度資料</div>`;
-    const plan = p.plan ? ` · ${p.plan[0].toUpperCase()}${p.plan.slice(1)}` : "";
+    const plan = p.plan ? `${p.plan[0].toUpperCase()}${p.plan.slice(1)}` : "";
+    const fullTip = [plan ? `${p.name} · ${plan}` : "", tip].filter(Boolean).join(" — ") || null;
     const src = `/herdr/${encodeURI(p.icon ?? "")}`;
     const icon = p.tint ? `<span class="icon">${mask(src, esc(p.tint))}</span>` : `<img class="icon" src="${esc(src)}" alt="">`;
-    return `<div class="provider"${p.windows?.length && tip ? ` title="${esc(tip)}"` : ""}><div class="name">${icon}<span>${esc(p.name + plan)}</span></div><div class="gauges">${figures}</div></div>`;
+    return `<div class="provider"${fullTip ? ` title="${esc(fullTip)}"` : ""}><div class="name">${icon}<span>${esc(p.name)}</span></div><div class="gauges">${figures}</div></div>`;
   });
-  setHtml($("usage"), groups.join(`<div class="sep"></div>`));
+  setHtml($("usage"), `<div class="usage-head"><span>剩餘額度</span></div><div class="usage-groups">${groups.join(`<div class="sep"></div>`)}</div>`);
 }
 
 // ---------- figures ----------
 
-const sprite = (pose, pal, s) => `<img src="/img/${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
-const internSprite = (pose, pal, s) => `<img src="/img/intern-${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
+const sprite = (pose, pal, s, iso = false) => `<img src="/img/${iso ? "iso/" : ""}${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
+const internSprite = (pose, pal, s, iso = false) => `<img src="/img/${iso ? "iso/" : ""}intern-${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
 // Two frames, the second blinking in and out over the first.
 const flip = (a, b, w, h, period) => `<div class="flip" style="width:${w}px;height:${h}px;--p:${period}ms">${a}<div class="b">${b}</div></div>`;
 const bob = (inner, w, h, period, d) => `<div style="position:relative;width:${w}px;height:${h}px"><div class="bob" style="--p:${period}ms;--d:${d}px">${inner}</div></div>`;
 
-function figure(pose, pal, s) {
+function figure(pose, pal, s, iso = false) {
   const w = R(16 * s), h = R(21 * s);
-  if (pose === "walk") return bob(flip(sprite("walkA", pal, s), sprite("walkB", pal, s), w, h, 360), w, h, 300, -1.5 * s);
-  if (pose === "type") return flip(sprite("typeA", pal, s), sprite("typeB", pal, s), w, R(16 * s), 500);
+  if (pose === "walk") return bob(flip(sprite("walkA", pal, s, iso), sprite("walkB", pal, s, iso), w, h, 360), w, h, 300, -1.5 * s);
+  if (pose === "type") return flip(sprite("typeA", pal, s, iso), sprite("typeB", pal, s, iso), w, R(16 * s), 500);
   // Facing us behind a monitor: only the head shows, nodding along as it types.
-  if (pose === "typeFront") return bob(sprite("typeFront", pal, s), w, R(16 * s), 520, -0.7 * s);
-  if (pose === "slumpFront" || pose === "slumpBack") return bob(sprite(pose, pal, s), w, R(16 * s), 2200, 0.6 * s);
-  if (pose === "wave") return flip(sprite("waveA", pal, s), sprite("waveB", pal, s), w, h, 600);
-  if (pose === "cheer") return bob(sprite("cheer", pal, s), w, h, 600, -3 * s);
-  return sprite(pose, pal, s);
+  if (pose === "typeFront") return bob(sprite("typeFront", pal, s, iso), w, R(16 * s), 520, -0.7 * s);
+  if (pose === "slumpFront" || pose === "slumpBack") return bob(sprite(pose, pal, s, iso), w, R(16 * s), 2200, 0.6 * s);
+  if (pose === "wave") return flip(sprite("waveA", pal, s, iso), sprite("waveB", pal, s, iso), w, h, 600);
+  if (pose === "cheer") return bob(sprite("cheer", pal, s, iso), w, h, 600, -3 * s);
+  return sprite(pose, pal, s, iso);
 }
 
 function sign(a) {
@@ -508,11 +522,13 @@ function sign(a) {
   return `<div class="extra sign st-${a.status}${a.status === "blocked" ? " pulse" : ""}" style="background:var(--${a.status})">${st.mark} ${st.label}</div>`;
 }
 
-function rackLight(list, lo, s) {
+function rackLight(list, lo, s, iso = false) {
   const state = rackStatus(list);
-  return `<div id="rack-status" class="abs" data-alert="${state.alert}" title="${esc(state.text)}" style="left:${R((lo.x + RACK.x) * s)}px;top:${R((lo.y + RACK.y) * s)}px;width:${R(RACK.w*s)}px;height:${R(RACK.h*s)}px">`
-    + (state.alert ? `<i class="rack-halo" style="left:${R((RACK.ledX-RACK.x-3)*s)}px;top:${R((RACK.ledY-RACK.y-3)*s)}px;width:${Math.max(7,R(7*s))}px;height:${Math.max(7,R(7*s))}px"></i>` : '')
-    + `<i class="rack-led ${state.alert ? 'pulse' : ''}" style="left:${R((RACK.ledX-RACK.x-1)*s)}px;top:${R((RACK.ledY-RACK.y-1)*s)}px;width:${Math.max(3,R(3*s))}px;height:${Math.max(3,R(3*s))}px;background:${state.color};box-shadow:0 0 5px ${state.color}"></i></div>`;
+  const rk = iso ? ISO_RACK : RACK;
+  const ox = iso ? 0 : lo.x, oy = iso ? 0 : lo.y;
+  return `<div id="rack-status" class="abs" data-alert="${state.alert}" title="${esc(state.text)}" style="left:${R((ox + rk.x) * s)}px;top:${R((oy + rk.y) * s)}px;width:${R(rk.w*s)}px;height:${R(rk.h*s)}px">`
+    + (state.alert ? `<i class="rack-halo" style="left:${R((rk.ledX-rk.x-3)*s)}px;top:${R((rk.ledY-rk.y-3)*s)}px;width:${Math.max(7,R(7*s))}px;height:${Math.max(7,R(7*s))}px"></i>` : '')
+    + `<i class="rack-led ${state.alert ? 'pulse' : ''}" style="left:${R((rk.ledX-rk.x-1)*s)}px;top:${R((rk.ledY-rk.y-1)*s)}px;width:${Math.max(3,R(3*s))}px;height:${Math.max(3,R(3*s))}px;background:${state.color};box-shadow:0 0 5px ${state.color}"></i></div>`;
 }
 
 const chip = (ui) => `background:${ui.label};border:1px solid ${ui.labelBorder};color:${ui.text}`;
@@ -582,10 +598,11 @@ function light(L, phase, s, placed, style) {
 
 // A working near monitor runs: lines of code scroll past and a cursor blinks (a far seat's
 // monitor shows its back).
-function screenHtml(a, seat, s) {
-  if (a.status !== "working" || seatAt(seat).north) return "";
-  const p = seatAt(seat);
-  const W = R(18 * s), H = R(9 * s), u = Math.max(1, R(s));
+function screenHtml(a, seat, s, iso = false) {
+  if (a.status !== "working") return "";
+  const p = iso ? isoSeatAt(seat) : seatAt(seat);
+  if (p.north) return "";
+  const W = R((iso ? 14 : 18) * s), H = R((iso ? 8 : 9) * s), u = Math.max(1, R(s));
   const activity = inferActivity(a), COLORS = activity.colors;
   const seed = paletteOf(a.address);
   const lines = Array.from({ length: 12 }, (_, i) => {
@@ -595,17 +612,21 @@ function screenHtml(a, seat, s) {
       + (k % 2 === 0 ? `<div style="width:${R(W * 0.15)}px;background:${COLORS[(i + seed + 3) % COLORS.length]}"></div>` : "")
       + `</div>`;
   }).join("");
-  return `<div class="screen" title="${esc(activity.label)}" data-activity="${activity.kind}" style="background:${activity.bg};left:${R((p.x - 9) * s)}px;top:${R((p.top + 28) * s)}px;width:${W}px;height:${H}px">`
+  const left = iso ? R((p.sx + 4) * s) : R((p.x - 9) * s);
+  const top = iso ? R((p.sy + 4) * s) : R((p.top + 28) * s);
+  return `<div class="screen${iso ? " iso-screen" : ""}" title="${esc(activity.label)}" data-activity="${activity.kind}" style="background:${activity.bg};left:${left}px;top:${top}px;width:${W}px;height:${H}px">`
     + `<div class="lines col" style="left:${u}px;gap:${u}px;--p:${5200 + seed * 400}ms;--d:${-12 * 2 * u + H - u}px">${lines}</div>`
     + `<div class="cursor" style="right:${u * 2}px;bottom:${u}px;width:${u * 2}px;height:${u * 2}px"></div></div>`;
 }
 
 // The name on a desk, so an empty chair still says whose it is: under a near seat, on the back of
 // the monitor for a far one.
-function plate(a, seat, s, name, ui) {
-  const p = seatAt(seat);
-  const w = R(40 * s);
-  return `<div class="plate" data-addr="${esc(a.address)}" style="left:${R(p.x * s - w / 2)}px;top:${R((p.top + (p.north ? 15 : 71)) * s)}px;width:${w}px">`
+function plate(a, seat, s, name, ui, iso = false, vacant = false) {
+  const p = iso ? isoSeatAt(seat) : seatAt(seat);
+  const w = R((iso ? 46 : 40) * s);
+  const left = iso ? R(p.plateX * s - w / 2) : R(p.x * s - w / 2);
+  const top = iso ? R(p.plateY * s) : R((p.top + (p.north ? 15 : 71)) * s);
+  return `<div class="plate"${vacant ? ' data-vacant="true"' : ""} data-addr="${esc(a.address)}" style="left:${left}px;top:${top}px;width:${w}px">`
     + `<div style="background:${ui.plate};border:1px solid ${ui.labelBorder};color:${ui.text}${name ? ";font-weight:600" : ""}">${esc(name || task(a) || a.space_name)}</div></div>`;
 }
 
@@ -667,7 +688,7 @@ function capHeight(n) {
 // when it has one, else the window's own, both kept stable by assignSeats.
 function plan(d) {
   const list = d.agents;
-  const cap = podsPerOffice({ stageW: sceneWidth(), stageH: capHeight(list.length), pref: sceneLayout() });
+  const cap = isIsoStyle(d.style ?? "modern") ? 2 : podsPerOffice({ stageW: sceneWidth(), stageH: capHeight(list.length), pref: sceneLayout() });
   const key = `${d.demo ? "demo:" : ""}${Number.isFinite(cap) ? cap : "all"}`;
   const reserve = (d.reserved ?? []).filter((r) => r.cap === cap && r.until > Date.now());
   const A = assignSeats(list, ownSeats[key] ?? d.seats?.[key] ?? {}, cap, reserve);
@@ -719,8 +740,10 @@ function renderUsageBoard(u) {
           const barColor = used >= 85 ? "var(--blocked)" : used >= 60 ? "var(--working)" : accent;
           const warning = quotaPacing({ used, minutes: w.minutes, resetsAt: w.resets_at });
           const resetLabel = w.resets_at ? resetsIn(w.resets_at) : "尚無重置時間";
+          const label = displayWindowLabel(w.label ?? windowName(w.minutes));
+          const rest = 100 - used;
           return `<div class="ub-row" style="--ub-bar:${barColor}">`
-            + `<div class="ub-row-top"><span class="ub-label">${esc(w.label ?? windowName(w.minutes))}</span><span class="ub-pct">${used}% 已用</span></div>`
+            + `<div class="ub-row-top"><span class="ub-label">${esc(label)}</span><span class="ub-pct">剩 ${rest}% · ${used}% 已用</span></div>`
             + `<div class="ub-track"><div class="ub-fill" style="width:${used}%"></div><i class="ub-tick"></i></div>`
             + `<div class="ub-row-sub"><span class="ub-warn">${warning ? `⚡ ${esc(warning)}` : ""}</span><span>${esc(resetLabel)}</span></div>`
             + `</div>`;
@@ -784,11 +807,14 @@ function renderTabs(list, P) {
   const by = Array.from({ length: P.offices }, () => ({ n: 0, blocked: 0 }));
   for (const a of list) { const o = by[officeOf[a.address]]; if (!o) continue; o.n++; if (a.status === "blocked") o.blocked++; }
   const outside = Object.values(trips).filter((step) => step.place).length;
-  setHtml(el, `<div class="tab${showCourtyard && !showUsage ? " on" : ""}" data-courtyard="true"><b>中庭</b>${outside ? `<span>${outside}</span>` : ""}</div>`
-    + by.map((o, i) => `<div class="tab${!showCourtyard && !showUsage && i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
-    + `<b>${P.offices === 1 ? "辦公室" : `${i + 1}F`}</b><span>${o.n}</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join("")
+  setHtml(el, by.map((o, i) => `<div class="tab${!showCourtyard && !showUsage && i === P.floor ? " on" : ""}" data-floor="${i}" title="${i + 1} 樓：${o.n} 位${o.blocked ? `，${o.blocked} 位等你回覆` : ""}">`
+    + `<b>${P.offices === 1 ? "辦公室" : `${i + 1}F`}</b><span>(${o.n})</span>${o.blocked ? `<i class="wait"></i>` : ""}</div>`).join("")
+    + `<div class="tab${showCourtyard && !showUsage ? " on" : ""}" data-courtyard="true"><b>中庭</b>${outside ? `<span>(${outside})</span>` : ""}</div>`
     + `<div class="tab${showUsage ? " on" : ""}" data-usage="true"><b>用量</b></div>`
-    + `<div class="world-switcher" role="group" aria-label="世界風格" aria-busy="${stylePending}">${STYLES.map((s) => `<button type="button" class="${s.id === (data.style ?? 'modern') ? 'on' : ''}" data-style="${s.id}" aria-pressed="${s.id === (data.style ?? 'modern')}"${stylePending ? ' disabled' : ''}>${esc(s.label)}</button>`).join('')}</div>`);
+    + `<span class="tab-util-spacer"></span>`
+    + `<button type="button" class="tab-util-btn${rosterToolsOpen ? " on" : ""}" data-toggle-search="true" title="搜尋與篩選（按 /）" aria-label="搜尋與篩選"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>`
+    + `<button type="button" class="tab-util-btn${worldMenuOpen ? " on" : ""}" data-toggle-world="true" title="切換世界風格" aria-label="切換世界風格"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/></svg></button>`
+    + `<div class="world-switcher${worldMenuOpen ? " open" : ""}" role="group" aria-label="世界風格" aria-busy="${stylePending}">${STYLES.map((s) => `<button type="button" class="${s.id === (data.style ?? 'modern') ? 'on' : ''}" data-style="${s.id}" aria-pressed="${s.id === (data.style ?? 'modern')}"${stylePending ? ' disabled' : ''}>${esc(s.label)}</button>`).join('')}</div>`);
 }
 
 // Newcomers walk in through the door: on the first render they stand in the doorway, a moment
@@ -804,14 +830,21 @@ function renderScene(d, P) {
   arrivals(all);
   const style = (STYLES.find((x) => x.id === d.style) ?? STYLES[0]).id;
   const ui = (STYLES.find((x) => x.id === style)).ui;
+  const iso = isIsoStyle(style);
   const { A } = P;
   const m = meetingOn(d.meeting) ? d.meeting : null;
-  const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, gateOpen, farPlates } = buildSceneFrame({
+  const isoFitH = iso && !isWide() ? R((sceneWidth() || 380) * ISO_H / ISO_W) : stageH;
+  const rawFrame = buildSceneFrame({
     all, floor: P.floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips,
-    talks: d.talks, errands, entering, stageW: sceneWidth(), stageH, pref: sceneLayout(),
+    talks: d.talks, errands, entering, stageW: sceneWidth(), stageH: isoFitH, pref: sceneLayout(),
   });
+  const frame = iso
+    ? buildIsoSceneFrame(rawFrame, { stageW: sceneWidth(), stageH: isoFitH, talks: d.talks, errands, entering, meeting: m })
+    : rawFrame;
+  const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, gateOpen, farPlates } = frame;
   const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(style, d.daynight, d.demoHour);
-  const key = `${L.wide ? "w" : "t"}${R(s * 100)}f${P.floor}`;
+  const charScale = iso ? s * ISO_CHAR_SCALE : s;
+  const key = `${iso ? "iso" : (L.wide ? "w" : "t")}${R(s * 100)}f${P.floor}`;
   const now = Date.now();
   for (const p of inside) {
     const prev = last[p.a.address], here = `${R(p.place[0])},${R(p.place[1])}`;
@@ -821,38 +854,136 @@ function renderScene(d, P) {
   }
   const names = resolvedNames(d), palettes = assignPalettes(d.agents);
   const interns = d.interns ?? {};
-  const npods = rows * PODS_PER_ROW;
+  const npods = iso ? Math.min(2, Math.max(2, rows * PODS_PER_ROW)) : rows * PODS_PER_ROW;
   const podLabel = Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]));
-  // A far seat's plate sits on its monitor's back, shown only while its owner is away from it.
   const scene = $("scene");
+  scene.classList.toggle("iso", iso);
   scene.style.width = `${R(L.w * s)}px`;
   scene.style.height = `${R(L.h * s)}px`;
-  // Layers, back to front; separate so the clock ticking doesn't restart the monitors.
   if (!scene.firstChild) scene.innerHTML = ["floor", "props", "seats", "labels", "actors", "front", "interns", "feet", "hovers"].map((id) => `<div id="${id}"></div>`).join("");
 
-  setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
-    + (gateOpen ? `<img class="abs" src="/img/${worldArt(style, phase)}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
-    + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, inside, style));
-  setHtml($("seats"), seatSpots(d, P, owner, spaceNames, npods, s));
-  setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => screenHtml(p.a, p.seat, s)).join("")
-    + placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
+  const sky = skySuffix(style, phase);
+  const bgEl = $("ambient-backdrop");
+  if (bgEl) {
+    const keyBg = `v3-${phase}`;
+    if (bgEl.dataset.src !== keyBg) {
+      bgEl.dataset.src = keyBg;
+      const setSrc = (id, path) => { const im = $(id); if (im) im.src = path; };
+      setSrc("bg-full", `/img/iso/glass-bg-${phase}.svg`);
+      setSrc("bg-top", `/img/iso/glass-top-${phase}.svg`);
+      setSrc("bg-bottom", `/img/iso/glass-bottom-${phase}.svg`);
+    }
+    const rug0 = colors[owner[0]] ?? RUGS[0];
+    const rug1 = colors[owner[1]] ?? RUGS[1];
+    const workingCount = list.filter((a) => a.status === "working").length;
+    const syncBackdrop = () => {
+      const st = $("stage");
+      const rect = st?.getBoundingClientRect?.();
+      if (rect && rect.height > 20) {
+        bgEl.style.setProperty("--iso-top-h", `${R(rect.top)}px`);
+        bgEl.style.setProperty("--iso-bot-y", `${R(rect.bottom)}px`);
+      }
+      updateAmbientCanvas({ iso, phase, rug0, rug1, working: workingCount, rect });
+    };
+    syncBackdrop();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncBackdrop);
+  }
+  const next = nextInQueue(list);
+  const hasBlocked = list.some((a) => a.status === "blocked");
+  const hasDone = list.some((a) => a.status === "done");
+  const deskTone = hasBlocked ? "is-blocked" : hasDone ? "is-done" : "is-idle";
 
-  // What you just sent from the panel: a bubble over your desk, "你 → name：text".
+  if (iso) {
+    const isoRugs = Object.entries(owner).filter(([pod]) => Number(pod) < 2).map(([pod, space]) => {
+      const r = isoPodRect(Number(pod)), c = colors[space] ?? RUGS[0];
+      const idx = Math.max(0, RUGS.indexOf(c));
+      return `<img class="abs" src="/img/iso/rug-${idx}.svg" style="left:${R((r.x - 10) * s)}px;top:${R((r.y + 6) * s)}px;width:${R(166 * s)}px;height:${R(116 * s)}px" alt="">`;
+    }).join("");
+    const isoPods = Array.from({ length: npods }, (_, pod) => {
+      const r = isoPodRect(pod), tip = podLabel[pod] ? ` title="${esc(podLabel[pod])}"` : "";
+      return `<img class="abs" src="/img/modern/pod.svg"${tip} style="left:${R(r.x * s)}px;top:${R(r.y * s)}px;width:${R(ISO_POD_W * s)}px;height:${R(ISO_POD_H * s)}px" alt="">`;
+    }).join("");
+    const dc = ISO_DESK_CARD;
+    const showDeskCard = hasBlocked || hasDone;
+    const deskCard = showDeskCard
+      ? `<div class="iso-desk-card ${deskTone}" style="left:${R(dc.x * s)}px;top:${R(dc.y * s)}px;width:${R(dc.w * s)}px;height:${R(dc.h * s)}px">`
+        + `<img src="/img/iso/your-desk.svg" style="width:${R(dc.w * s)}px;height:${R((dc.h - 24) * s)}px" alt=""></div>`
+      : "";
+    setHtml($("floor"),
+      `<img src="/img/modern/wall${sky}.svg" style="width:${R(ISO_W * s)}px;height:${R(ISO_H * s)}px" alt="">`
+      + (gateOpen ? `<img class="abs" src="/img/modern/door-open.svg" style="left:${R(300 * s)}px;top:${R(10 * s)}px;width:${R(100 * s)}px;height:${R(120 * s)}px" alt="">` : "")
+      + isoRugs + isoPods + deskCard);
+  } else {
+    setHtml($("floor"), room(L, rows, s, style, phase) + rugs(owner, colors, s) + pods(npods, s, style, false, podLabel)
+      + (gateOpen ? `<img class="abs" src="/img/${worldArt(style, phase)}/door-open.svg" style="left:${R(89 * s)}px;top:${R(4 * s)}px;width:${R(22 * s)}px;height:${R(40 * s)}px" alt="">` : "")
+      + (L.wide ? divider(L, s, ui) : "") + light(L, phase, s, inside, style));
+  }
+
+  setHtml($("seats"), seatSpots(d, P, owner, spaceNames, npods, s, iso));
+  setHtml($("props"), inside.filter((p) => !p.meeting && !p.talk && p.seat != null && (!iso || p.seat < npods * SEATS_PER_POD)).map((p) => screenHtml(p.a, p.seat, s, iso)).join("")
+    + placed.filter((p) => p.seat != null && !(iso ? isoSeatAt(p.seat).north : seatAt(p.seat).north) && (!iso || p.seat < npods * SEATS_PER_POD)).map((p) => plate(p.a, p.seat, s, names[p.a.address], ui, iso, iso && offDesk(p.place[2]))).join(""));
+
   const here = new Set(list.map((a) => a.address));
   const mine = (d.talks ?? []).filter((x) => x.from === "you" && here.has(x.to)).slice(-2);
   const bubbles = mine.map((x, i) => {
     const to = names[x.to] ?? (task(at[x.to]?.a ?? {}) || toolOf(at[x.to]?.a ?? {}));
-    return `<div class="yours" style="left:${R((lo.x + 40) * s)}px;top:${R((lo.y + 4) * s) + i * 22}px;width:${R(158 * s)}px"><div class="bubble">你 → ${esc(to)}：${esc(x.text)}</div></div>`;
+    return iso
+      ? `<div class="yours" style="left:${R(205 * s)}px;top:${R(88 * s) + i * 22}px;width:${R(185 * s)}px"><div class="bubble">你 → ${esc(to)}：${esc(x.text)}</div></div>`
+      : `<div class="yours" style="left:${R((lo.x + 40) * s)}px;top:${R((lo.y + 4) * s) + i * 22}px;width:${R(158 * s)}px"><div class="bubble">你 → ${esc(to)}：${esc(x.text)}</div></div>`;
   }).join("");
-  const next = nextInQueue(list);
-  const desk = `<div class="zone${next ? " link" : ""}" id="your-desk" data-next="${esc(next?.address ?? "")}"${next ? ` title="前往下一位：等最久的「等你回覆」優先"` : ""} style="left:${R((lo.x + 144) * s)}px;top:${R((lo.y + 114) * s)}px;${chip(ui)}">你的桌子</div>`;
-  setHtml($("labels"), wallClock(phase, s, ui, d.demoHour)
-    + (legend.length ? spaceLegend(legend, colors, counts, s, ui) : zone("工作區", 4, 6, s, ui))
-    + zone("休息區", lo.x + 8, lo.y + 112, s, ui)
-    + desk + bubbles + rackLight(list, lo, s)
-    + (m?.last_speech && Date.now() - m.last_speech.at < 10000 ? `<div class="bubble" style="position:absolute;left:${R(mo.x*s)}px;top:${R((mo.y-12)*s)}px">${esc(names[m.last_speech.speaker] ?? m.last_speech.speaker)}：${esc(m.last_speech.text)}</div>` : "")
-    + (L.meet ? zone("會議室", mo.x + 150, mo.y + 47, s, ui) : ""));
 
+  if (iso) {
+    const dc = ISO_DESK_CARD;
+    const showDeskCard = hasBlocked || hasDone;
+    const badgeText = hasBlocked ? "等你回覆" : "待驗收";
+    const footerText = hasBlocked ? "你的桌子 · 等你回覆" : "你的桌子 · 待驗收";
+    const isoPodTags = Object.entries(owner).filter(([pod]) => Number(pod) < 2).map(([pod, space]) => {
+      const r = isoPodRect(Number(pod)), c = colors[space] ?? RUGS[0], name = spaceNames[space] ?? space;
+      const maxW = Number(pod) === 0 ? R(112 * s) : R(96 * s);
+      return `<div class="tag iso-rug-tag" data-space="${esc(space)}" title="${esc(`${name} · ${counts[space] ?? 0} 位（點一下輪流前往）`)}" style="left:${R(r.tagX * s)}px;top:${R(r.tagY * s)}px;max-width:${maxW}px;background:${c}">${esc(name)}</div>`;
+    }).join("");
+    const queuedList = list.filter((a) => ["blocked", "done"].includes(a.status));
+    const moreQ = Math.max(0, queuedList.length - 1);
+    const moreQTip = queuedList.map((a) => `${names[a.address] ?? footText(a)}（${STATUS[a.status]?.label ?? a.status}）`).join("、");
+    const deskBadge = showDeskCard
+      ? `<div class="iso-desk-badge ${deskTone}" style="left:${R((dc.x + dc.w / 2) * s)}px;top:${R((dc.y - 11) * s)}px">${badgeText}</div>`
+      : "";
+    const deskName = showDeskCard && next
+      ? `<div class="iso-desk-name" data-next="${esc(next.address)}" title="${esc(moreQTip)}" style="left:${R((dc.x + 6) * s)}px;top:${R((dc.y + 11) * s)}px"><span>${esc(names[next.address] ?? footText(next))}</span>${moreQ > 0 ? `<span class="more-q">+${moreQ}</span>` : ""}</div>`
+      : "";
+    const deskFooter = showDeskCard
+      ? `<div class="iso-desk-footer${next ? " link" : ""}" id="your-desk" data-next="${esc(next?.address ?? "")}"${next ? ` title="前往下一位：等最久的「等你回覆」優先"` : ""} style="left:${R((dc.x + 2) * s)}px;top:${R((dc.y + dc.h - 25) * s)}px;width:${R((dc.w - 4) * s)}px;height:${R(23 * s)}px">${footerText}</div>`
+      : `<div class="iso-desk-pill" id="your-desk" title="目前沒有等待回覆或待驗收的同事"><i></i>你的桌子 · 無待辦</div>`;
+    const alertBang = hasBlocked ? `<div class="iso-alert-bang" style="left:${R((dc.x + dc.w) * s) - 34}px;top:${R((dc.y + 22) * s)}px">!</div>` : "";
+    setHtml($("labels"),
+      isoPodTags + deskBadge + deskName + deskFooter + alertBang + bubbles + rackLight(list, lo, s, true)
+      + (m?.last_speech && Date.now() - m.last_speech.at < 10000 ? `<div class="bubble" style="position:absolute;left:${R(180 * s)}px;top:${R(52 * s)}px">${esc(names[m.last_speech.speaker] ?? m.last_speech.speaker)}：${esc(m.last_speech.text)}</div>` : ""));
+  } else {
+    const desk = `<div class="zone${next ? " link" : ""}" id="your-desk" data-next="${esc(next?.address ?? "")}"${next ? ` title="前往下一位：等最久的「等你回覆」優先"` : ""} style="left:${R((lo.x + 144) * s)}px;top:${R((lo.y + 114) * s)}px;${chip(ui)}">你的桌子</div>`;
+    setHtml($("labels"), wallClock(phase, s, ui, d.demoHour)
+      + (legend.length ? spaceLegend(legend, colors, counts, s, ui) : zone("工作區", 4, 6, s, ui))
+      + zone("休息區", lo.x + 8, lo.y + 112, s, ui)
+      + desk + bubbles + rackLight(list, lo, s, false)
+      + (m?.last_speech && Date.now() - m.last_speech.at < 10000 ? `<div class="bubble" style="position:absolute;left:${R(mo.x*s)}px;top:${R((mo.y-12)*s)}px">${esc(names[m.last_speech.speaker] ?? m.last_speech.speaker)}：${esc(m.last_speech.text)}</div>` : "")
+      + (L.meet ? zone("會議室", mo.x + 150, mo.y + 47, s, ui) : ""));
+  }
+
+  const chattedWith = new Set([
+    ...inside.map((p) => p.errand?.with),
+    ...inside.map((p) => p.talk?.to),
+  ].filter(Boolean));
+  // In 2.5D iso mode, show at most 1 clean work speech bubble per pod (2 total) to keep the office calm and uncluttered.
+  const isoBubblePods = new Set();
+  const isoBubbleAddrs = new Set();
+  if (iso) {
+    for (const p of inside) {
+      if (p.a.status !== "working" || p.meeting || p.talk || p.errand || walking[p.a.address] || chattedWith.has(p.a.address) || p.seat == null) continue;
+      const pod = Math.floor(p.seat / SEATS_PER_POD);
+      if (pod >= 2 || isoBubblePods.has(pod)) continue;
+      isoBubblePods.add(pod);
+      isoBubbleAddrs.add(p.a.address);
+    }
+  }
   const extra = (p) => {
     if (p.meeting && m.speakers?.includes(p.a.address)) return `<div class="extra speaking">● 思考中</div>`;
     if (p.meeting && m.speaker === p.a.address) return `<div class="extra speaking">● ${m.status === "summarizing" ? "整理結論中" : "發言中"}</div>`;
@@ -862,33 +993,47 @@ function renderScene(d, P) {
       const label = ERRANDS[p.errand.kind].label;
       return label && !walking[p.a.address] ? `<div class="extra doing" style="${chip(ui)}">${label}</div>` : "";
     }
-    const q = queueLabel(p.a.status, p.place, lo, s);
+    const q = iso ? isoQueueLabel(p.a.status, p.place, s, p.isQueueHead) : queueLabel(p.a.status, p.place, lo, s);
+    if (iso && p.a.status === "working") return "";
     return q && !q.show ? "" : sign(p.a);
   };
   const layer = $("actors"), seenNow = new Set();
-  // Farther back draws first, so nearer characters overlap them.
   [...inside].sort((p, q) => p.place[1] - q.place[1]).forEach((p, z) => {
     const { a } = p;
     const [x, y, finalPose] = p.place;
     const pose = walking[a.address] ? "walk" : finalPose;
-    const w = R(16 * s), h = R((pose === "type" ? 16 : POSE_H[pose] ?? 21) * s);
+    const w = R(16 * charScale), h = R((pose === "type" ? 16 : POSE_H[pose] ?? 21) * charScale);
     const name = names[a.address];
     const what = (task(a) || a.space_name) + (a.status === "working" ? ` · ${activeLabelOf(a)}` : "");
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div>${a.status === "tired" ? `<small>${esc(recoveryText(a, d.usage))}</small>` : ""}<small>${esc(hoverHintText(a))}</small></div>`;
-    // The agent picked in Herdr: a ring at its feet and a mark over its head (above its sign).
     const ex = extra(p);
-    const q = p.meeting ? null : queueLabel(a.status, p.place, lo, s);
+    const q = p.meeting ? null : (iso ? isoQueueLabel(a.status, p.place, s, p.isQueueHead) : queueLabel(a.status, p.place, lo, s));
     const labelStyle = q ? `--label-top:${q.top}px;left:${R(q.x - (x*s-w/2))}px;right:auto;width:${q.width}px` : "";
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex ? " high" : ""}">▼</div>` : "";
-    const el = actor(layer, seenNow, `ag-${a.address}-${key}`, "char", R(x * s - w / 2), R(y * s), w, h,
-      picked + figure(pose, palettes[a.address], s) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
+    const isExtraQueue = iso && ["blocked", "done"].includes(a.status) && !p.meeting && next && a.address !== next.address;
+    const el = actor(layer, seenNow, `ag-${a.address}-${key}`, isExtraQueue ? "char iso-queue-extra" : "char", R(x * s - w / 2), R(y * s), w, h,
+      picked + figure(pose, palettes[a.address], charScale, iso) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
       () => { focusAgent(a.address); });
     el.dataset.addr = a.address;
     el.style.zIndex = String(10 + z);
   });
   prune(layer, seenNow);
 
-  setHtml($("front"), pods(npods, s, style, true) + [...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && walking[p.a.address])])].map((p) => plate(p.a, p.seat, s, names[p.a.address], ui)).join(""));
+  if (iso) {
+    const dc = ISO_DESK_CARD;
+    const isoPodFronts = Array.from({ length: npods }, (_, pod) => {
+      const r = isoPodRect(pod);
+      return `<img class="abs" src="/img/modern/podfront.svg" style="left:${R(r.x * s)}px;top:${R(r.y * s)}px;width:${R(ISO_POD_W * s)}px;height:${R(ISO_POD_H * s)}px" alt="">`;
+    }).join("");
+    const deskFront = next
+      ? `<img class="abs" src="/img/iso/your-desk-front.svg" style="left:${R(dc.x * s)}px;top:${R(dc.y * s)}px;width:${R(dc.w * s)}px;height:${R((dc.h - 24) * s)}px;pointer-events:none" alt="">`
+      : "";
+    const northSeated = inside.filter((p) => !offDesk(p.place[2]) && p.seat != null && p.seat < npods * SEATS_PER_POD && isoSeatAt(p.seat).north);
+    const northPlates = [...new Set([...farPlates, ...northSeated, ...inside.filter((p) => p.seat != null && isoSeatAt(p.seat).north && walking[p.a.address])])].filter((p) => p.seat < npods * SEATS_PER_POD);
+    setHtml($("front"), isoPodFronts + deskFront + northPlates.map((p) => plate(p.a, p.seat, s, names[p.a.address], ui, true, offDesk(p.place[2]))).join(""));
+  } else {
+    setHtml($("front"), pods(npods, s, style, true) + [...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && walking[p.a.address])])].map((p) => plate(p.a, p.seat, s, names[p.a.address], ui, false)).join(""));
+  }
 
   // Subagents: smaller characters beside whoever started them; hover for the task.
   const ilayer = $("interns"), iseen = new Set();
@@ -897,18 +1042,17 @@ function renderScene(d, P) {
   for (const p of inside) {
     const subs = interns[p.a.address] ?? [];
     subs.slice(0, 4).forEach((x, i) => {
-      const k = 0.72, ks = s * k;
+      const k = 0.72, ks = charScale * k;
       const w = R(16 * ks), h = R(21 * ks);
-      const [dx, dy] = OFF[i % OFF.length];
+      const [dx, dy] = iso ? isoInternOffset(p.place, i) : OFF[i % OFF.length];
       const [px, py, ppose] = p.place;
-      const top = py + (ppose === "type" ? 16 : POSE_H[ppose] ?? 21) - 21 * k + dy;
+      const top = py + (ppose === "type" ? 16 : POSE_H[ppose] ?? 21) * (iso ? ISO_CHAR_SCALE : 1) - 21 * k * (iso ? ISO_CHAR_SCALE : 1) + dy;
       const pal = paletteOf(x.id);
       const fig = x.status === "blocked"
-        ? flip(internSprite("waveA", pal, ks), internSprite("waveB", pal, ks), w, h, 600)
+        ? flip(internSprite("waveA", pal, ks, iso), internSprite("waveB", pal, ks, iso), w, h, 600)
         : x.status === "done"
-          ? internSprite("cheer", pal, ks)
-          : x.status === "working" ? bob(internSprite("stand", pal, ks), w, h, 700, -1.5 * s) : internSprite("stand", pal, ks);
-      // A click goes to the parent in Herdr: Claude Code's own subagents run inside its session.
+          ? internSprite("cheer", pal, ks, iso)
+          : x.status === "working" ? bob(internSprite("stand", pal, ks, iso), w, h, 700, -1.5 * s) : internSprite("stand", pal, ks, iso);
       const parent = p.a.address;
       const el = actor(ilayer, iseen, `in-${x.id}-${key}`, "intern", R((px + dx) * s - w / 2), R(top * s), w, h, fig, () => x.kind === "hc" ? perform("peek", { terminal: x.id }) : focusAgent(parent));
       el.dataset.addr = x.kind === "hc" ? x.id : parent;
@@ -920,13 +1064,12 @@ function renderScene(d, P) {
       more += `<div class="more" style="left:${R((px + 30) * s)}px;top:${R((py - 2) * s)}px;${chip(ui)}">+${subs.length - 4}</div>`;
     }
   }
-  // "+3" chips go in a holder of their own, so the interns' elements aren't rebuilt.
   let holder = ilayer.querySelector("[data-id='more']");
   if (!holder) { holder = document.createElement("div"); holder.dataset.id = "more"; ilayer.appendChild(holder); }
   iseen.add("more");
   setHtml(holder, more);
   prune(ilayer, iseen);
-  renderNameLayers(inside, { scale:s, maxX:L.w*s, maxY:L.h*s, lo, names, ui, usage:d.usage, palettes, feet:$('feet'), hovers:$('hovers') });
+  renderNameLayers(inside, { scale:s, maxX:L.w*s, maxY:L.h*s, lo, names, ui, usage:d.usage, palettes, feet:$('feet'), hovers:$('hovers'), iso });
 }
 
 // ---------- header and roster ----------
@@ -945,8 +1088,20 @@ function renderHeader(list) {
     badge.title = tip;
     setHtml(badge, `<i></i><span>${text}</span>`);
   }
-  setHtml($("counts"), ["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
-    `<div class="count" data-status="${s}" title="點一下輪流前往「${STATUS[s].label}」的同事（共 ${count(s)} 位）"><div class="dot" style="background:var(--${s})"></div>${STATUS[s].label} ${count(s)}</div>`).join(""));
+  const next = nextInQueue(list);
+  const pendingStatuses = ["blocked", "done"].filter((s) => count(s));
+  const calmStatuses = ["working", "tired", "idle"].filter((s) => count(s));
+  const pill = (s) => `<div class="count" data-status="${s}" title="點一下輪流前往「${STATUS[s].label}」的同事（共 ${count(s)} 位）"><div class="dot" style="background:var(--${s})"></div>${STATUS[s].label} ${count(s)}</div>`;
+  setHtml($("counts"), pendingStatuses.length
+    ? pendingStatuses.map(pill).join("") + calmStatuses.map(pill).join("")
+    : calmStatuses.map(pill).join(""));
+  const nextBtn = $("header-next");
+  if (nextBtn) {
+    nextBtn.hidden = !next;
+    nextBtn.dataset.next = next?.address ?? "";
+    nextBtn.classList.toggle("is-done", next?.status === "done");
+    nextBtn.title = "前往最久等待的同事（快捷鍵 B）";
+  }
   const m = data.meeting;
   const herdrCount = list.filter((a) => !isStandalone(a)).length;
   const canStartMeeting = !data.demo && !meetingOn(m) && herdrCount >= 2;
@@ -996,12 +1151,16 @@ function showMinutes() {
   document.body.append(dialog); dialog.showModal();
 }
 
-function renderNameLayers(people, { scale, maxX, maxY, lo, names, ui, usage, palettes, feet, hovers }) {
+function renderNameLayers(people, { scale, maxX, maxY, lo, names, ui, usage, palettes, feet, hovers, iso = false }) {
   feet.className = 'foot-layer'; hovers.className = 'hover-layer';
-  const boxes=sceneFootLabels(people,{scale,maxX,maxY,lo,names,walking});
-  setHtml(feet, people.filter(p=>offDesk(p.place[2])).map(({a})=>{
-    const box=boxes[a.address];
-    return `<div class="foot-tag" data-addr="${esc(a.address)}"${linkedAddress===a.address?' hidden':''} style="left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px">${box.leader?`<i class="foot-leader" style="left:${box.leader.x-box.left}px;top:${box.leader.top-box.top}px;height:${box.leader.height}px;background:${ui.labelBorder}"></i>`:''}<span style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a,names[a.address]))}</span></div>`;
+  const boxes = iso
+    ? isoSceneFootLabels(people, { scale, maxX, maxY, names, walking })
+    : sceneFootLabels(people, { scale, maxX, maxY, lo, names, walking });
+  setHtml(feet, people.filter(p=>offDesk(p.place[2])).map((p)=>{
+    const { a } = p, box = boxes[a.address];
+    if (!box) return '';
+    const inDesk = iso && !p.meeting && ['blocked', 'done'].includes(a.status);
+    return `<div class="foot-tag" data-addr="${esc(a.address)}"${inDesk ? ' data-iso-desk="true"' : ''}${linkedAddress===a.address?' hidden':''} style="left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px">${box.leader?`<i class="foot-leader" style="left:${box.leader.x-box.left}px;top:${box.leader.top-box.top}px;height:${box.leader.height}px;background:${ui.labelBorder}"></i>`:''}<span style="background:${ui.plate};border-color:${ui.labelBorder};color:${ui.text}">${esc(footText(a,names[a.address]))}</span></div>`;
   }).join(''));
   setHtml(hovers, people.map(({ a, place }) => {
     const width = Math.max(0,Math.min(200,maxX-6)), left = Math.max(3,Math.min(place[0]*scale-width/2,maxX-width-3));
@@ -1025,24 +1184,27 @@ function renderRoster(list, P) {
   });
   const sorted = [...filtered].sort((x, y) => (ORDER[x.status] ?? 9) - (ORDER[y.status] ?? 9) || y.seq - x.seq);
   const locations = P.offices > 1 || Object.values(trips).some((step) => step.place);
-  const row = (a) => {
+  const row = (a, groupLabel = null) => {
     const name = names[a.address];
     const subs = interns[a.address] ?? [];
     const outside = !!trips[a.address]?.place;
     const here = outside ? showCourtyard || dualOn() : (!showCourtyard || dualOn()) && officeOf[a.address] === P.floor;
-    const where = locations ? `<span class="fl" style="color:var(--${here ? "foreground" : "dim"})">${outside ? "中庭" : `${officeOf[a.address] + 1}F`}</span>` : "";
+    const whereTip = outside ? "目前在中庭散步" : here ? `目前顯示的 ${officeOf[a.address] + 1}F` : `位於 ${officeOf[a.address] + 1}F（點一下切換樓層）`;
+    const where = locations ? `<span class="fl" title="${esc(whereTip)}" style="color:var(--${here ? "foreground" : "dim"})">${outside ? "中庭" : `${officeOf[a.address] + 1}F`}</span>` : "";
     const srcBadge = sourceBadgeText(a);
-    const tip = [a.space_name, a.worktree ? `worktree: ${a.worktree}` : '', srcBadge ? `來源: ${srcBadge}` : '', a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
+    const rawTask = task(a) || a.space_name || "";
+    const isDup = !!groupLabel && !!rawTask && rawTask.toLowerCase() === String(groupLabel).toLowerCase();
+    const tip = [a.space_name, a.worktree ? `worktree: ${a.worktree}` : '', srcBadge ? `來源: ${srcBadge}` : '', a.program?.name ?? a.app ?? "", a.status_msg, "右鍵可取名與派工"].filter(Boolean).join(" · ");
     return `<div class="agent${a.focused ? " focused" : ""}" data-addr="${esc(a.address)}" title="${esc(tip)}">`
-      + `<img src="/img/head-${palettes[a.address]}.svg" style="width:18px;height:16px;flex:none" alt="">${where}`
+      + `<img src="/img/${isIsoStyle(data.style ?? 'modern') ? 'iso/' : ''}head-${palettes[a.address]}.svg" style="width:20px;height:18px;flex:none" alt="">${where}`
       + `<span class="tool-tag">${esc(toolOf(a).replace(' Code', ''))}</span>`
       + (srcBadge ? `<span class="source-tag ext">${esc(srcBadge)}</span>` : '')
       + (a.worktree ? `<span class="wt-tag" title="Worktree：${esc(a.worktree)}">${esc(a.worktree)}</span>` : '')
       + `<div class="who">${name ? `<span class="nm">${esc(name)}</span>` : ""}`
-      + `<span class="task" style="color:var(--${name ? "muted" : "foreground"})">${esc(task(a) || a.space_name)}</span>`
+      + `<span class="task${isDup ? " dup" : ""}" style="color:var(--${name ? "muted" : "foreground"})">${esc(isDup ? "—" : rawTask)}</span>`
       + (a.status === 'working' ? `<span class="activity">${esc(activeLabelOf(a))}</span>` : '')
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
-      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名">✎</button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
+      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
   };
   const colors = {};
   for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
@@ -1051,9 +1213,9 @@ function renderRoster(list, P) {
   const attnCount = list.filter((a) => ['blocked', 'done'].includes(a.status)).length;
   const tools = `<div class="roster-tools"><input id="roster-search" class="roster-search" type="search" value="${esc(rosterQuery)}" placeholder="搜尋同事、專案或工具…（按 /）" aria-label="搜尋同事"><div class="roster-filters">${[['all', `全部 ${list.length}`], ['active', `運作中 ${activeCount}`], ['attention', `待處理 ${attnCount}`]].map(([v, l]) => `<button type="button" data-roster-filter="${v}" aria-pressed="${rosterFilter === v}">${l}</button>`).join('')}<span class="spacer"></span>${[['project','分組'],['flat','平鋪']].map(([value,label]) => `<button type="button" data-roster-mode="${value}" aria-pressed="${mode === value}"${rosterPending ? ' disabled' : ''}>${label}</button>`).join('')}</div></div>`;
   const header = `<div class="roster-heading"><span>${groups.length} 組 · ${sorted.length}${sorted.length !== list.length ? ` / ${list.length}` : ''} 位</span></div>`;
-  const content = !sorted.length ? '<div class="empty">沒有符合篩選條件的同事</div>' : mode === 'flat' ? sorted.map(row).join('') : groups.map((g) => {
+  const content = !sorted.length ? '<div class="empty">沒有符合篩選條件的同事</div>' : mode === 'flat' ? sorted.map((a) => row(a)).join('') : groups.map((g) => {
     const collapsed = collapsedGroups.has(g.key);
-    return `<section class="roster-group"><button type="button" class="group-heading" data-roster-key="${esc(g.key)}" aria-expanded="${!collapsed}" title="${esc(g.label)}"><i style="background:${g.color ?? RUGS[0]}"></i><b>${esc(g.label)}</b>${g.spaceName && g.spaceName !== g.label ? `<small>· ${esc(g.spaceName)}</small>` : ''}<span>${g.agents.length}</span><em>${collapsed ? '▸' : '▾'}</em></button>${collapsed ? '' : g.agents.map(row).join('')}</section>`;
+    return `<section class="roster-group"><button type="button" class="group-heading" data-roster-key="${esc(g.key)}" aria-expanded="${!collapsed}" title="${esc(g.label)}"><i style="background:${g.color ?? RUGS[0]}"></i><b>${esc(g.label)}</b>${g.spaceName && g.spaceName !== g.label ? `<small>· ${esc(g.spaceName)}</small>` : ''}<span>${g.agents.length}</span><em>${collapsed ? '▸' : '▾'}</em></button>${collapsed ? '' : g.agents.map((a) => row(a, g.label)).join('')}</section>`;
   }).join('');
   const wasFocused = typeof document !== 'undefined' && document.activeElement?.id === 'roster-search';
   const selStart = wasFocused ? document.activeElement.selectionStart : null;
@@ -1258,7 +1420,7 @@ function renderInspector() {
   const srcTag = agent && sourceBadgeText(agent) ? `<span class="source-tag ext">${esc(sourceBadgeText(agent))}</span>` : '';
   const wtTag = agent?.worktree ? `<span class="wt-tag">${esc(agent.worktree)}</span>` : '';
   const stLabel = agent ? (STATUS[agent.status]?.label ?? agent.status) : '';
-  setHtml($('inspector-person'), agent ? `<img src="/img/head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span>${srcTag}${wtTag}<span class="status-pill st-${esc(agent.status)}"><i></i>${esc(stLabel)}</span>` : '<small>目前沒有同事</small>');
+  setHtml($('inspector-person'), agent ? `<img src="/img/${isIsoStyle(data.style ?? 'modern') ? 'iso/' : ''}head-${assignPalettes(data.agents)[agent.address] ?? paletteOf(agent.address)}.svg" width="24" height="22" alt=""><b>${esc(agent.name || task(agent) || agent.address)}</b><span class="tool-tag">${esc(agent.intern ? agent.type : toolOf(agent).replace(' Code', ''))}</span>${srcTag}${wtTag}<span class="status-pill st-${esc(agent.status)}"><i></i>${esc(stLabel)}</span>` : '<small>目前沒有同事</small>');
 
   const summary = $('inspector-summary');
   if (summary) {
@@ -1354,7 +1516,7 @@ $('inspector-timeline').addEventListener('click', (event) => {
 });
 $('inline-dispatch').addEventListener('submit', inlineDispatch);
 $('inline-input').addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey) void inlineDispatch(event); });
-setInterval(() => { void refreshPeek(); }, 2500);
+setInterval(() => { if (!isSnapshot && !isHidden()) void refreshPeek(); }, 2500);
 window.addEventListener('resize', () => { if (data) render(); });
 
 function render() {
@@ -1368,6 +1530,7 @@ function render() {
   renderHeader(list);
   renderUsage(data.usage);
   renderTabs(list, P);
+  document.body?.classList?.toggle?.("usage-open", showUsage);
   const stageCanvas = $("stage-canvas"), usageBoard = $("usage-board"), stageTools = $("stage-tools");
   if (stageCanvas) stageCanvas.hidden = showUsage;
   if (stageTools) stageTools.hidden = showUsage;
@@ -1437,10 +1600,21 @@ $("roster").addEventListener("click", (e) => {
   if (row) { focusAgent(row.dataset.addr); goTo(row.dataset.addr); }
 });
 $("tabs").addEventListener("click", (e) => {
+  const toggleWorld = e.target.closest('[data-toggle-world]');
+  if (toggleWorld) { worldMenuOpen = !worldMenuOpen; render(); return; }
+  const toggleSearch = e.target.closest('[data-toggle-search]');
+  if (toggleSearch) {
+    rosterToolsOpen = !rosterToolsOpen;
+    document.body?.classList?.toggle('roster-tools-open', rosterToolsOpen);
+    render();
+    if (rosterToolsOpen) $("roster-search")?.focus?.();
+    return;
+  }
   const world = e.target.closest('[data-style]');
-  if (world) return setStyle(world.dataset.style);
+  if (world) { worldMenuOpen = false; return setStyle(world.dataset.style); }
   const tab = e.target.closest(".tab");
   if (tab) {
+    worldMenuOpen = false;
     if (tab.dataset.usage) { showUsage = true; showCourtyard = false; }
     else { showUsage = false; showCourtyard = !!tab.dataset.courtyard; if (!showCourtyard) floor = Number(tab.dataset.floor); }
     render();
@@ -1456,6 +1630,13 @@ for (const id of ['scene', 'courtyard-scene', 'roster']) {
     highlightAgent(next?.dataset.addr ?? null);
   });
 }
+$("header-next")?.addEventListener("click", () => {
+  const addr = $("header-next")?.dataset?.next;
+  if (!addr) return;
+  goTo(addr);
+  highlightAgent(addr);
+  focusAgent(addr);
+});
 const statusCursor = {};
 $("counts").addEventListener("click", (e) => {
   const c = e.target.closest(".count");
@@ -1488,7 +1669,7 @@ $("scene").addEventListener("click", (e) => {
   if (seat) return startAt(seatLocations.get(seat.dataset.seat));
   const plate = e.target.closest(".plate[data-addr]");
   if (plate) return focusAgent(plate.dataset.addr);
-  const desk = e.target.closest("#your-desk");
+  const desk = e.target.closest("#your-desk, .iso-desk-name");
   if (desk?.dataset.next) focusAgent(desk.dataset.next);
 });
 
@@ -1553,6 +1734,8 @@ document.addEventListener("keydown", (event) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.metaKey || event.altKey) return;
   if ($("action-dialog")?.open || $("meeting-dialog")?.open) return;
   if (event.key === '/') {
+    rosterToolsOpen = true;
+    document.body?.classList?.add('roster-tools-open');
     const input = $("roster-search");
     if (input) { event.preventDefault(); input.focus(); }
   } else if (event.key === 'm' || event.key === 'M') {
@@ -1587,18 +1770,271 @@ new ResizeObserver(([entry]) => {
   if (w !== stageW || h !== stageH) { stageW = w; stageH = h; render(); }
 }).observe($("stage"));
 
-// Sit them down once they arrive; send newcomers on from the doorway.
-setInterval(() => {
-  const now = Date.now();
-  let done = false;
-  if (now >= courtyardNext) done = true;
-  for (const [k, until] of Object.entries(walking)) if (until <= now) { delete walking[k]; done = true; }
-  for (const [k, since] of Object.entries(entering)) if (now - since >= 300) { delete entering[k]; done = true; }
-  if (done) render();
-}, 300);
-setInterval(errandTick, 2000);
-// The wall clock, and the sky when the hour turns.
-setInterval(() => { const c = clockText(); if (c !== clock) { clock = c; render(); } }, 10000);
+const isSnapshot = typeof location === "object" && /(?:^\?|&)snapshot=1(?:&|$)/.test(location.search ?? "");
+const isHidden = () => typeof document !== "undefined" && !!document.hidden;
+
+// ---------- On-Demand Procedural 2.5D Office Canvas Ambient Renderer (Web window only) ----------
+// Renders ONLY while the standalone Web window is open & visible; immediately sleeps at 0fps when
+// hidden/minimized and adapts frame rate (~20fps when active, ~5fps when everyone is idle).
+const ambientState = { iso: true, phase: "day", rug0: RUGS[0], rug1: RUGS[1], working: 0, rect: null };
+let ambientRaf = 0, ambientLastPaint = 0, ambientOff = null;
+
+function ambientPalette(phase) {
+  if (phase === "night") {
+    return {
+      skyTop: "#132038", skyBot: "#24395e", sun: "#7aa2d4", wallL: "#233145", wallR: "#1d293b",
+      mullion: "#0e1624", treeA: "#24423a", treeSun: "#3a5c54", floor: "#283446", wood: "#333f50",
+      desk: "#56687f", glass: "#2b425c", hazeTop: "rgba(15,25,40,0.44)", hazeBot: "rgba(12,20,32,0.68)",
+    };
+  }
+  if (phase === "dusk") {
+    return {
+      skyTop: "#6d78aa", skyBot: "#f2ac72", sun: "#ffd88a", wallL: "#9daac0", wallR: "#8c99b0",
+      mullion: "#3a4559", treeA: "#6b885b", treeSun: "#e29e56", floor: "#cbbeb0", wood: "#bda891",
+      desk: "#dde4ec", glass: "#869eb5", hazeTop: "rgba(36,49,68,0.34)", hazeBot: "rgba(23,34,49,0.62)",
+    };
+  }
+  return {
+    skyTop: "#b8d6eb", skyBot: "#f6e0ba", sun: "#fff1be", wallL: "#bac8d8", wallR: "#aebecd",
+    mullion: "#45556b", treeA: "#7ea86e", treeSun: "#e3bf6a", floor: "#ddd7cd", wood: "#d2c0a8",
+    desk: "#f0f4f8", glass: "#9cb5c9", hazeTop: "rgba(37,54,74,0.30)", hazeBot: "rgba(26,40,56,0.58)",
+  };
+}
+
+function drawPoly(ctx, pts, fill, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawLine(ctx, x1, y1, x2, y2, stroke, width, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintAmbientOffice(now = 0) {
+  const canvas = $("ambient-canvas");
+  const bgEl = $("ambient-backdrop");
+  if (!canvas || !bgEl) return;
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx || !ambientState.iso) { bgEl.classList?.remove?.("live-canvas"); return; }
+  const vw = Math.max(320, Math.round(window.innerWidth || 520));
+  const vh = Math.max(320, Math.round(window.innerHeight || 820));
+  // Render at crisp half-resolution canvas (~260-640px) since it is soft frosted glass — ultra low GPU/CPU cost.
+  const cw = Math.min(640, Math.max(320, Math.round(vw * 0.55)));
+  const ch = Math.min(640, Math.max(240, Math.round(vh * 0.55)));
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  if (!ambientOff && typeof document.createElement === "function") ambientOff = document.createElement("canvas");
+  const octx = ambientOff?.getContext?.("2d");
+  if (!octx) return;
+
+  const ow = 400, oh = Math.max(260, Math.round(400 * vh / vw));
+  if (ambientOff.width !== ow || ambientOff.height !== oh) { ambientOff.width = ow; ambientOff.height = oh; }
+
+  const c = ambientPalette(ambientState.phase);
+  const t = isSnapshot ? 0 : now * 0.001;
+  const sway = Math.sin(t * 0.7) * 2.4;
+  const sunBreath = 0.78 + Math.sin(t * 0.55) * 0.08;
+  const narrow = vw < 960;
+  const rect = ambientState.rect;
+  const topH = narrow && rect && rect.top > 20 ? Math.min(oh * 0.45, rect.top * ow / vw) : oh * 0.38;
+  const botY = narrow && rect && rect.bottom > 40 ? Math.min(oh - 40, rect.bottom * ow / vw) : oh * 0.38;
+
+  // ---- 1. Base Floor & Walls ----
+  octx.fillStyle = c.floor;
+  octx.fillRect(0, 0, ow, oh);
+
+  // Upper office continuation (windows, diagonal mullions, living sunbeams, gallery frames, glass doors)
+  const ty = topH;
+  octx.fillStyle = c.wallL;
+  octx.fillRect(0, 0, 214, ty + 8);
+  octx.fillStyle = c.wallR;
+  octx.fillRect(214, 0, ow - 214, ty + 8);
+  drawPoly(octx, [[0, 0], [ow, 0], [ow, 22], [214, 8], [0, 28]], c.mullion, 0.24);
+
+  const skyGrad = octx.createLinearGradient(0, 0, 0, ty);
+  skyGrad.addColorStop(0, c.skyTop);
+  skyGrad.addColorStop(1, c.skyBot);
+  // Left window 1 (x=0..108 aligned with wall.svg)
+  drawPoly(octx, [[0, Math.max(12, ty - 122)], [108, Math.max(0, ty - 166)], [108, ty], [0, ty]], skyGrad, 0.96);
+  const sunR = octx.createRadialGradient(84 + sway * 0.6, ty * 0.54, 4, 84, ty * 0.54, 64);
+  sunR.addColorStop(0, c.sun);
+  sunR.addColorStop(1, "rgba(255,255,255,0)");
+  octx.save(); octx.globalAlpha = sunBreath; octx.fillStyle = sunR; octx.fillRect(0, 0, 200, ty); octx.restore();
+  drawPoly(octx, [[0, ty], [24 + sway * 0.4, ty - 34], [54 + sway * 0.5, ty - 28], [84 + sway * 0.6, ty - 48], [108, ty - 38], [108, ty]], c.treeA, 0.78);
+  drawPoly(octx, [[52, ty], [78 + sway * 0.7, ty - 38], [108, ty - 30], [108, ty]], c.treeSun, 0.84);
+  drawLine(octx, 0, Math.max(12, ty - 122), 108, Math.max(0, ty - 166), c.mullion, 5, 0.66);
+  drawLine(octx, 36, Math.max(6, ty - 137), 36, ty, c.mullion, 4.5, 0.66);
+  drawLine(octx, 72, Math.max(2, ty - 151), 72, ty, c.mullion, 4.5, 0.66);
+  drawLine(octx, 108, Math.max(0, ty - 166), 108, ty, c.mullion, 5, 0.70);
+
+  // Upper window 2 (x=122..206)
+  drawPoly(octx, [[122, Math.max(0, ty - 170)], [206, 0], [206, ty], [122, ty]], skyGrad, 0.92);
+  drawPoly(octx, [[122, ty], [156 + sway * 0.4, ty - 36], [186 + sway * 0.5, ty - 30], [206, ty - 38], [206, ty]], c.treeSun, 0.72);
+  drawLine(octx, 122, Math.max(0, ty - 170), 122, ty, c.mullion, 4.5, 0.62);
+  drawLine(octx, 164, 0, 164, ty, c.mullion, 4.2, 0.62);
+  drawLine(octx, 206, 0, 206, ty, c.mullion, 4.6, 0.64);
+
+  // Framed gallery prints on upper right wall (x=242..298)
+  drawPoly(octx, [[242, ty - 74], [268, ty - 62], [268, ty - 4], [242, ty - 16]], "#f8fafc", 0.56);
+  drawPoly(octx, [[246, ty - 62], [264, ty - 53], [264, ty - 12], [246, ty - 21]], "#89b8d9", 0.62);
+  drawPoly(octx, [[274, ty - 58], [298, ty - 46], [298, ty], [274, ty - 8]], "#f8fafc", 0.54);
+  drawPoly(octx, [[278, ty - 42], [294, ty - 34], [294, ty - 14], [278, ty - 22]], "#e89a54", 0.64);
+
+  // Right glass partition doors (x=304..400)
+  drawPoly(octx, [[304, Math.max(8, ty - 162)], [400, Math.max(20, ty - 114)], [400, ty], [304, ty]], c.glass, 0.76);
+  drawPoly(octx, [[312, Math.max(14, ty - 154)], [332, Math.max(24, ty - 144)], [320, ty], [306, ty]], "#ffffff", 0.24);
+  drawLine(octx, 304, Math.max(8, ty - 162), 400, Math.max(20, ty - 114), c.mullion, 4.8, 0.64);
+  drawLine(octx, 304, Math.max(8, ty - 162), 304, ty, c.mullion, 4.6, 0.64);
+  drawLine(octx, 336, Math.max(12, ty - 146), 336, ty, c.mullion, 4.2, 0.62);
+  drawLine(octx, 368, Math.max(16, ty - 130), 368, ty, c.mullion, 4.2, 0.62);
+
+  // Drifting warm sunlit dust motes in upper window rays
+  for (let i = 0; i < 6; i++) {
+    const mx = ((i * 61 + t * (5 + (i % 3) * 2)) % 210) + 12;
+    const my = ((i * 29 + Math.sin(t * 0.9 + i) * 14) % Math.max(30, ty - 16)) + 8;
+    octx.save();
+    octx.globalAlpha = 0.28 + Math.sin(t * 1.4 + i * 2) * 0.14;
+    octx.fillStyle = c.sun;
+    octx.beginPath();
+    octx.arc(mx, my, 2.2 + (i % 2), 0, Math.PI * 2);
+    octx.fill();
+    octx.restore();
+  }
+
+  // ---- 2. Lower Office Floor Continuation (Live Project Rugs + Desks + Warm Oak Planks) ----
+  const by = botY;
+  const bh = oh - by;
+  drawPoly(octx, [[210, by], [ow, by], [ow, oh], [120, oh]], c.wood, 0.72);
+  drawLine(octx, 0, by + 90, ow, by + 290, c.mullion, 2, 0.18);
+  drawLine(octx, ow, by + 40, 0, by + 240, c.mullion, 2, 0.18);
+  drawLine(octx, ow, by + 160, 0, by + 360, c.mullion, 2, 0.18);
+
+  // Left & Center isometric rugs dynamically using LIVE workspace rug colors (softened for balanced roster legibility).
+  drawPoly(octx, [[78, by - 18], [188, by + 36], [74, by + 98], [-22, by + 48]], ambientState.rug0, 0.62);
+  drawPoly(octx, [[20, by + 16], [116, by - 32], [162, by - 8], [66, by + 40]], c.desk, 0.48);
+  drawPoly(octx, [[196, by + 12], [296, by + 62], [204, by + 116], [108, by + 68]], ambientState.rug1, 0.60);
+  drawPoly(octx, [[148, by + 26], [240, by - 20], [282, by + 2], [190, by + 48]], c.desk, 0.46);
+
+  // Deeper foreground continuation rows so tall sidebars stay rich down to the bottom
+  if (bh > 120) {
+    drawPoly(octx, [[18, by + 175], [142, by + 113], [226, by + 155], [102, by + 217]], ambientState.rug0, 0.44);
+    drawPoly(octx, [[48, by + 162], [146, by + 113], [196, by + 138], [98, by + 187]], c.desk, 0.38);
+    drawPoly(octx, [[228, by + 230], [348, by + 170], [416, by + 204], [296, by + 264]], ambientState.rug1, 0.42);
+    drawPoly(octx, [[254, by + 218], [352, by + 169], [398, by + 192], [300, by + 241]], c.desk, 0.38);
+  }
+
+  // Subtle living monitor-code ambient shimmer when agents are actively coding
+  if (ambientState.working > 0) {
+    const pulse = 0.12 + Math.sin(t * 2.1) * 0.05;
+    const mg = octx.createRadialGradient(140, by + 44, 6, 140, by + 44, 90);
+    mg.addColorStop(0, `rgba(56, 189, 248, ${pulse.toFixed(3)})`);
+    mg.addColorStop(1, "rgba(56, 189, 248, 0)");
+    octx.fillStyle = mg;
+    octx.fillRect(0, by, ow, bh);
+  }
+
+  // ---- 3. Blit with ultra-light multi-tap bilinear frosted blur (zero ctx.filter GPU/Skia stall!) ----
+  if (!ambientOff._blur && typeof document.createElement === "function") ambientOff._blur = document.createElement("canvas");
+  const blurBuf = ambientOff._blur;
+  const bctx = blurBuf?.getContext?.("2d");
+  const bw = 96, bhSmall = Math.max(64, Math.round(96 * oh / ow));
+  if (blurBuf && bctx) {
+    if (blurBuf.width !== bw || blurBuf.height !== bhSmall) { blurBuf.width = bw; blurBuf.height = bhSmall; }
+    bctx.imageSmoothingEnabled = true;
+    bctx.imageSmoothingQuality = "high";
+    bctx.clearRect(0, 0, bw, bhSmall);
+    bctx.drawImage(ambientOff, 0, 0, bw, bhSmall);
+  }
+  ctx.save();
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const src = bctx ? blurBuf : ambientOff;
+  ctx.globalAlpha = 1;
+  ctx.drawImage(src, -6, -6, cw + 12, ch + 12);
+  ctx.globalAlpha = 0.28;
+  ctx.drawImage(src, -12, -4, cw + 18, ch + 12);
+  ctx.drawImage(src, 0, -10, cw + 12, ch + 18);
+  ctx.globalAlpha = 1;
+  const glaze = ctx.createLinearGradient(0, 0, 0, ch);
+  glaze.addColorStop(0, c.hazeTop);
+  glaze.addColorStop(0.52, c.hazeTop);
+  glaze.addColorStop(1, c.hazeBot);
+  ctx.fillStyle = glaze;
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.restore();
+  bgEl.classList?.add?.("live-canvas");
+}
+
+function tickAmbient(now) {
+  ambientRaf = 0;
+  if (isSnapshot || isHidden() || !ambientState.iso) return;
+  const interval = ambientState.working > 0 ? 50 : 200; // ~20fps active, ~5fps idle
+  if (now - ambientLastPaint >= interval) {
+    ambientLastPaint = now;
+    paintAmbientOffice(now);
+  }
+  ambientRaf = requestAnimationFrame(tickAmbient);
+}
+
+function updateAmbientCanvas(next) {
+  Object.assign(ambientState, next);
+  if (typeof requestAnimationFrame !== "function") return;
+  if (!ambientState.iso) {
+    if (ambientRaf) { cancelAnimationFrame(ambientRaf); ambientRaf = 0; }
+    $("ambient-backdrop")?.classList?.remove?.("live-canvas");
+    return;
+  }
+  paintAmbientOffice(performance?.now?.() ?? 0);
+  if (!isSnapshot && !isHidden() && !ambientRaf) ambientRaf = requestAnimationFrame(tickAmbient);
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    const hidden = isHidden();
+    document.body?.classList?.toggle?.("is-hidden", hidden);
+    if (hidden) {
+      if (ambientRaf) { cancelAnimationFrame(ambientRaf); ambientRaf = 0; }
+    } else if (!isSnapshot) {
+      if (pollTimer !== null) void poll();
+      if (ambientState.iso) {
+        ambientLastPaint = 0;
+        paintAmbientOffice(performance?.now?.() ?? 0);
+        if (!ambientRaf && typeof requestAnimationFrame === "function") ambientRaf = requestAnimationFrame(tickAmbient);
+      }
+    }
+  });
+}
+
+if (!isSnapshot) {
+  // Sit them down once they arrive; send newcomers on from the doorway (paused automatically when window is hidden).
+  setInterval(() => {
+    if (isHidden()) return;
+    const now = Date.now();
+    let done = false;
+    if (now >= courtyardNext) done = true;
+    for (const [k, until] of Object.entries(walking)) if (until <= now) { delete walking[k]; done = true; }
+    for (const [k, since] of Object.entries(entering)) if (now - since >= 300) { delete entering[k]; done = true; }
+    if (done) render();
+  }, 300);
+  setInterval(() => { if (!isHidden()) errandTick(); }, 2000);
+  // The wall clock, and the sky when the hour turns.
+  setInterval(() => { if (isHidden()) return; const c = clockText(); if (c !== clock) { clock = c; render(); } }, 10000);
+}
 
 // Stream first; a failed/unsupported EventSource uses the same polling recovery path.
 let events = null, pollTimer = null;
@@ -1607,11 +2043,45 @@ function startPolling() {
   events?.close();
   events = null;
   poll();
-  pollTimer = setInterval(poll, 1500);
+  let lastKeep = 0;
+  pollTimer = setInterval(() => {
+    if (!isHidden()) return void poll();
+    // Hidden: skip heavy polling but keep the server's idle timer alive.
+    if (Date.now() - lastKeep > 30000) { lastKeep = Date.now(); fetch("/api/ping").catch(() => {}); }
+  }, 1500);
 }
 function connectEvents() {
-  if (typeof location === "object" && /(?:^\?|&)snapshot=1(?:&|$)/.test(location.search ?? "")) {
-    return poll().then(() => Promise.all([...(document.images ?? [])].map((img) => img.decode?.().catch(() => {})))).then(() => fetch("/api/ping").catch(() => {}));
+  if (isSnapshot) {
+    document.body?.classList?.add("snapshot");
+    const st = $("stage");
+    const rect = st?.getBoundingClientRect?.();
+    if (rect && rect.width > 40 && rect.height > 40) {
+      const cs = typeof getComputedStyle === "function" ? getComputedStyle(st) : null;
+      const px = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 0;
+      const py = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+      stageW = Math.floor(rect.width - px) - 2;
+      stageH = Math.floor(rect.height - py) - 2;
+    }
+    const raf = () => new Promise((ok) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(ok) : setTimeout(ok, 16)));
+    const waitImg = (img) => new Promise((ok) => {
+      const fin = () => (img.decode?.().catch(() => {}) ?? Promise.resolve()).finally(ok);
+      if (img.complete && img.naturalWidth > 0) return fin();
+      img.addEventListener?.("load", fin, { once: true });
+      img.addEventListener?.("error", ok, { once: true });
+    });
+    const waitVisible = () => Promise.all(
+      [...(document.images ?? [])]
+        .filter((img) => img.offsetParent !== null || img.closest?.("#scene"))
+        .map(waitImg),
+    );
+    return poll()
+      .then(raf).then(raf)
+      .then(waitVisible)
+      .then(raf).then(raf)
+      .then(waitVisible)
+      .then(() => new Promise((ok) => setTimeout(ok, 400)))
+      .then(raf).then(raf)
+      .then(() => fetch("/api/ping").catch(() => {}));
   }
   if (typeof EventSource === "undefined") return startPolling();
   try {

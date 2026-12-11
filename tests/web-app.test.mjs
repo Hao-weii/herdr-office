@@ -512,7 +512,7 @@ test('six colliding hashes use distinct matching actors, roster heads and inspec
   const used=[];
   for(const a of b.context.fixtureAgents) {
     const actor=actors.find(el=>el.dataset.addr===a.address), expected=palettes[a.address];
-    const index=Number(actor.innerHTML.match(/\/img\/[A-Za-z]+-(\d+)\.svg/)[1]); used.push(index); assert.equal(index,expected);
+    const index=Number(actor.innerHTML.match(/\/img\/(?:iso\/)?[A-Za-z]+-(\d+)\.svg/)[1]); used.push(index); assert.equal(index,expected);
     assert.ok(b.ids.get('roster').innerHTML.includes(`head-${expected}.svg`));
     assert.doesNotMatch(actor.innerHTML,/class="foot-tag"/);
     const feet = b.ids.get('feet').children.find((el) => el.dataset.addr === a.address);
