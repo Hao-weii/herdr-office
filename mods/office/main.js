@@ -25,6 +25,7 @@ import {
   STATUS, ORDER, ARCHETYPES, assignDefaultNames, detectPanelDock, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
+  ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, buildIsoSceneFrame,
 } from "./logic.js";
 import { statusColor, styleOf, layoutOf, phaseNow, whoIs, startAgent, runNode } from "./view-support.js";
 import { overlays } from "./overlays.js";
@@ -32,6 +33,51 @@ import { usageView } from "./usage-view.js";
 import { courtyardView } from "./courtyard-view.js";
 
 const ROSTER_MAX = 5 * 30 + 12, TABS_H = 36;
+const FS = { cap: 10, body: 11.5, row: 12.5, head: 14 };
+
+// Deep slate-blue glass palette matching the redesigned mockup for dark Herdr themes,
+// while preserving light themes cleanly.
+function isDarkColor(hex) {
+  const m = typeof hex === "string" && hex.match(/^#([0-9a-f]{6})/i);
+  if (!m) return true;
+  const v = parseInt(m[1], 16);
+  const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+}
+
+function shellTheme(base) {
+  if (!isDarkColor(base.surface)) return base;
+  return {
+    ...base,
+    darkGlass: true,
+    surface: "#1a2838",
+    background: "#203144",
+    glassHeader: "#1a293a66",
+    glassCard: "#223448b0",
+    glassRoster: "#1b2a3bc4",
+    glassTabBar: "#1b2a3bd4",
+    glassTabOn: "#334b66d8",
+    glassBorder: "#ffffff3c",
+    glassSep: "#ffffff2c",
+    glassHi: "#ffffff34",
+    ringTrack: "#0f172a7a",
+    popover: "#1d2d40f0",
+    raised: "#ffffff14",
+    hover: "#ffffff24",
+    selected: "#ffffff2a",
+    border: "#ffffff24",
+    foreground: "#f4f8fd",
+    muted: "#cad9ea",
+    dim: "#a9bdd4",
+    accent: "#5b9bff",
+    done: "#60a5fa",
+    working: "#f59e0b",
+    blocked: "#ef5350",
+    tired: "#c4b5fd",
+    idle: "#b6cae0",
+    mid: "#cbd5e1",
+  };
+}
 
 export default class Office extends View {
   init(_props, cx) {
@@ -92,24 +138,35 @@ export default class Office extends View {
   // The free seats in the shown office, each a spot to click: start your usual agent there
   // (right-click: pick one, or give it a first task). A seat on a space's island starts it in that
   // space; one on an empty island, in the space Herdr shows.
-  seatSpots(npods, taken, owner, spaceNames, base, cap, s, t) {
+  seatSpots(npods, taken, owner, spaceNames, base, cap, s, t, iso = false) {
     const active = spaces().find((x) => x.active);
     const px = (v) => Math.round(v * s);
+    const maxPods = iso ? Math.min(npods, 2) : npods;
     const out = [];
-    for (let seat = 0; seat < npods * SEATS_PER_POD; seat++) {
+    for (let seat = 0; seat < maxPods * SEATS_PER_POD; seat++) {
       if (taken.has(seat)) continue;
       const pod = Math.floor(seat / SEATS_PER_POD);
       const space = owner[pod] ?? active?.id;
       if (!space) continue;
       const name = owner[pod] ? spaceNames[owner[pod]] ?? owner[pod] : active?.name ?? "";
-      const q = seatAt(seat);
       const at = { space, seat: base + seat, cap, name };
-      out.push(div().id(`seat-${seat}`).absolute()
-        .left(px(q.x - 12)).top(px(q.north ? q.top + 2 : q.top + 56)).w(px(24)).h(px(q.north ? 12 : 16)).rounded(px(4))
-        .hover((st) => st.bg(`${t.accent}55`))
-        .tooltip(`在 ${name} 開新的 Agent（右鍵：選擇要開哪個）`)
-        .on_click(() => startAgent({ ...at, demo: !!this.demo }))
-        .on_mouse_down("right", (_e, cx) => { this.seatMenu(at); cx.stop_propagation(); }));
+      if (iso) {
+        const q = isoSeatAt(seat);
+        out.push(div().id(`seat-${seat}`).absolute()
+          .left(px(q.x - 14)).top(px(q.y + 4)).w(px(28)).h(px(22)).rounded(px(5))
+          .hover((st) => st.bg(`${t.accent}55`))
+          .tooltip(`在 ${name} 開新的 Agent（右鍵：選擇要開哪個）`)
+          .on_click(() => startAgent({ ...at, demo: !!this.demo }))
+          .on_mouse_down("right", (_e, cx) => { this.seatMenu(at); cx.stop_propagation(); }));
+      } else {
+        const q = seatAt(seat);
+        out.push(div().id(`seat-${seat}`).absolute()
+          .left(px(q.x - 12)).top(px(q.north ? q.top + 2 : q.top + 56)).w(px(24)).h(px(q.north ? 12 : 16)).rounded(px(4))
+          .hover((st) => st.bg(`${t.accent}55`))
+          .tooltip(`在 ${name} 開新的 Agent（右鍵：選擇要開哪個）`)
+          .on_click(() => startAgent({ ...at, demo: !!this.demo }))
+          .on_mouse_down("right", (_e, cx) => { this.seatMenu(at); cx.stop_propagation(); }));
+      }
     }
     return out;
   }
@@ -149,6 +206,17 @@ export default class Office extends View {
     return v_flex().items_center()
       .child(box)
       .child(div().text_size(8).text_color(tailColor).mt(-3).child("▾"));
+  }
+
+  // Clean 3-line white working/thinking bubble shown over active coding agents in 2.5D mode.
+  workBubble() {
+    return v_flex().items_center()
+      .loop("opacity", { from: 0.78, to: 1, period: 1400 })
+      .child(v_flex().w(26).h(17).px(5).gap(2).justify_center().rounded(7).bg("#fffffff2").border(1).border_color("#243042")
+        .child(div().w_full().h(2).rounded(1).bg("#94a3b8"))
+        .child(div().w(12).h(2).rounded(1).bg("#64748b"))
+        .child(div().w(9).h(2).rounded(1).bg("#94a3b8")))
+      .child(div().text_size(8).text_color("#243042").mt(-3).child("▾"));
   }
 
   // What an agent on an errand is up to, over its head once it gets there.
@@ -255,23 +323,23 @@ export default class Office extends View {
   }
 
   // An intern: a smaller character beside its parent, posed by its own status; hover for its task.
-  intern(x, i, parentPlace, s, key, parent) {
-    const k = 0.72, ks = s * k;
+  // `s` is scene coordinate scale; `spriteScale` is character visual scale (larger in 2.5D iso).
+  intern(x, i, parentPlace, s, key, parent, spriteScale = s, iso = false) {
+    const k = 0.72, ks = spriteScale * k;
     const w = Math.round(16 * ks), h = Math.round(21 * ks);
     const OFF = [[-19, 0], [19, 0], [-28, 6], [28, 6]];
-    const [dx, dy] = OFF[i % OFF.length];
+    const [dx, dy] = iso ? isoInternOffset(parentPlace, i) : OFF[i % OFF.length];
     const [px, py, ppose] = parentPlace;
-    const parentH = ppose === "type" ? 16 : POSE_H[ppose] ?? 21;
-    const top = py + parentH - 21 * k + dy;
+    const scaleRatio = spriteScale / s;
+    const parentH = (ppose === "type" ? 16 : POSE_H[ppose] ?? 21) * scaleRatio;
+    const top = py + parentH - 21 * k * scaleRatio + dy;
     const pal = paletteOf(x.id);
     const figure = x.status === "blocked"
-      ? this.flip(this.internSprite("waveA", pal, ks), this.internSprite("waveB", pal, ks), w, h, 600)
+      ? this.flip(this.internSprite("waveA", pal, ks, iso), this.internSprite("waveB", pal, ks, iso), w, h, 600)
       : x.status === "done"
-        ? this.internSprite("cheer", pal, ks)
+        ? this.internSprite("cheer", pal, ks, iso)
         : div().relative().w(w).h(h).child(div().absolute().left(0)
-          .loop("top", { from: 0, to: x.status === "working" ? -1.5 * s : 0, period: 700 }).child(this.internSprite("stand", pal, ks)));
-    // Claude Code's own subagents have no terminal of their own: they run inside the parent's
-    // session, so a click goes to the parent (right-click: the parent's menu).
+          .loop("top", { from: 0, to: x.status === "working" ? -1.5 * s : 0, period: 700 }).child(this.internSprite("stand", pal, ks, iso)));
     const tip = x.kind !== "hc" ? `子代理（${x.type}）：${x.text}\n點一下前往主代理` : `子 Agent（${x.type}）：${x.text}`;
     return div().id(`in-${x.id}-${key}`).absolute()
       .left(Math.round((px + dx) * s - w / 2)).top(Math.round(top * s)).w(w).h(h)
@@ -326,12 +394,12 @@ export default class Office extends View {
 
   // ---------- room ----------
 
-  sprite(pose, pal, s) {
-    return image(`mods/office/img/${pose}-${pal}.svg`).w(Math.round(16 * s)).h(Math.round(POSE_H[pose] * s));
+  sprite(pose, pal, s, iso = false) {
+    return image(`mods/office/img/${iso ? "iso/" : ""}${pose}-${pal}.svg`).w(Math.round(16 * s)).h(Math.round(POSE_H[pose] * s));
   }
 
-  internSprite(pose, pal, s) {
-    return image(`mods/office/img/intern-${pose}-${pal}.svg`).w(Math.round(16 * s)).h(Math.round(POSE_H[pose] * s));
+  internSprite(pose, pal, s, iso = false) {
+    return image(`mods/office/img/${iso ? "iso/" : ""}intern-${pose}-${pal}.svg`).w(Math.round(16 * s)).h(Math.round(POSE_H[pose] * s));
   }
 
   // Two frames, the top one blinking in and out: the loop swings far past 0..1, so the
@@ -342,22 +410,20 @@ export default class Office extends View {
       .child(div().absolute().top(0).left(0).loop("opacity", { from: -8, to: 9, period, easing: "linear" }).child(b));
   }
 
-  figure(pose, pal, s) {
+  figure(pose, pal, s, iso = false) {
     const w = Math.round(16 * s);
     if (pose === "walk") return div().relative().w(w).h(Math.round(21 * s))
       .child(div().absolute().left(0).loop("top", { from: 0, to: -1.5 * s, period: 300 })
-        .child(this.flip(this.sprite("walkA", pal, s), this.sprite("walkB", pal, s), w, Math.round(21 * s), 360)));
-    if (pose === "type") return this.flip(this.sprite("typeA", pal, s), this.sprite("typeB", pal, s), w, Math.round(16 * s), 500);
-    // Facing us behind a monitor: only the head shows, nodding along as it types.
+        .child(this.flip(this.sprite("walkA", pal, s, iso), this.sprite("walkB", pal, s, iso), w, Math.round(21 * s), 360)));
+    if (pose === "type") return this.flip(this.sprite("typeA", pal, s, iso), this.sprite("typeB", pal, s, iso), w, Math.round(16 * s), 500);
     if (pose === "typeFront") return div().relative().w(w).h(Math.round(16 * s))
-      .child(div().absolute().left(0).loop("top", { from: 0, to: -0.7 * s, period: 520 }).child(this.sprite("typeFront", pal, s)));
-    // Slumped over the desk (out of quota): slow, heavy breathing.
+      .child(div().absolute().left(0).loop("top", { from: 0, to: -0.7 * s, period: 520 }).child(this.sprite("typeFront", pal, s, iso)));
     if (pose === "slumpFront" || pose === "slumpBack") return div().relative().w(w).h(Math.round(16 * s))
-      .child(div().absolute().left(0).loop("top", { from: 0, to: 0.6 * s, period: 2200 }).child(this.sprite(pose, pal, s)));
-    if (pose === "wave") return this.flip(this.sprite("waveA", pal, s), this.sprite("waveB", pal, s), w, Math.round(21 * s), 600);
+      .child(div().absolute().left(0).loop("top", { from: 0, to: 0.6 * s, period: 2200 }).child(this.sprite(pose, pal, s, iso)));
+    if (pose === "wave") return this.flip(this.sprite("waveA", pal, s, iso), this.sprite("waveB", pal, s, iso), w, Math.round(21 * s), 600);
     if (pose === "cheer") return div().relative().w(w).h(Math.round(21 * s))
-      .child(div().absolute().left(0).loop("top", { from: 0, to: -3 * s, period: 600 }).child(this.sprite("cheer", pal, s)));
-    return this.sprite(pose, pal, s);
+      .child(div().absolute().left(0).loop("top", { from: 0, to: -3 * s, period: 600 }).child(this.sprite("cheer", pal, s, iso)));
+    return this.sprite(pose, pal, s, iso);
   }
 
   // Only what needs the person gets a sign: a waiting or a finished agent.
@@ -373,29 +439,31 @@ export default class Office extends View {
     return a.status === "blocked" ? el.loop("opacity", { from: 0.45, to: 1, period: 900 }) : el;
   }
 
-  rackLight(list, lo, s) {
+  rackLight(list, lo, s, iso = false) {
     const state = rackStatus(list), px = (n) => Math.round(n * s);
-    return div().id('rack-status').absolute().left(px(lo.x + RACK.x)).top(px(lo.y + RACK.y)).w(px(RACK.w)).h(px(RACK.h))
+    const rk = iso ? ISO_RACK : RACK;
+    const ox = iso ? 0 : lo.x, oy = iso ? 0 : lo.y;
+    return div().id('rack-status').absolute().left(px(ox + rk.x)).top(px(oy + rk.y)).w(px(rk.w)).h(px(rk.h))
       .tooltip(state.text)
-      .when(state.alert, (el) => el.child(div().id('rack-halo').absolute().left(px(RACK.ledX - RACK.x - 3)).top(px(RACK.ledY - RACK.y - 3)).w(Math.max(7, px(7))).h(Math.max(7, px(7))).rounded(8).bg('#f16d6538')
+      .when(state.alert, (el) => el.child(div().id('rack-halo').absolute().left(px(rk.ledX - rk.x - 3)).top(px(rk.ledY - rk.y - 3)).w(Math.max(7, px(7))).h(Math.max(7, px(7))).rounded(8).bg('#f16d6538')
         .loop('opacity', { from: 0.25, to: 0.8, period: 1000 })))
-      .child(div().absolute().left(px(RACK.ledX - RACK.x - 1)).top(px(RACK.ledY - RACK.y - 1)).w(Math.max(3, px(3))).h(Math.max(3, px(3))).rounded(3).bg(state.color)
+      .child(div().absolute().left(px(rk.ledX - rk.x - 1)).top(px(rk.ledY - rk.y - 1)).w(Math.max(3, px(3))).h(Math.max(3, px(3))).rounded(3).bg(state.color)
         .loop('opacity', { from: state.alert ? 0.2 : 0.65, to: 1, period: state.alert ? 800 : 2200 }));
   }
 
   // `key` changes with the layout and scale, so a resize starts the characters afresh where
   // they belong; within one layout the same element moves, and the move is animated.
-  character(a, place, s, t, key, name, extra, queue = null, palette = paletteOf(a.address)) {
+  character(a, place, s, t, key, name, extra, queue = null, palette = paletteOf(a.address), spriteScale = s, iso = false) {
     const [x, y, finalPose] = place;
     const pose = this.walking[a.address] ? "walk" : finalPose;
     const pal = palette;
-    const h = Math.round((pose === "type" ? 16 : POSE_H[pose] ?? 21) * s);
-    const w = Math.round(16 * s);
+    const h = Math.round((pose === "type" ? 16 : POSE_H[pose] ?? 21) * spriteScale);
+    const w = Math.round(16 * spriteScale);
     const hovered = this.hovered === a.address;
-    // Hovered: who it is, and what the mouse buttons do.
-    const label = hovered || extra === false || queue && !queue.show ? null : extra ?? this.sign(a, t);
-    // The agent the person has picked: a ring at its feet and a mark over its head (above its
-    // sign, if any); hidden while hovered, where the label says who it is.
+    const isoHideQueueSign = iso && !hovered && !extra && queue;
+    const label = hovered || extra === false || isoHideQueueSign || queue && !queue.show
+      ? null
+      : extra ?? this.sign(a, t);
     const picked = a.focused && !hovered;
     return div().id(`ag-${a.address}-${key}`).absolute()
       .left(Math.round(x * s - w / 2)).top(Math.round(y * s)).w(w).h(h)
@@ -404,9 +472,12 @@ export default class Office extends View {
       .on_mouse_down("right", (_e, cx) => { this.menu(a); cx.stop_propagation(); })
       .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
       .when(picked, (el) => el.child(div().absolute().left(-3).bottom(-2).w(w + 6).h(Math.max(3, Math.round(3 * s))).rounded(4).bg(`${t.accent}88`)))
-      .child(this.figure(pose, pal, s))
+      .child(this.figure(pose, pal, spriteScale, iso))
       .when(hovered, (el) => el.child(div().id(`linked-${a.address}`).absolute().left(-3).top(-3).w(w + 6).h(h + 6).rounded(5).border(1).border_color(t.accent)))
-      .when(!!label, (el) => el.child(h_flex().id(`label-${a.address}`).absolute().top(hovered ? -36 : queue?.top ?? -22).left(!hovered && queue ? Math.round(queue.x - (x * s - w / 2)) : -60).w(!hovered && queue ? queue.width : w + 120).justify_center().child(label)))
+      .when(!!label, (el) => el.child(h_flex().id(`label-${a.address}`).absolute()
+        .top(hovered ? -36 : queue?.top ?? (iso ? -28 : -22))
+        .left(!hovered && queue ? Math.round(queue.x - (x * s - w / 2)) : -60)
+        .w(!hovered && queue ? queue.width : w + 120).justify_center().child(label)))
       .when(picked, (el) => el.child(h_flex().absolute().top(label ? -36 : -14).left(-20).w(w + 40).justify_center()
         .child(div().text_size(11).text_color(t.accent).child("▼"))));
   }
@@ -433,10 +504,12 @@ export default class Office extends View {
 
   // The name on a desk, so an empty chair still says whose it is: under a near seat, on the back
   // of the monitor for a far one.
-  plate(a, seat, s, name) {
-    const p = seatAt(seat);
-    const w = Math.round(40 * s);
-    return div().absolute().left(Math.round(p.x * s - w / 2)).top(Math.round((p.top + (p.north ? 15 : 71)) * s)).w(w)
+  plate(a, seat, s, name, iso = false) {
+    const p = iso ? isoSeatAt(seat) : seatAt(seat);
+    const w = Math.round((iso ? 46 : 40) * s);
+    const left = iso ? Math.round(p.plateX * s - w / 2) : Math.round(p.x * s - w / 2);
+    const top = iso ? Math.round(p.plateY * s) : Math.round((p.top + (p.north ? 15 : 71)) * s);
+    return div().absolute().left(left).top(top).w(w)
       .flex().justify_center()
       .child(div().id(`plate-${a.address}`).max_w(w).px(5).rounded(4).bg(styleOf().ui.plate).border(1).border_color(styleOf().ui.labelBorder)
         .text_color(styleOf().ui.text).text_size(9.5).truncate().when(!!name, (el) => el.font_semibold())
@@ -444,14 +517,21 @@ export default class Office extends View {
         .child(name || task(a) || a.space_name));
   }
 
-  // A working monitor runs: lines of code scroll past and a cursor blinks. Only the near seats'
-  // screens face us; a far seat's monitor shows its back.
-  screen(a, seat, s) {
-    if (a.status !== "working" || seatAt(seat).north) return null;
-    const p = seatAt(seat), cx = p.x;
+  screen(a, seat, s, iso = false) {
+    if (a.status !== "working") return null;
+    const p = iso ? isoSeatAt(seat) : seatAt(seat);
+    if (p.north) return null;
+    const activity = inferActivity(a);
+    // In 2.5D iso mode, pod.svg already draws crisp angled monitors; GPUI doesn't support CSS skewY,
+    // so show a subtle glowing activity status LED on the monitor corner instead of a flat rectangle.
+    if (iso) {
+      return div().id(`screen-${a.address}`).absolute().left(Math.round((p.sx + 2) * s)).top(Math.round((p.sy - 2) * s))
+        .w(Math.max(4, Math.round(4 * s))).h(Math.max(4, Math.round(4 * s))).rounded(4)
+        .bg(activity.colors[0]).tooltip(activity.label)
+        .loop("opacity", { from: 0.45, to: 1, period: 1100 });
+    }
     const W = Math.round(18 * s), H = Math.round(9 * s), u = Math.max(1, Math.round(s));
-    const activity = inferActivity(a), COLORS = activity.colors;
-    // Each agent's code looks a little different.
+    const COLORS = activity.colors;
     const seed = paletteOf(a.address);
     const lines = Array.from({ length: 12 }, (_, i) => {
       const k = (i * 7 + seed * 3) % 10;
@@ -460,7 +540,7 @@ export default class Office extends View {
         .child(div().w(Math.round(W * (0.25 + (k % 5) * 0.11))).h(u).bg(COLORS[(i + seed) % COLORS.length]))
         .when(k % 2 === 0, (el) => el.child(div().w(Math.round(W * 0.15)).h(u).bg(COLORS[(i + seed + 3) % COLORS.length])));
     });
-    return div().id(`screen-${a.address}`).absolute().left(Math.round((cx - 9) * s)).top(Math.round((p.top + 28) * s))
+    return div().id(`screen-${a.address}`).absolute().left(Math.round((p.x - 9) * s)).top(Math.round((p.top + 28) * s))
       .w(W).h(H).bg(activity.bg).tooltip(activity.label).overflow_hidden()
       .child(v_flex().absolute().left(u).top(0).gap(u)
         .loop("top", { from: 0, to: -12 * 2 * u + H - u, period: 5200 + seed * 400, easing: "linear" })
@@ -665,7 +745,7 @@ export default class Office extends View {
 
   // Who is in which office, and which office is shown.
   plan(list) {
-    const cap = podsPerOffice({ stageW: this.stageW, stageH: this.capHeight(list.length), pref: layoutOf().id });
+    const cap = isIsoStyle(styleOf().id) ? 2 : podsPerOffice({ stageW: this.stageW, stageH: this.capHeight(list.length), pref: layoutOf().id });
     const A = this.seating(list, cap);
     const per = cap * SEATS_PER_POD;
     const officeOf = {};
@@ -699,21 +779,23 @@ export default class Office extends View {
   officeTabs(list, P, t) {
     const by = Array.from({ length: P.offices }, () => ({ n: 0, blocked: 0 }));
     for (const a of list) { const o = by[P.officeOf[a.address]]; if (!o) continue; o.n++; if (a.status === "blocked") o.blocked++; }
-    const tab = (id, label, on) => h_flex().id(id).h(24).px(9).gap(5).items_center().rounded(8).flex_none()
-      .bg(on ? t.selected : t.raised).border(1).border_color(on ? t.accent : t.border)
-      .text_size(11.5).text_color(on ? t.foreground : t.muted)
-      .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
-      .child(div().font_semibold().child(label));
+    const tab = (id, label, on) => h_flex().id(id).h(29).px(12).gap(5).items_center().rounded_t(8).flex_none()
+      .when(on, (el) => el.bg(t.glassTabOn ?? t.selected).border_t(1).border_l(1).border_r(1).border_color(t.glassBorder ?? t.border))
+      .text_size(FS.row).text_color(on ? t.foreground : t.muted)
+      .when(!on, (el) => el.hover((st) => st.bg(t.hover).text_color(t.foreground)))
+      .child(div().font_semibold().whitespace_nowrap().child(label));
     const outside = Object.values(P.trips).filter((step) => step.place).length;
-    return h_flex().id("office-tabs").flex_none().h(TABS_H).px(10).pt(8).gap(6).items_center().overflow_x_scroll()
-      .child(tab("office-tab-courtyard", "中庭", this.showCourtyard && !this.showUsage)
-        .on_click((_e, cx) => { this.showCourtyard = true; this.showUsage = false; cx.notify(); })
-        .when(outside > 0, (el) => el.child(div().text_color(t.dim).child(String(outside)))))
+    return h_flex().id("office-tabs").flex_none().h(TABS_H).px(10).pt(6).gap(6).items_end()
+      .when(!!t.glassTabBar, (el) => el.bg(t.glassTabBar))
+      .border_b(1).border_color(t.border).overflow_x_scroll()
       .children(by.map((o, i) => tab(`office-tab-${i}`, P.offices === 1 ? "辦公室" : `${i + 1}F`, !this.showCourtyard && !this.showUsage && i === P.floor)
         .on_click((_e, cx) => { this.floor = i; this.showCourtyard = false; this.showUsage = false; cx.notify(); })
-        .child(div().text_color(t.dim).child(String(o.n)))
+        .child(div().text_color(t.muted).child(`(${o.n})`))
         .when(o.blocked > 0, (el) => el.child(div().w(7).h(7).rounded(4).bg(t.blocked)
           .tooltip(`${o.blocked} 位等你回覆`).loop("opacity", { from: 0.25, to: 1, period: 900 })))))
+      .child(tab("office-tab-courtyard", "中庭", this.showCourtyard && !this.showUsage)
+        .on_click((_e, cx) => { this.showCourtyard = true; this.showUsage = false; cx.notify(); })
+        .when(outside > 0, (el) => el.child(div().text_color(t.muted).child(`(${outside})`))))
       .child(tab("office-tab-usage", "用量", this.showUsage)
         .on_click((_e, cx) => { this.showUsage = true; this.showCourtyard = false; cx.notify(); }));
   }
@@ -731,52 +813,169 @@ export default class Office extends View {
   scene(all, t, P) {
     const { A, floor } = P;
     const m = P.meeting;
-    const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, base, gateOpen, farPlates } = buildSceneFrame({
+    const style = styleOf().id;
+    const iso = isIsoStyle(style);
+    const rawFrame = buildSceneFrame({
       all, floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips: P.trips,
       talks: this.talks, errands: this.errands, entering: this.entering, stageW: this.stageW, stageH: this.stageH, pref: layoutOf().id,
     });
+    const frame = iso
+      ? buildIsoSceneFrame(rawFrame, { stageW: this.stageW, stageH: this.stageH, talks: this.talks, errands: this.errands, entering: this.entering, meeting: m })
+      : rawFrame;
+    const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, base, gateOpen, farPlates } = frame;
     const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(this.demoHour ?? null);
-    const key = `${floor}-${L.wide ? "w" : "t"}${Math.round(s * 100)}`;
+    const charScale = iso ? s * ISO_CHAR_SCALE : s;
+    const key = `${floor}-${iso ? "iso" : (L.wide ? "w" : "t")}${Math.round(s * 100)}`;
     this.trackWalk(inside, key);
     const names = this.names(), palettes = assignPalettes(all);
     const interns = this.interns(list);
     const extra = (p) => {
       if (p.meeting && m.speakers?.includes(p.a.address)) return this.speaking("思考中", t);
       if (p.meeting && m.speaker === p.a.address) return this.speaking(m.status === "summarizing" ? "整理結論中" : "發言中", t);
-      if (p.meeting) return false; // in the meeting only the speaker gets a sign
+      if (p.meeting) return false;
       if (p.talk) return this.bubble(`→ ${names[p.talk.to] ?? toolOf(at[p.talk.to].a)}：${p.talk.text}`, t);
       if (p.errand) { const label = ERRANDS[p.errand.kind].label; return label && !this.walking[p.a.address] ? this.doing(label) : false; }
+      // In 2.5D mode, glowing monitor screens indicate active coding without covering heads with ambiguous bubbles.
+      if (iso && p.a.status === "working") return false;
       return null;
     };
-    const npods = rows * PODS_PER_ROW;
-    // A far seat's plate sits on its monitor's back, where its owner's face would be: shown only
-    // while the owner is away from the desk.
-    // Farther back draws first, so nearer characters overlap them.
-    const footBoxes = sceneFootLabels(inside, {scale:s,maxX:L.w*s,maxY:L.h*s,lo,names,walking:this.walking});
+    const npods = iso ? Math.min(2, Math.max(2, rows * PODS_PER_ROW)) : rows * PODS_PER_ROW;
+    const footBoxes = iso
+      ? isoSceneFootLabels(inside, { scale: s, maxX: L.w * s, maxY: L.h * s, names, walking: this.walking })
+      : sceneFootLabels(inside, { scale: s, maxX: L.w * s, maxY: L.h * s, lo, names, walking: this.walking });
     const byDepth = [...inside].sort((p, q) => p.place[1] - q.place[1]);
+    const px = (n) => Math.round(n * s);
+    const sky = skySuffix(style, phase);
+    const hasBlocked = list.some((a) => a.status === "blocked");
+    const hasDone = list.some((a) => a.status === "done");
+    const next = nextInQueue(list);
+    const dc = ISO_DESK_CARD;
+
+    if (iso) {
+      const isoRugs = Object.entries(owner).filter(([pod]) => Number(pod) < 2).map(([pod, space]) => {
+        const r = isoPodRect(Number(pod)), c = colors[space] ?? RUGS[0];
+        const idx = Math.max(0, RUGS.indexOf(c));
+        return div().id(`rug-${pod}`).absolute().left(px(r.x - 10)).top(px(r.y + 6))
+          .child(image(`mods/office/img/iso/rug-${idx}.svg`).w(px(166)).h(px(116)));
+      });
+      const isoPodsBack = Array.from({ length: npods }, (_, pod) => {
+        const r = isoPodRect(pod), sp = owner[pod];
+        return div().id(`pod-b-${pod}`).absolute().left(px(r.x)).top(px(r.y))
+          .when(!!sp, (el) => el.tooltip(`${spaceNames[sp] ?? sp} · ${counts[sp] ?? 0} 位`))
+          .child(image("mods/office/img/modern/pod.svg").w(px(ISO_POD_W)).h(px(ISO_POD_H)));
+      });
+      const isoPodsFront = Array.from({ length: npods }, (_, pod) => {
+        const r = isoPodRect(pod);
+        return div().id(`pod-f-${pod}`).absolute().left(px(r.x)).top(px(r.y))
+          .child(image("mods/office/img/modern/podfront.svg").w(px(ISO_POD_W)).h(px(ISO_POD_H)));
+      });
+      const isoPodTags = Object.entries(owner).filter(([pod]) => Number(pod) < 2).map(([pod, space]) => {
+        const r = isoPodRect(Number(pod)), c = colors[space] ?? RUGS[0], name = spaceNames[space] ?? space;
+        const maxW = Number(pod) === 0 ? px(112) : px(100);
+        return div().id(`rug-tag-${space}`).absolute().left(px(r.tagX)).top(px(r.tagY)).h(20).px(8).max_w(maxW).rounded(10)
+          .bg(c).border(1).border_color("#ffffff66").text_color("#ffffff")
+          .text_size(FS.cap).font_semibold().truncate().flex().items_center()
+          .tooltip(`${name} · ${counts[space] ?? 0} 位（點一下輪流前往）`)
+          .on_click((_e, cx) => this.cycleSpace(space, cx)).child(name);
+      });
+      const deskActive = hasBlocked || hasDone;
+      const deskCard = deskActive
+        ? div().id("iso-desk-card").absolute().left(px(dc.x)).top(px(dc.y)).w(px(dc.w)).h(px(dc.h))
+            .rounded(12).overflow_hidden().bg("#efe9df").border(2).border_color(hasBlocked ? "#f87171" : "#60a5fa")
+            .child(image("mods/office/img/iso/your-desk.svg").w(px(dc.w)).h(px(dc.h - 24)))
+        : null;
+      const badgeColor = hasBlocked ? "#ef4444" : "#3b82f6";
+      const badgeText = hasBlocked ? "等你回覆" : "待驗收";
+      const footerText = hasBlocked ? "你的桌子 · 等你回覆" : "你的桌子 · 待驗收";
+      const queuedList = list.filter((a) => ["blocked", "done"].includes(a.status));
+      const moreQ = Math.max(0, queuedList.length - 1);
+      const moreQTip = queuedList.map((a) => `${names[a.address] ?? footText(a)}（${STATUS[a.status]?.label ?? a.status}）`).join("、");
+      const deskBadge = deskActive
+        ? v_flex().id("iso-desk-badge").absolute().left(px(dc.x)).top(px(dc.y - 11)).w(px(dc.w)).items_center()
+            .child(div().h(21).px(10).rounded(10).bg(badgeColor).border(1).border_color("#ffffff66")
+              .text_color("#ffffff").text_size(FS.cap).font_semibold().whitespace_nowrap().flex().items_center().child(badgeText))
+            .child(div().mt(-4).text_size(FS.body).text_color(badgeColor).child("▾"))
+        : null;
+      const deskName = deskActive && next
+        ? h_flex().id("iso-desk-name").absolute().left(px(dc.x + 6)).top(px(dc.y + 11)).h(22).px(7).gap(4).items_center()
+            .rounded(8).bg("#fffffff6").border(1).border_color("#1e293b38").shadow_sm()
+            .tooltip(moreQTip).on_click(() => run("agent.focus", { terminal: next.address }))
+            .child(div().text_size(FS.cap).font_semibold().text_color("#1e293b").whitespace_nowrap().child(names[next.address] ?? footText(next)))
+            .when(moreQ > 0, (el) => el.child(div().h(15).px(4).rounded(8).bg("#3b82f6").text_color("#ffffff").text_size(FS.cap).font_semibold()
+              .flex().items_center().child(`+${moreQ}`)))
+        : null;
+      const deskFooter = deskActive
+        ? div().id("your-desk").absolute().left(px(dc.x + 2)).top(px(dc.y + dc.h - 25)).w(px(dc.w - 4)).h(px(23))
+            .rounded_b(10).bg("#fffffff8").border_t(1).border_color("#0f172a20").text_color("#1e293b")
+            .text_size(FS.cap).font_semibold().whitespace_nowrap().flex().items_center().justify_center()
+            .when(!!next, (el) => el.tooltip("前往下一位：等最久的「等你回覆」優先").hover((st) => st.opacity(0.92))
+              .on_click(() => run("agent.focus", { terminal: next.address })))
+            .child(footerText)
+        : h_flex().id("your-desk").absolute().right(px(8)).bottom(px(8)).h(22).px(9).gap(5).items_center()
+            .rounded(11).bg("#ffffffeb").border(1).border_color("#1e293b28").shadow_sm()
+            .tooltip("目前沒有同事等待回覆或驗收")
+            .child(div().w(6).h(6).rounded(3).bg("#4ade80"))
+            .child(div().text_size(FS.cap).font_semibold().text_color("#334155").whitespace_nowrap().child("你的桌子 · 無待辦"));
+      const alertBang = hasBlocked
+        ? div().id("iso-alert-bang").absolute().left(px(dc.x + dc.w) - 34).top(px(dc.y + 22)).w(24).h(21).rounded(6)
+            .bg("#ef4444").border(1).border_color("#ffffff").text_color("#ffffff").text_size(FS.head).font_semibold()
+            .flex().items_center().justify_center().loop("opacity", { from: 0.65, to: 1, period: 900 }).child("!")
+        : null;
+      const visibleActors = byDepth.filter((p) => !(["blocked", "done"].includes(p.a.status) && !p.meeting && next && p.a.address !== next.address));
+      const deskFront = deskActive && next
+        ? div().id("iso-desk-front").absolute().left(px(dc.x)).top(px(dc.y))
+            .child(image("mods/office/img/iso/your-desk-front.svg").w(px(dc.w)).h(px(dc.h - 24)))
+        : null;
+
+      return div().relative().w(px(ISO_W)).h(px(ISO_H)).overflow_hidden()
+        .child(image(`mods/office/img/modern/wall${sky}.svg`).w(px(ISO_W)).h(px(ISO_H)))
+        .when(gateOpen, (el) => el.child(div().absolute().left(px(300)).top(px(10))
+          .child(image("mods/office/img/modern/door-open.svg").w(px(100)).h(px(120)))))
+        .children(isoRugs)
+        .children(isoPodsBack)
+        .when(!!deskCard, (el) => el.child(deskCard))
+        .children(isoPodTags)
+        .child(this.rackLight(list, lo, s, true))
+        .children(this.yourBubbles(list, { x: 186, y: 84 }, names, t, s))
+        .when(!!m?.last_speech && Date.now() - m.last_speech.at < TALK_MS, (el) => el.child(div().absolute().left(px(180)).top(px(52)).child(this.bubble(`${names[m.last_speech.speaker] ?? m.last_speech.speaker}：${m.last_speech.text}`, t))))
+        .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null && p.seat < npods * SEATS_PER_POD).map((p) => this.screen(p.a, p.seat, s, true)).filter(Boolean))
+        .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t, true))
+        .children(visibleActors.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : isoQueueLabel(p.a.status, p.place, s, p.isQueueHead), palettes[p.a.address], charScale, true)))
+        .children(isoPodsFront)
+        .when(!!deskFront, (el) => el.child(deskFront))
+        .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a, charScale, true))))
+        .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
+        .children(inside.filter((p) => p.meeting || !["blocked", "done"].includes(p.a.status)).map((p) => this.footName(p.a, p.place, s, names[p.a.address], 4, L.w * s - 4, footBoxes[p.a.address])).filter(Boolean))
+        // Paint Your Desk chrome overlays above actors & chair front so nothing clips the focal card chrome.
+        .when(!!deskBadge, (el) => el.child(deskBadge))
+        .when(!!deskName, (el) => el.child(deskName))
+        .child(deskFooter)
+        .when(!!alertBang, (el) => el.child(alertBang))
+        .children(inside.filter((p) => this.hovered === p.a.address).map((p) => this.hoverName(p.a, p.place, s, t, names[p.a.address], L.w * s, palettes[p.a.address])));
+    }
+
     return div().relative().w(Math.round(L.w * s)).h(Math.round(L.h * s)).overflow_hidden()
       .child(this.room(L, rows, s, phase))
       .when(gateOpen, (el) => el.child(div().absolute().left(Math.round(89 * s)).top(Math.round(4 * s))
-        .child(image(`mods/office/img/${worldArt(styleOf().id, phase)}/door-open.svg`).w(Math.round(22 * s)).h(Math.round(40 * s)))))
+        .child(image(`mods/office/img/${worldArt(style, phase)}/door-open.svg`).w(Math.round(22 * s)).h(Math.round(40 * s)))))
       .children(this.rugs(owner, colors, s))
       .children(this.pods(npods, s, false, Object.fromEntries(Object.entries(owner).map(([pod, space]) => [pod, `${spaceNames[space] ?? space} · ${counts[space] ?? 0} 位`]))))
       .when(L.wide, (el) => el.children(this.divider(L, s)))
       .children(this.light(L, phase, s, inside))
       .child(this.wallClock(phase, s))
-      // The spaces' tags name the work area; with nobody in, the plain label does.
       .child(legend.length ? this.spaceLegend(legend, colors, counts, s) : this.zone("工作區", 4, 6, s))
       .child(this.zone("休息區", lo.x + 8, lo.y + 112, s))
       .child(this.deskLabel(list, lo, s))
-      .child(this.rackLight(list, lo, s))
+      .child(this.rackLight(list, lo, s, false))
       .children(this.yourBubbles(list, lo, names, t, s))
       .when(!!m?.last_speech && Date.now() - m.last_speech.at < TALK_MS, (el) => el.child(div().absolute().left(Math.round(mo.x * s)).top(Math.round((mo.y - 12) * s)).child(this.bubble(`${names[m.last_speech.speaker] ?? m.last_speech.speaker}：${m.last_speech.text}`, t))))
       .when(!!L.meet, (el) => el.child(this.zone("會議室", mo.x + 150, mo.y + 47, s)))
-      .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => this.screen(p.a, p.seat, s)).filter(Boolean))
-      .children(placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
-      .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t))
+      .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null).map((p) => this.screen(p.a, p.seat, s, false)).filter(Boolean))
+      .children(placed.filter((p) => p.seat != null && !seatAt(p.seat).north).map((p) => this.plate(p.a, p.seat, s, names[p.a.address], false)))
+      .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t, false))
       .children(byDepth.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : queueLabel(p.a.status, p.place, lo, s), palettes[p.a.address])))
       .children(this.pods(npods, s, true))
-      .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address])))
+      .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address], false)))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
       .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
       .children(inside.map((p) => this.footName(p.a, p.place, s, names[p.a.address], p.place[0] >= lo.x + 141 ? (lo.x + 141) * s : 0, p.place[0] >= lo.x + 141 ? (lo.x + SCENE_W) * s : L.w * s, footBoxes[p.a.address])).filter(Boolean))
@@ -791,53 +990,63 @@ export default class Office extends View {
     const colors = {};
     for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
     const groups = groupRoster(sorted, colors), mode = shared('office.rosterGroup') === 'flat' ? 'flat' : 'project';
-    const row = (a) => {
+    const isoModern = isIsoStyle(styleOf().id);
+    const row = (a, groupLabel = null) => {
           const color = statusColor(t, a.status);
           const name = names[a.address];
           const outside = !!P.trips[a.address]?.place;
           const here = outside ? this.showCourtyard : !this.showCourtyard && P.officeOf[a.address] === P.floor;
-          const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status_msg].filter(Boolean).join(" · ");
-          return h_flex().id(`row-${a.address}`).h(30).px(6).gap(6).items_center().rounded(7)
+          const rawTask = task(a) || a.space_name || "";
+          const dupTask = !!groupLabel && !!rawTask && rawTask.toLowerCase() === String(groupLabel).toLowerCase();
+          const shownTask = dupTask ? "—" : rawTask;
+          const tip = [a.space_name, a.program?.name ?? a.app ?? "", a.status === "working" ? inferActivity(a).label : "", a.status_msg, "右鍵可改名或派工"].filter(Boolean).join(" · ");
+          return h_flex().id(`row-${a.address}`).h(30).px(7).gap(7).items_center().rounded(8)
             .tooltip(tip)
             .when(a.focused || this.hovered === a.address, (el) => el.bg(t.raised))
             .hover((el) => el.bg(t.hover))
             .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
             .on_click((_e, cx) => { run("agent.focus", { terminal: a.address }); this.goTo(a.address, P, cx); })
             .on_mouse_down("right", (_e, cx) => { this.menu(a); cx.stop_propagation(); })
-            .child(image(`mods/office/img/head-${palettes[a.address]}.svg`).w(18).h(16).flex_none())
-            .when(locations, (el) => el.child(div().flex_none().w(25).text_size(10.5).font_semibold()
+            .child(image(`mods/office/img/${isoModern ? "iso/" : ""}head-${palettes[a.address]}.svg`).w(20).h(18).flex_none())
+            .when(locations, (el) => el.child(div().flex_none().w(24).text_size(FS.cap).font_semibold()
+              .tooltip(here ? "位於目前顯示的樓層" : "位於其他樓層，點一下前往")
               .text_color(here ? t.foreground : t.dim).child(outside ? "中庭" : `${P.officeOf[a.address] + 1}F`)))
-            .child(div().id(`tool-${a.address}`).flex_none().px(5).py(2).rounded(8).bg(t.raised).text_size(9).text_color(t.muted).child(toolOf(a).replace(" Code", "")))
+            .child(div().id(`tool-${a.address}`).flex_none().w(46).py(2).rounded(10).bg("#ffffff0c").border(1).border_color("#ffffff34")
+              .text_size(FS.cap).text_color(t.muted).flex().justify_center().child(toolOf(a).replace(" Code", "")))
             .child(h_flex().flex_1().min_w(0).gap(6).items_center()
-              .when(!!name, (el) => el.child(div().flex_none().text_size(12).font_semibold().text_color(t.foreground).child(name)))
-              .child(div().flex_1().min_w(0).text_size(12).text_color(name ? t.muted : t.foreground).truncate().child(task(a) || a.space_name))
-              .when(a.status === "working", (el) => el.child(div().id(`activity-${a.address}`).flex_none().max_w(64).text_size(9).text_color(t.dim).truncate().child(inferActivity(a).label)))
-              .when((interns[a.address] ?? []).length > 0, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised)
-                .text_size(10.5).text_color(t.muted).tooltip((interns[a.address] ?? []).map((x) => `${x.type}：${x.text}`).join("\n"))
+              .when(!!name, (el) => el.child(div().flex_none().text_size(FS.row).font_semibold().text_color(t.foreground).child(name)))
+              .child(div().flex_1().min_w(0).text_size(FS.row).text_color(dupTask ? t.dim : name ? t.muted : t.foreground).truncate().child(shownTask))
+              .when(!isoModern && a.status === "working", (el) => el.child(div().id(`activity-${a.address}`).flex_none().max_w(64).text_size(FS.cap).text_color(t.dim).truncate().child(inferActivity(a).label)))
+              .when((interns[a.address] ?? []).length > 0, (el) => el.child(div().flex_none().px(5).rounded(6).bg("#ffffff14").border(1).border_color("#ffffff28")
+                .text_size(FS.cap).text_color(t.muted).tooltip((interns[a.address] ?? []).map((x) => `${x.type}：${x.text}`).join("\n"))
                 .child(`子代理 ${interns[a.address].length}`))))
-            .child(div().id(`rename-${a.address}`).flex_none().p(3).rounded(4).tooltip(name ? "改名字" : "取名字")
-              .hover((el) => el.bg(t.raised))
+            .when(!isoModern, (el) => el.child(div().id(`rename-${a.address}`).flex_none().p(3).rounded(4).tooltip(name ? "改名字" : "取名字")
+              .hover((st) => st.bg(t.raised))
               .on_click((_e, cx) => { this.rename(a); cx.stop_propagation(); })
-              .child(svg("mods/workspace-chrome/square-pen.svg").size(12).text_color(t.dim)))
-            .child(h_flex().gap(4).items_center().flex_none().text_size(11).text_color(color)
+              .child(svg("mods/workspace-chrome/square-pen.svg").size(12).text_color(t.muted))))
+            .child(h_flex().w(62).flex_none().justify_end().gap(5).items_center().text_size(FS.body).font_semibold().text_color(color)
               .child(div().w(6).h(6).rounded(3).bg(color))
               .child(STATUS[a.status]?.label ?? a.status));
     };
-    const entries = mode === 'flat' ? sorted.map(row) : groups.map((g) => v_flex().gap(2)
-      .child(h_flex().id(`group-${g.key}`).h(24).px(6).gap(5).items_center()
-        .child(div().w(5).h(12).rounded(2).bg(g.color ?? RUGS[0]))
-        .child(div().text_size(11).font_semibold().text_color(t.foreground).truncate().child(g.label))
-        .when(!!g.spaceName && g.spaceName !== g.label, (el) => el.child(div().text_size(9).text_color(t.dim).truncate().child(`· ${g.spaceName}`)))
-        .child(div().px(4).rounded(5).bg(t.raised).text_size(9).text_color(t.muted).child(String(g.agents.length))))
-      .children(g.agents.map(row)));
-    const box = v_flex().id('office-roster').mx(10).mt(8).mb(10).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_hidden();
-    const scroll = v_flex().id('office-roster-scroll').w_full().p(5).overflow_y_scrollbar().children(entries);
+    const entries = mode === 'flat' ? sorted.map((a) => row(a, null)) : groups.map((g, gi) => v_flex().gap(3).pb(7).pt(gi ? 4 : 0)
+      .when(gi < groups.length - 1, (el) => el.border_b(1).border_color("#ffffff1c"))
+      .child(h_flex().id(`group-${g.key}`).h(26).px(7).gap(7).items_center()
+        .child(div().w(4).h(15).rounded(2).bg(g.color ?? RUGS[0]))
+        .child(div().text_size(FS.row).font_semibold().text_color(t.foreground).truncate().child(g.label))
+        .when(!!g.spaceName && g.spaceName !== g.label, (el) => el.child(div().text_size(FS.cap).text_color(t.dim).truncate().child(`· ${g.spaceName}`)))
+        .child(div().px(5).rounded(6).bg("#ffffff12").text_size(FS.cap).text_color(t.dim).child(String(g.agents.length))))
+      .children(g.agents.map((a) => row(a, g.label))));
+    const box = v_flex().id('office-roster').relative().mx(10).mt(8).mb(10).rounded(12)
+      .bg(t.glassRoster ?? t.background).border(1).border_color(t.glassBorder ?? t.border).shadow_md().overflow_hidden()
+      .when(!!t.glassHi, (el) => el.child(div().absolute().top(0).left(0).right(0).h(1).bg(t.glassHi)));
+    const scroll = v_flex().id('office-roster-scroll').w_full().px(6).py(7).overflow_y_scrollbar().children(entries);
+    const footer = h_flex().flex_none().px(10).h(24).gap(6).items_center().border_t(1).border_color("#ffffff18")
+      .child(div().flex_1().text_size(FS.cap).text_color(t.dim).child(`${groups.length} 組 · ${list.length} 位（右鍵可取名）`))
+      .children([['project','分組'],['flat','平鋪']].map(([value,label]) => div().id(`roster-${value}`).px(6).py(1).rounded(6).bg(mode === value ? "#ffffff1e" : "#00000000").text_size(FS.cap).text_color(mode === value ? t.foreground : t.dim)
+        .on_click((_e,cx) => { setShared('office.rosterGroup',value); cx.notify(); }).child(label)));
     return (fill ? box.flex_1().min_h(0) : box.flex_none())
-      .child(h_flex().flex_none().px(8).h(28).gap(4).items_center()
-        .child(div().flex_1().text_size(10).text_color(t.muted).child(`${groups.length} 組 · ${list.length} 位`))
-        .children([['project','分組'],['flat','平鋪']].map(([value,label]) => div().id(`roster-${value}`).px(6).py(3).rounded(6).bg(mode === value ? t.selected : t.raised).text_size(10).text_color(mode === value ? t.foreground : t.muted)
-          .on_click((_e,cx) => { setShared('office.rosterGroup',value); cx.notify(); }).child(label))))
-      .child(fill ? scroll.flex_1().min_h(0) : scroll.max_h(ROSTER_MAX));
+      .child(fill ? scroll.flex_1().min_h(0) : scroll.max_h(ROSTER_MAX))
+      .child(footer);
   }
 
   // Start a meeting; while one runs, its progress and a stop button; after, its minutes.
@@ -886,26 +1095,44 @@ export default class Office extends View {
 
   header(list, t, P) {
     const count = (s) => list.filter((a) => a.status === s).length;
+    const next = nextInQueue(list);
     const overlay = props()?.overlay;
-    return h_flex().h(38).px(12).gap(8).items_center().flex_none().border_b(1).border_color(t.border)
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("辦公室"))
-      .child(h_flex().flex_1().gap(5).children(["blocked", "done", "working", "tired", "idle"].filter((s) => count(s)).map((s) =>
-        h_flex().id(`count-${s}`).h(22).gap(4).px(6).rounded(11).bg(t.raised).items_center().text_size(11).text_color(t.muted)
-          .hover((st) => st.bg(t.hover).text_color(t.foreground))
-          .tooltip(`點一下輪流前往「${STATUS[s].label}」的同事（共 ${count(s)} 位）`)
-          .on_click((_e, cx) => this.cycleStatus(s, list, P, cx))
-          .child(div().w(6).h(6).rounded(3).bg(statusColor(t, s)))
-          .child(`${STATUS[s].label} ${count(s)}`))))
+    const pendingStatuses = ["blocked", "done"].filter((s) => count(s));
+    const displayStatuses = pendingStatuses.length ? pendingStatuses : ["working", "tired", "idle"].filter((s) => count(s));
+    return h_flex().h(38).px(10).gap(6).items_center().flex_none()
+      .when(!!t.glassHeader, (el) => el.bg(t.glassHeader))
+      .border_b(1).border_color(t.darkGlass ? "#ffffff18" : t.border)
+      .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+        .child(h_flex().min_w(0).overflow_hidden().gap(5).items_center()
+          .children(displayStatuses.map((s) =>
+            h_flex().id(`count-${s}`).h(24).gap(5).px(8).rounded(12).flex_none()
+              .bg(s === "blocked" ? "#ef53503d" : s === "done" ? "#60a5fa2e" : t.raised)
+              .border(1).border_color(s === "blocked" ? "#f8717188" : s === "done" ? "#60a5fa66" : t.border)
+              .items_center().text_size(FS.body).text_color(s === "blocked" ? "#fecaca" : s === "done" ? "#dbeafe" : t.muted)
+              .hover((st) => st.bg(t.hover).text_color(t.foreground))
+              .tooltip(`點一下輪流前往「${STATUS[s].label}」的同事（共 ${count(s)} 位）`)
+              .on_click((_e, cx) => this.cycleStatus(s, list, P, cx))
+              .child(div().w(6).h(6).rounded(3).bg(statusColor(t, s)).when(s === "blocked", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 900 })))
+              .child(`${STATUS[s].label} ${count(s)}`))))
+        .when(!!next, (el) => el.child(h_flex().id("header-next").h(24).px(9).rounded(12).flex_none()
+          .bg(next.status === "blocked" ? "#ef4444" : "#3b82f6").border(1).border_color("#ffffff44")
+          .items_center().text_size(FS.body).font_semibold().text_color("#ffffff")
+          .tooltip("前往下一位待處理同事（等最久的優先）")
+          .hover((st) => st.opacity(0.9))
+          .on_click((_e, cx) => { this.goTo(next.address, P, cx); if (!this.demoMode) run("agent.focus", { terminal: next.address }); })
+          .child("前往 →"))))
       .child(this.meetingControl(t))
-      .child(h_flex().id("office-history").h(24).px(9).items_center().rounded(12).bg(t.raised)
-        .text_size(11.5).text_color(t.foreground).tooltip("最近 30 筆傳話與派工")
+      .child(h_flex().id("office-history").h(24).px(9).items_center().rounded(12).bg(t.raised).border(1).border_color(t.border)
+        .text_size(FS.body).text_color(t.foreground).tooltip("最近 30 筆傳話與派工紀錄")
+        .hover((st) => st.bg(t.hover))
         .on_click(() => openOverlay({ mod: "office", kind: "dialog", width: 440, props: { talkHistory: true } }))
-        .child("對話"))
-      .child(div().id("office-settings").p(4).rounded(5).tooltip("設定")
+        .child("傳話紀錄"))
+      .child(h_flex().id("office-settings").w(24).h(24).items_center().justify_center().rounded(12).bg(t.raised).border(1).border_color(t.border)
+        .tooltip("設定")
         .hover((st) => st.bg(t.hover))
         .on_click(() => openOverlay({ mod: "office", kind: "popup", width: 304, height: 396, props: { settings: true } }))
-        .child(svg("mods/workspace-chrome/settings.svg").size(14).text_color(t.muted)))
-      .when(!!overlay, (el) => el.child(div().id("office-close").px(6).rounded(4).text_color(t.muted)
+        .child(svg("mods/workspace-chrome/settings.svg").size(13).text_color(t.muted)))
+      .when(!!overlay, (el) => el.child(h_flex().id("office-close").w(24).h(24).items_center().justify_center().rounded(12).text_color(t.muted)
         .hover((st) => st.bg(t.hover).text_color(t.foreground))
         .on_click(() => closeOverlay(overlay))
         .child("✕")));
@@ -920,25 +1147,60 @@ export default class Office extends View {
     if (props()?.menu || props()?.seatMenu) return this.renderMenu();
     if (props()?.dispatch || props()?.startTask) return this.renderSend();
     if (props()?.confirm) return this.renderConfirm();
-    const t = theme();
+    const t = shellTheme(theme());
     const list = this.people();
     this.arrivals(list);
     const P = this.plan(list);
     const horizontal = this.isHorizontalDock();
-    const stage = h_flex().id("office-stage").flex_1().min_h(0).w_full().px(10).pt(8).justify_center().items_center().overflow_hidden()
+    const isoFit = !horizontal && !this.showUsage && !this.showCourtyard && isIsoStyle(styleOf().id);
+    const maxIsoH = this.panelH > 320 ? Math.max(180, Math.floor(this.panelH * 0.46)) : 320;
+    const isoHeight = Math.min(maxIsoH, Math.round(Math.max(220, this.stageW) * ISO_H / ISO_W));
+    const stage = h_flex().id("office-stage").w_full().justify_center().items_center().overflow_hidden()
+      .when(isoFit, (el) => el.flex_none().h(isoHeight).border_t(1).border_b(1).border_color(t.border))
+      .when(!isoFit, (el) => el.flex_1().min_h(0).px(10).pt(8))
       .on_size_change((size, cx) => {
-        const w = Math.floor(size.width) - 20, h = Math.floor(size.height) - 8;
-        if (w !== this.stageW || h !== this.stageH) { this.stageW = w; this.stageH = h; cx.notify(); }
+        const w = Math.floor(size.width) - (isoFit ? 0 : 20);
+        const h = isoFit ? Math.min(maxIsoH, Math.round(w * ISO_H / ISO_W)) : Math.floor(size.height) - 8;
+        if (w > 40 && (w !== this.stageW || h !== this.stageH)) { this.stageW = w; this.stageH = h; cx.notify(); }
       })
       .child(this.showUsage
         ? div().size_full().rounded(8).overflow_hidden().border(1).border_color(t.border).bg(t.surface).child(this.usageBoard(t))
-        : div().rounded(8).overflow_hidden().border(1).border_color(t.border)
-            .child(this.showCourtyard ? this.courtyard(list, t, P) : this.scene(list, t, P)));
+        : isoFit
+          ? div().overflow_hidden().child(this.scene(list, t, P))
+          : div().rounded(8).overflow_hidden().border(1).border_color(t.border)
+              .child(this.showCourtyard ? this.courtyard(list, t, P) : this.scene(list, t, P)));
     const emptyState = v_flex().flex_none().p(16).gap(4).items_center().text_size(12).text_color(t.muted)
       .child("辦公室還沒有人上班")
       .child("在 Herdr 裡開一個 Claude Code 或 Codex，就會有人坐進來");
+    const phase = phaseNow(this.demoHour ?? null);
+    const useGlassBg = !!t.darkGlass && isIsoStyle(styleOf().id);
     // In top/bottom dock (wide, short strip), split side-by-side so the room keeps full height.
-    const view = v_flex().size_full().overflow_hidden().bg(t.surface)
+    const bgW = Math.max(220, this.panelW || 0, this.stageW || 380);
+    const bgTopH = Math.max(194, Math.round(bgW * 180 / 400));
+    const topZoneH = 38 + 96 + 14 + TABS_H; // header(38) + usageStrip(96+14) + officeTabs(36)
+    const botStartY = topZoneH + (isoFit ? isoHeight : 0);
+    const botNeedH = Math.max(460, (this.panelH || 960) - botStartY + 80);
+    const bgBotW = Math.max(bgW, Math.round(botNeedH * 400 / 420));
+    const bgBotH = Math.max(botNeedH, Math.round(bgBotW * 420 / 400));
+    const view = v_flex().relative().size_full().overflow_hidden().bg(t.surface)
+      .on_size_change((size, cx) => {
+        const w = Math.floor(size.width), h = Math.floor(size.height);
+        if ((w > 100 && w !== this.panelW) || (h > 100 && h !== this.panelH)) {
+          if (w > 100) this.panelW = w;
+          if (h > 100) this.panelH = h;
+          cx.notify();
+        }
+      })
+      // Real frosted-glass office continuation: edge-to-edge full coverage above & below the office so there are zero side/bottom gaps or dark bands.
+      .when(useGlassBg && !horizontal, (el) => el
+        .child(div().id("iso-glass-top").absolute().top(0).left(0).right(0).h(topZoneH + 8).overflow_hidden()
+          .child(div().absolute().left(0).bottom(0).w(bgW).h(bgTopH)
+            .child(image(`mods/office/img/iso/glass-top-${phase}.svg`).w(bgW).h(bgTopH))))
+        .child(div().id("iso-glass-bottom").absolute().top(botStartY).left(0).right(0).bottom(0).overflow_hidden()
+          .child(div().absolute().left(Math.round((bgW - bgBotW) / 2)).top(0).w(bgBotW).h(bgBotH)
+            .child(image(`mods/office/img/iso/glass-bottom-${phase}.svg`).w(bgBotW).h(bgBotH)))))
+      .when(useGlassBg && horizontal, (el) => el.child(div().id("iso-glass-bg").absolute().top(0).left(0).size_full().overflow_hidden()
+        .child(image(`mods/office/img/iso/glass-bg-${phase}.svg`).w(Math.max(820, bgW + 400)).h(Math.max(1600, (this.panelH ?? 800) + 200)))))
       .child(this.header(list, t, P))
       .when(horizontal, (el) => el.child(h_flex().id("office-horizontal-body").flex_1().min_h(0).w_full().overflow_hidden()
         .child(v_flex().flex_1().min_w(0).h_full().pb(8)
@@ -951,7 +1213,7 @@ export default class Office extends View {
         .child(this.usageStrip(t))
         .child(this.officeTabs(list, P, t))
         .child(stage)
-        .child(list.length > 0 ? this.roster(list, t, P, false) : emptyState));
+        .child(list.length > 0 ? this.roster(list, t, P, isoFit) : emptyState));
     this.scheduleTick();
     return view;
   }
