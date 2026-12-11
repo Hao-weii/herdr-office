@@ -67,6 +67,79 @@ async function freePort() {
   return port;
 }
 
+async function captureWithCdp(browserPath, { url, screenshot, profile, width = 1280, height = 820 }) {
+  if (typeof WebSocket !== 'function') throw new Error('WebSocket unavailable');
+  const cdpPort = await freePort();
+  const args = [
+    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1',
+    `--window-size=${width},${height}`, `--remote-debugging-port=${cdpPort}`,
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
+    `--user-data-dir=${profile}`, 'about:blank',
+  ];
+  const proc = spawn(browserPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+  let ws;
+  try {
+    let targetWsUrl = null;
+    for (let i = 0; i < 80; i++) {
+      if (proc.exitCode !== null) throw new Error(`browser exited (${proc.exitCode})`);
+      try {
+        const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(400) });
+        const pages = await res.json();
+        const page = pages.find((p) => p.type === 'page' && p.webSocketDebuggerUrl);
+        if (page) { targetWsUrl = page.webSocketDebuggerUrl; break; }
+      } catch { /* wait for CDP */ }
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    if (!targetWsUrl) throw new Error('CDP endpoint timed out');
+    ws = new WebSocket(targetWsUrl);
+    await new Promise((ok, fail) => { ws.addEventListener('open', ok, { once: true }); ws.addEventListener('error', fail, { once: true }); });
+    let seq = 0;
+    const pending = new Map();
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && pending.has(msg.id)) {
+        const { ok, fail } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) fail(new Error(msg.error.message ?? 'CDP error'));
+        else ok(msg.result);
+      }
+    });
+    const send = (method, params = {}) => new Promise((ok, fail) => {
+      const id = ++seq;
+      const timer = setTimeout(() => { pending.delete(id); fail(new Error(`CDP timeout: ${method}`)); }, 12000);
+      pending.set(id, { ok: (v) => { clearTimeout(timer); ok(v); }, fail: (e) => { clearTimeout(timer); fail(e); } });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url });
+    // Wait until scene SVGs and characters have fully loaded and decoded (real wall-clock, no rushed virtual time).
+    const expr = `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const raf = () => new Promise((r) => requestAnimationFrame(r));
+      for (let i = 0; i < 60; i++) {
+        const imgs = [...document.querySelectorAll('#scene img')];
+        if (imgs.length >= 10 && imgs.every((im) => im.complete && im.naturalWidth > 0)) break;
+        await sleep(100);
+      }
+      await Promise.all([...document.images].filter((im) => im.offsetParent !== null || im.closest('#scene')).map((im) => im.decode?.().catch(() => {})));
+      await raf(); await raf(); await sleep(350); await raf(); await raf();
+      return document.querySelectorAll('#scene img').length;
+    })()`;
+    await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    const { data } = await send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(screenshot, Buffer.from(data, 'base64'));
+  } finally {
+    try { ws?.close(); } catch { /* ignore */ }
+    if (proc.exitCode === null) {
+      const closed = new Promise((ok) => proc.once('close', ok));
+      proc.kill();
+      await Promise.race([closed, new Promise((ok) => { setTimeout(ok, 1500).unref(); })]);
+    }
+  }
+}
+
 export async function generatePreview({ output = join(ROOT, 'preview.png'), browser, log = console.log } = {}) {
   const browsers = [];
   if (browser) browsers.push(browser);
@@ -102,7 +175,11 @@ export async function generatePreview({ output = join(ROOT, 'preview.png'), brow
       const profile = join(fixture.profile, String(i));
       await mkdir(profile, { recursive: true });
       try {
-        await execute(browsers[i], screenshotArgs({ url: `${url}?snapshot=1`, screenshot, profile }), { windowsHide: true, timeout: 20000, maxBuffer: 4 << 20 });
+        try {
+          await captureWithCdp(browsers[i], { url: `${url}?snapshot=1`, screenshot, profile });
+        } catch {
+          await execute(browsers[i], screenshotArgs({ url: `${url}?snapshot=1`, screenshot, profile }), { windowsHide: true, timeout: 20000, maxBuffer: 4 << 20 });
+        }
         const bytes = await readFile(screenshot);
         if (validPreviewPng(bytes)) { captured = true; break; }
       } catch (err) { lastErr = err; }
