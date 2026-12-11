@@ -217,7 +217,178 @@ export const seasonalWorld = (id) => id === "modern" || id === "cozy";
 export const skySuffix = (id, phase) => seasonalWorld(id) && phase !== "day" ? `-${phase}` : "";
 export const worldArt = (id, phase) => seasonalWorld(id) && phase === "night" ? "night" : id;
 
-export const RUGS = ["#6f9fd8", "#7fb07a", "#e9a24a", "#d9727a", "#a98bd6", "#5fb3b0"];
+// Project accent colors chosen to stay distinct from status colors (red blocked, blue done, amber working, green ok).
+export const RUGS = ["#8b7fd6", "#3fb5b0", "#c47bb0", "#7a9a4a", "#b08a5e", "#5f8fb3"];
+
+// ---------- 2.5D Isometric scene geometry (used by the redesigned "modern" style) ----------
+export const ISO_W = 400, ISO_H = 264;
+export const ISO_POD_W = 148, ISO_POD_H = 112;
+export const ISO_CHAR_SCALE = 1.65;
+export const ISO_DOOR = [338, 86];
+export const ISO_RACK = { x: 146, y: 66, w: 18, h: 24, ledX: 158, ledY: 72 };
+export const ISO_DESK_CARD = { x: 264, y: 124, w: 128, h: 132 };
+// Two parallel isometric 4-seat islands matching the architectural layout (left-front & center-back).
+// Additional pods (if a floor has >2) flow cleanly downward/right in isometric rhythm.
+export const ISO_POD_ORIGINS = [
+  { x: 10, y: 138, tagX: 18, tagY: 222 },
+  { x: 108, y: 94, tagX: 148, tagY: 192 },
+  { x: 10, y: 214, tagX: 18, tagY: 238 },
+  { x: 108, y: 178, tagX: 148, tagY: 238 },
+];
+// Relative to pod origin: k=0,1 are south seats (3/4 back to viewer inside chairs); k=2,3 are north seats (3/4 facing SE).
+// Calibrated for ISO_CHAR_SCALE=1.65 with pod.svg chair cushions and podfront.svg backrests.
+const ISO_SEAT_REL = [
+  { dx: 74, dy: 55, sx: 62, sy: 42, plateX: 74, plateY: 86, north: false },
+  { dx: 112, dy: 36, sx: 100, sy: 23, plateX: 112, plateY: 67, north: false },
+  { dx: 42, dy: 15, sx: 50, sy: 32, plateX: 38, plateY: 42, north: true },
+  { dx: 80, dy: -4, sx: 88, sy: 13, plateX: 76, plateY: 23, north: true },
+];
+export const ISO_LOUNGE_SPOTS = [
+  [232, 57, "sofa"], [198, 62, "sofa"], [154, 78, "stand"],
+  [218, 92, "stand"], [294, 94, "stand"], [86, 104, "stand"],
+  [318, 86, "stand"], [180, 100, "stand"], [266, 98, "stand"],
+];
+// Aligned with your-desk.svg chair at (264+80=344, 124+62=186) so the protagonist sits inside the swivel chair.
+export const ISO_QUEUE_SPOTS = {
+  blocked: [[344, 166, "wave"], [286, 190, "wave"], [366, 190, "wave"]],
+  done: [[344, 166, "cheer"], [286, 190, "cheer"], [366, 190, "cheer"]],
+};
+
+// Isometric aisle offsets for subagent interns so they stand beside the parent's chair, never on top of desks.
+export function isoInternOffset(parentPlace, index) {
+  const pose = parentPlace[2];
+  const north = pose === "typeFront" || pose === "slumpFront";
+  const south = pose === "type" || pose === "slumpBack";
+  const OFF = north
+    ? [[-18, -6], [-26, 2], [18, -10], [26, -4]]
+    : south
+    ? [[18, 10], [-18, 10], [28, 16], [-28, 16]]
+    : [[-18, 4], [18, 4], [-26, 10], [26, 10]];
+  return OFF[index % OFF.length];
+}
+export const ISO_MEET_SEATS = [
+  [216, 76, "sofa"], [242, 86, "sofa"], [268, 96, "sofa"],
+  [200, 96, "back"], [226, 106, "back"], [252, 116, "back"],
+];
+export const isIsoStyle = (id) => id === "modern";
+
+export function isoPodRect(pod) {
+  const base = ISO_POD_ORIGINS[pod % ISO_POD_ORIGINS.length];
+  return { x: base.x, y: base.y, w: ISO_POD_W, h: ISO_POD_H, tagX: base.tagX, tagY: base.tagY };
+}
+
+export function isoSeatAt(seat) {
+  const pod = Math.floor(seat / SEATS_PER_POD), k = seat % SEATS_PER_POD;
+  const r = isoPodRect(pod), rel = ISO_SEAT_REL[k];
+  return {
+    pod, k, north: rel.north,
+    x: r.x + rel.dx, y: r.y + rel.dy,
+    sx: r.x + rel.sx, sy: r.y + rel.sy,
+    plateX: r.x + rel.plateX, plateY: r.y + rel.plateY,
+  };
+}
+
+export function isoSpot(a, seat, n, hasBlocked = false) {
+  if (a.status === "working") {
+    const p = isoSeatAt(seat);
+    return [p.x, p.y, p.north ? "typeFront" : "type"];
+  }
+  if (a.status === "tired") {
+    const p = isoSeatAt(seat);
+    return [p.x, p.y, p.north ? "slumpFront" : "slumpBack"];
+  }
+  if (a.status === "blocked" || a.status === "done") {
+    const list = ISO_QUEUE_SPOTS[a.status];
+    // When both blocked and done exist, let blocked take the center desk seat and done stand beside it.
+    const idx = a.status === "done" && hasBlocked ? Math.min(n + 1, list.length - 1) : n % list.length;
+    const lap = Math.floor(n / list.length);
+    const [x, y, pose] = list[idx];
+    return [x - lap * 4, y + lap * 3, pose];
+  }
+  const [x, y, pose] = ISO_LOUNGE_SPOTS[n % ISO_LOUNGE_SPOTS.length];
+  const lap = Math.floor(n / ISO_LOUNGE_SPOTS.length);
+  return [x + lap * 5, y + lap * 3, pose];
+}
+
+export function isoErrandSpot(kind, n = 0, target = null) {
+  if (kind === "water") return [158, 92, "standBack"];
+  if (kind === "window") return [84 + (n % 2) * 26, 108 - (n % 2) * 12, "standBack"];
+  if (kind === "cat") return [282, 92, "stand"];
+  if (kind === "chat" && target) return [Math.min(target[0] + 22, ISO_W - 18), target[1] - 2, "stand"];
+  return null;
+}
+
+export function isoQueueLabel(status, place, scale, isHead) {
+  if (!["blocked", "done"].includes(status) || !["wave", "cheer"].includes(place[2])) return null;
+  const width = status === "blocked" ? 80 : 70;
+  const center = place[0] * scale;
+  const x = Math.max(4, Math.min(center - width / 2, ISO_W * scale - width - 4));
+  return { show: !!isHead, top: status === "blocked" ? -20 : -38, x, width };
+}
+
+export function isoSceneFootLabels(people, { scale, maxX, maxY, names = {}, walking = {} }) {
+  const cs = ISO_CHAR_SCALE;
+  const items = people.filter((p) => offDesk(p.place[2])).map(({ a, place, ...p }) => {
+    const inDesk = ["blocked", "done"].includes(a.status) && !p.meeting;
+    return {
+      key: a.address, place, poseH: (walking[a.address] ? 21 : POSE_H[place[2]] ?? 21) * cs,
+      text: footText(a, names[a.address]), scale,
+      minX: inDesk ? (ISO_DESK_CARD.x + 4) * scale : 4,
+      maxX: inDesk ? (ISO_DESK_CARD.x + ISO_DESK_CARD.w - 4) * scale : maxX - 4,
+      minY: inDesk ? (ISO_DESK_CARD.y + 18) * scale : 4,
+      hasTopSign: !!p.meeting || !!p.talk || !!p.errand || inDesk,
+    };
+  });
+  const obstacles = [
+    { left: ISO_DESK_CARD.x * scale, top: (ISO_DESK_CARD.y + ISO_DESK_CARD.h - 26) * scale, width: ISO_DESK_CARD.w * scale, height: 26 * scale },
+    { left: 16 * scale, top: 218 * scale, width: 112 * scale, height: 24 * scale },
+    { left: 146 * scale, top: 188 * scale, width: 100 * scale, height: 24 * scale },
+  ];
+  return layoutFootLabels(items, { maxY: maxY - 4, gapX: 6, gapY: 4, obstacles });
+}
+
+export function buildIsoSceneFrame(frame, { stageW, stageH, talks = [], errands = {}, entering = {}, meeting = null }) {
+  const s = Math.max(0.55, Math.min(stageW / ISO_W, stageH / ISO_H));
+  const L = { wide: false, meet: frame.L.meet, w: ISO_W, h: ISO_H, lo: { x: 0, y: 0 }, mo: { x: 200, y: 74 }, s, iso: true };
+  const hasBlocked = frame.list.some((a) => a.status === "blocked");
+  const chairs = meeting ? meeting.participants.filter((id) => frame.list.some((a) => a.address === id)) : [];
+  const count = { working: 0, blocked: 0, done: 0, tired: 0, idle: 0 };
+  const queueHead = {};
+  const placed = frame.placed.map((p) => {
+    const a = p.a;
+    const chair = chairs.indexOf(a.address);
+    if (chair >= 0) {
+      const [x, y, pose] = ISO_MEET_SEATS[chair % ISO_MEET_SEATS.length];
+      return { ...p, place: [x, y, pose] };
+    }
+    const key = a.status in count ? a.status : "idle";
+    const idx = count[key]++;
+    if ((key === "blocked" || key === "done") && idx === 0) queueHead[a.address] = true;
+    const place = p.trip ? [ISO_DOOR[0], ISO_DOOR[1], "stand"] : isoSpot({ ...a, status: key }, p.seat, idx, hasBlocked);
+    return { ...p, place, isQueueHead: !!queueHead[a.address] };
+  });
+  const inside = placed.filter((p) => !p.trip?.place);
+  const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
+  const talkOf = Object.fromEntries(talks.map((x) => [x.from, x]));
+  for (const p of inside) {
+    const talk = talkOf[p.a.address], to = talk && at[talk.to];
+    if (!to || p.meeting || to === p) continue;
+    p.talk = talk;
+    p.place = [Math.min(to.place[0] + 22, ISO_W - 18), to.place[1] - 2, "stand"];
+  }
+  let atWindow = 0;
+  for (const p of inside) {
+    const e = errands[p.a.address];
+    if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
+    const place = isoErrandSpot(e.kind, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
+    if (!place) continue;
+    p.place = place;
+    p.errand = e;
+  }
+  for (const p of inside) if (entering[p.a.address] != null && !p.meeting) p.place = [ISO_DOOR[0], ISO_DOOR[1], "stand"];
+  const farPlates = placed.filter((p) => p.seat != null && isoSeatAt(p.seat).north && !["typeFront", "slumpFront"].includes(p.place[2]));
+  return { ...frame, L, placed, inside, at, farPlates };
+}
 export const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
 
 export function agoText(at, now) {

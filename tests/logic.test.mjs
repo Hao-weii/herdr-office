@@ -631,3 +631,100 @@ test('parsePeekItems filters TUI noise, classifies tool/user/alert entries, trun
     },
   ]);
 });
+
+test('isometric seat, spot and label geometry', async () => {
+  const L = await import("../mods/office/logic.js");
+  // Seats map to pods and wrap by SEATS_PER_POD; north seats face the viewer.
+  const s0 = L.isoSeatAt(0), s2 = L.isoSeatAt(2), s4 = L.isoSeatAt(4);
+  assert.equal(s0.pod, 0); assert.equal(s0.north, false);
+  assert.equal(s2.north, true);
+  assert.equal(s4.pod, 1); assert.equal(s4.k, 0);
+  assert.ok(s4.x > s0.x);
+  assert.equal(L.isoPodRect(L.ISO_POD_ORIGINS.length).x, L.isoPodRect(0).x); // wraps
+
+  // Working / tired use the seat with a pose dependent on facing.
+  assert.deepEqual(L.isoSpot({ status: "working" }, 0, 0), [s0.x, s0.y, "type"]);
+  assert.deepEqual(L.isoSpot({ status: "working" }, 2, 0), [s2.x, s2.y, "typeFront"]);
+  assert.equal(L.isoSpot({ status: "tired" }, 0, 0)[2], "slumpBack");
+  assert.equal(L.isoSpot({ status: "tired" }, 3, 0)[2], "slumpFront");
+
+  // Blocked/done queue; done steps aside when blocked exists, extra laps shift position.
+  assert.deepEqual(L.isoSpot({ status: "blocked" }, 0, 0), L.ISO_QUEUE_SPOTS.blocked[0]);
+  assert.deepEqual(L.isoSpot({ status: "done" }, 0, 0, true), L.ISO_QUEUE_SPOTS.done[1]);
+  const lap = L.isoSpot({ status: "blocked" }, 0, 3);
+  assert.equal(lap[0], L.ISO_QUEUE_SPOTS.blocked[0][0] - 4);
+  assert.equal(lap[1], L.ISO_QUEUE_SPOTS.blocked[0][1] + 3);
+
+  // Idle agents fill the lounge and wrap with an offset.
+  const n = L.ISO_LOUNGE_SPOTS.length;
+  assert.deepEqual(L.isoSpot({ status: "idle" }, null, 0), L.ISO_LOUNGE_SPOTS[0]);
+  assert.equal(L.isoSpot({ status: "idle" }, null, n)[0], L.ISO_LOUNGE_SPOTS[0][0] + 5);
+
+  // Errands.
+  assert.equal(L.isoErrandSpot("water")[2], "standBack");
+  assert.notDeepEqual(L.isoErrandSpot("window", 0), L.isoErrandSpot("window", 1));
+  assert.equal(L.isoErrandSpot("unknown"), null);
+  assert.equal(L.isoErrandSpot("chat"), null);
+  assert.ok(L.isoErrandSpot("chat", 0, [L.ISO_W, 50])[0] <= L.ISO_W - 18);
+
+  // Queue labels only for blocked/done waving or cheering, clamped to the scene.
+  assert.equal(L.isoQueueLabel("idle", [0, 0, "wave"], 1, true), null);
+  assert.equal(L.isoQueueLabel("blocked", [0, 0, "stand"], 1, true), null);
+  const lab = L.isoQueueLabel("blocked", [0, 0, "wave"], 1, false);
+  assert.equal(lab.show, false); assert.equal(lab.x, 4);
+  assert.equal(L.isoQueueLabel("done", [L.ISO_W, 0, "cheer"], 1, true).x, L.ISO_W - 70 - 4);
+
+  // Interns stand beside the parent, never on the same spot, and indexes wrap.
+  assert.notDeepEqual(L.isoInternOffset([0, 0, "type"], 0), L.isoInternOffset([0, 0, "typeFront"], 0));
+  assert.deepEqual(L.isoInternOffset([0, 0, "stand"], 4), L.isoInternOffset([0, 0, "stand"], 0));
+  assert.equal(L.isIsoStyle("modern"), true); assert.equal(L.isIsoStyle("cozy"), false);
+});
+
+test('buildIsoSceneFrame places agents by status and applies meeting, trip, talk and entering overrides', async () => {
+  const L = await import("../mods/office/logic.js");
+  const mk = (address, status) => ({ address, status });
+  const agents = [mk("a", "working"), mk("b", "blocked"), mk("c", "done"), mk("d", "idle"), mk("e", "idle")];
+  const frame = {
+    L: { meet: false }, list: agents,
+    placed: agents.map((a, i) => ({ a, seat: i < 4 ? i : null })),
+  };
+  const opts = { stageW: 400, stageH: 300 };
+  const out = L.buildIsoSceneFrame(frame, opts);
+  assert.equal(out.L.iso, true); assert.equal(out.L.w, L.ISO_W);
+  assert.ok(out.L.s >= 0.55);
+  const by = Object.fromEntries(out.placed.map((p) => [p.a.address, p]));
+  assert.deepEqual(by.a.place, L.isoSpot(by.a.a, 0, 0));
+  assert.deepEqual(by.b.place, L.ISO_QUEUE_SPOTS.blocked[0]);
+  assert.deepEqual(by.c.place, L.ISO_QUEUE_SPOTS.done[1]); // blocked present → done steps aside
+  assert.equal(by.b.isQueueHead, true);
+  assert.deepEqual(by.d.place, L.ISO_LOUNGE_SPOTS[0]);
+  assert.deepEqual(by.e.place, L.ISO_LOUNGE_SPOTS[1]);
+  assert.equal(out.inside.length, 5);
+  assert.equal(out.at.a, by.a);
+  assert.equal(L.buildIsoSceneFrame(frame, { stageW: 10, stageH: 10 }).L.s, 0.55);
+
+  // Talk moves the speaker beside the target, within the scene.
+  const talk = L.buildIsoSceneFrame(frame, { ...opts, talks: [{ from: "d", to: "a", text: "hi" }] });
+  const d = talk.placed.find((p) => p.a.address === "d");
+  assert.equal(d.talk.to, "a"); assert.equal(d.place[0], by.a.place[0] + 22);
+
+  // Errand only affects idle agents; courtyard errands are ignored here.
+  const err = L.buildIsoSceneFrame(frame, { ...opts, errands: { d: { kind: "water" }, a: { kind: "water" }, e: { kind: "courtyard" } } });
+  assert.equal(err.placed.find((p) => p.a.address === "d").errand.kind, "water");
+  assert.equal(err.placed.find((p) => p.a.address === "a").errand, undefined);
+  assert.equal(err.placed.find((p) => p.a.address === "e").errand, undefined);
+
+  // Entering sends the agent to the door; trip sends it to the door too and excludes it when it has a place.
+  const ent = L.buildIsoSceneFrame(frame, { ...opts, entering: { d: 1 } });
+  assert.deepEqual(ent.placed.find((p) => p.a.address === "d").place, [L.ISO_DOOR[0], L.ISO_DOOR[1], "stand"]);
+  const trip = L.buildIsoSceneFrame({ ...frame, placed: frame.placed.map((p) => p.a.address === "e" ? { ...p, trip: {} } : p) }, opts);
+  assert.deepEqual(trip.placed.find((p) => p.a.address === "e").place, [L.ISO_DOOR[0], L.ISO_DOOR[1], "stand"]);
+
+  // Meeting participants sit in meeting seats regardless of status.
+  const meet = L.buildIsoSceneFrame(frame, { ...opts, meeting: { participants: ["a", "ghost"] } });
+  assert.deepEqual(meet.placed.find((p) => p.a.address === "a").place, L.ISO_MEET_SEATS[0]);
+
+  // Far plates list north-seat agents that are not typing facing the viewer.
+  const far = L.buildIsoSceneFrame({ ...frame, placed: [{ a: mk("x", "idle"), seat: 2 }, { a: mk("y", "working"), seat: 3 }], list: [mk("x", "idle"), mk("y", "working")] }, opts);
+  assert.deepEqual(far.farPlates.map((p) => p.a.address), ["x"]);
+});
