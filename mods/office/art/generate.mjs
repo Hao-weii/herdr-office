@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARCHETYPES, INTERN_ARCHETYPES, POSE_H, RACK } from "../logic.js";
+import { writeIsoModernAssets } from "./iso-modern.mjs";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "img");
 mkdirSync(OUT, { recursive: true });
@@ -1177,8 +1178,8 @@ function characters() {
 // tints them with svg(), so they follow the theme.
 
 function rings() {
-  const R = 15, CX = 18, CY = 18, SW = 4.5;
-  const head = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36">`;
+  const R = 17.5, CX = 22, CY = 22, SW = 4.2;
+  const head = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">`;
   writeFileSync(join(OUT, "ring-track.svg"), `${head}<circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#000" stroke-width="${SW}"/></svg>
 `);
   for (let p = 0; p <= 100; p++) {
@@ -1216,4 +1217,6 @@ for (const [name, over] of Object.entries(STYLES)) {
 C = BASE;
 DIR = OUT;
 rings();
-console.log(`wrote room pieces for ${Object.keys(STYLES).join(", ")} and ${characters()} character sprites to ${OUT}`);
+const charCount = characters();
+const isoChars = writeIsoModernAssets(OUT);
+console.log(`wrote room pieces for ${Object.keys(STYLES).join(", ")} (${isoChars} vector character sprites, ${charCount} base) to ${OUT}`);

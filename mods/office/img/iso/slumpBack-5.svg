@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" shape-rendering="geometricPrecision"><title>貝雷帽偶 · slumpBack</title><ellipse cx="32" cy="54" rx="20" ry="6.5" fill="rgba(15,23,42,0.18)"/><rect x="16" y="37" width="32" height="17" rx="8.5" fill="#8b72d4" stroke="#243042" stroke-width="1.9"/><rect x="14" y="46" width="36" height="8" rx="4" fill="#664eb0" stroke="#243042" stroke-width="1.7"/><ellipse cx="32" cy="34" rx="14" ry="13.5" fill="#3b2f54" stroke="#243042" stroke-width="1.9"/><path d="M24,27 Q32,23 40,27" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.8" stroke-linecap="round"/><g transform="translate(0,11)">
+      <polygon points="18,16 17,5 26,12" fill="#7c3aed" stroke="#243042" stroke-width="1.7" stroke-linejoin="round"/>
+      <polygon points="46,16 47,5 38,12" fill="#7c3aed" stroke="#243042" stroke-width="1.7" stroke-linejoin="round"/>
+      <polygon points="20,14 20,9 24,12" fill="#f472b6"/>
+      <polygon points="44,14 44,9 40,12" fill="#f472b6"/>
+    </g></svg>

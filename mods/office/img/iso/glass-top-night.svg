@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 180" width="400" height="180" preserveAspectRatio="xMidYMid slice" shape-rendering="geometricPrecision">
+    <defs>
+      <linearGradient id="ft-sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#132038"/><stop offset="100%" stop-color="#24395e"/>
+      </linearGradient>
+      <radialGradient id="ft-sun1" cx="22%" cy="54%" r="24%">
+        <stop offset="0%" stop-color="#7aa2d4" stop-opacity="0.88"/>
+        <stop offset="55%" stop-color="#7aa2d4" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#7aa2d4" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="ft-sun2" cx="46%" cy="48%" r="22%">
+        <stop offset="0%" stop-color="#7aa2d4" stop-opacity="0.72"/>
+        <stop offset="60%" stop-color="#7aa2d4" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#7aa2d4" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="ft-glaze" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#0f1928" stop-opacity="0.5800000000000001"/>
+        <stop offset="55%" stop-color="#0f1928" stop-opacity="0.44"/>
+        <stop offset="100%" stop-color="#0f1928" stop-opacity="0.36"/>
+      </linearGradient>
+      <linearGradient id="ft-sheen" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+        <stop offset="45%" stop-color="#ffffff" stop-opacity="0.03"/>
+        <stop offset="100%" stop-color="#0f172a" stop-opacity="0.18"/>
+      </linearGradient>
+    </defs>
+    <!-- Architectural ceiling & left/right walls meeting at x=214 (matching wall.svg!) -->
+    <polygon points="0,0 214,0 214,180 0,180" fill="#233145"/>
+    <polygon points="214,0 400,0 400,180 214,180" fill="#1d293b"/>
+    <polygon points="0,0 400,0 400,26 214,10 0,34" fill="#0e1624" fill-opacity="0.05" stroke="#0e1624" stroke-opacity="0.04" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="0,0 400,0 400,26 214,10 0,34" fill="#0e1624" fill-opacity="0.10" stroke="#0e1624" stroke-opacity="0.07" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="0,0 400,0 400,26 214,10 0,34" fill="#0e1624" fill-opacity="0.24"/>
+
+    <!-- Left Panoramic Window 1 upper continuation (x=0..108, aligned directly with wall.svg window 1!) -->
+    <polygon points="0,58 108,14 108,180 0,180" fill="#132038" fill-opacity="0.20" stroke="#132038" stroke-opacity="0.15" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="0,58 108,14 108,180 0,180" fill="#132038" fill-opacity="0.39" stroke="#132038" stroke-opacity="0.26" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="0,58 108,14 108,180 0,180" fill="#132038" fill-opacity="0.92"/>
+    <polygon points="0,58 108,14 108,180 0,180" fill="url(#ft-sky)" opacity="0.9"/>
+    <rect width="400" height="180" fill="url(#ft-sun1)"/>
+    <polygon points="10,180 10,118 34,108 34,180" fill="#1d293b" fill-opacity="0.12" stroke="#1d293b" stroke-opacity="0.09" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="10,180 10,118 34,108 34,180" fill="#1d293b" fill-opacity="0.24" stroke="#1d293b" stroke-opacity="0.16" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="10,180 10,118 34,108 34,180" fill="#1d293b" fill-opacity="0.56"/>
+    <polygon points="46,180 46,96 74,84 74,180" fill="#1d293b" fill-opacity="0.11" stroke="#1d293b" stroke-opacity="0.08" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="46,180 46,96 74,84 74,180" fill="#1d293b" fill-opacity="0.20" stroke="#1d293b" stroke-opacity="0.13" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="46,180 46,96 74,84 74,180" fill="#1d293b" fill-opacity="0.48"/>
+    <polygon points="0,180 22,146 54,150 84,128 108,140 108,180" fill="#24423a" fill-opacity="0.16" stroke="#24423a" stroke-opacity="0.12" stroke-width="15.399999999999999" stroke-linejoin="round"/>
+    <polygon points="0,180 22,146 54,150 84,128 108,140 108,180" fill="#24423a" fill-opacity="0.30" stroke="#24423a" stroke-opacity="0.20" stroke-width="7.699999999999999" stroke-linejoin="round"/>
+    <polygon points="0,180 22,146 54,150 84,128 108,140 108,180" fill="#24423a" fill-opacity="0.72"/>
+    <polygon points="52,180 78,140 108,148 108,180" fill="#3a5c54" fill-opacity="0.17" stroke="#3a5c54" stroke-opacity="0.12" stroke-width="15.399999999999999" stroke-linejoin="round"/>
+    <polygon points="52,180 78,140 108,148 108,180" fill="#3a5c54" fill-opacity="0.33" stroke="#3a5c54" stroke-opacity="0.22" stroke-width="7.699999999999999" stroke-linejoin="round"/>
+    <polygon points="52,180 78,140 108,148 108,180" fill="#3a5c54" fill-opacity="0.78"/>
+    <polygon points="10,56 36,44 20,180 0,180" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.03" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="10,56 36,44 20,180 0,180" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.06" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="10,56 36,44 20,180 0,180" fill="#ffffff" fill-opacity="0.20"/>
+    <!-- Soft frosted dark window mullions aligned with x=36, 72, 108 -->
+    <line x1="0" y1="58" x2="108" y2="14" stroke="#0e1624" stroke-opacity="0.12" stroke-width="15.3" stroke-linecap="round"/>
+    <line x1="0" y1="58" x2="108" y2="14" stroke="#0e1624" stroke-opacity="0.22" stroke-width="8.5" stroke-linecap="round"/>
+    <line x1="0" y1="58" x2="108" y2="14" stroke="#0e1624" stroke-opacity="0.40" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="36" y1="43" x2="36" y2="180" stroke="#0e1624" stroke-opacity="0.12" stroke-width="14.3" stroke-linecap="round"/>
+    <line x1="36" y1="43" x2="36" y2="180" stroke="#0e1624" stroke-opacity="0.22" stroke-width="8.0" stroke-linecap="round"/>
+    <line x1="36" y1="43" x2="36" y2="180" stroke="#0e1624" stroke-opacity="0.40" stroke-width="4.2" stroke-linecap="round"/>
+    <line x1="72" y1="29" x2="72" y2="180" stroke="#0e1624" stroke-opacity="0.12" stroke-width="14.3" stroke-linecap="round"/>
+    <line x1="72" y1="29" x2="72" y2="180" stroke="#0e1624" stroke-opacity="0.22" stroke-width="8.0" stroke-linecap="round"/>
+    <line x1="72" y1="29" x2="72" y2="180" stroke="#0e1624" stroke-opacity="0.40" stroke-width="4.2" stroke-linecap="round"/>
+    <line x1="108" y1="14" x2="108" y2="180" stroke="#0e1624" stroke-opacity="0.12" stroke-width="16.3" stroke-linecap="round"/>
+    <line x1="108" y1="14" x2="108" y2="180" stroke="#0e1624" stroke-opacity="0.23" stroke-width="9.1" stroke-linecap="round"/>
+    <line x1="108" y1="14" x2="108" y2="180" stroke="#0e1624" stroke-opacity="0.42" stroke-width="4.8" stroke-linecap="round"/>
+
+    <!-- Upper Window 2 continuation (x=122..206, aligned directly with wall.svg window 2!) -->
+    <polygon points="122,10 206,0 206,180 122,180" fill="#132038" fill-opacity="0.20" stroke="#132038" stroke-opacity="0.14" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="122,10 206,0 206,180 122,180" fill="#132038" fill-opacity="0.38" stroke="#132038" stroke-opacity="0.25" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="122,10 206,0 206,180 122,180" fill="#132038" fill-opacity="0.90"/>
+    <polygon points="122,10 206,0 206,180 122,180" fill="url(#ft-sky)" opacity="0.86"/>
+    <rect width="400" height="180" fill="url(#ft-sun2)"/>
+    <polygon points="122,180 156,142 184,148 206,140 206,180" fill="#3a5c54" fill-opacity="0.15" stroke="#3a5c54" stroke-opacity="0.11" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="122,180 156,142 184,148 206,140 206,180" fill="#3a5c54" fill-opacity="0.29" stroke="#3a5c54" stroke-opacity="0.19" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="122,180 156,142 184,148 206,140 206,180" fill="#3a5c54" fill-opacity="0.68"/>
+    <line x1="122" y1="10" x2="206" y2="0" stroke="#0e1624" stroke-opacity="0.11" stroke-width="14.3" stroke-linecap="round"/>
+    <line x1="122" y1="10" x2="206" y2="0" stroke="#0e1624" stroke-opacity="0.20" stroke-width="8.0" stroke-linecap="round"/>
+    <line x1="122" y1="10" x2="206" y2="0" stroke="#0e1624" stroke-opacity="0.37" stroke-width="4.2" stroke-linecap="round"/>
+    <line x1="122" y1="10" x2="122" y2="180" stroke="#0e1624" stroke-opacity="0.11" stroke-width="14.3" stroke-linecap="round"/>
+    <line x1="122" y1="10" x2="122" y2="180" stroke="#0e1624" stroke-opacity="0.20" stroke-width="8.0" stroke-linecap="round"/>
+    <line x1="122" y1="10" x2="122" y2="180" stroke="#0e1624" stroke-opacity="0.37" stroke-width="4.2" stroke-linecap="round"/>
+    <line x1="164" y1="5" x2="164" y2="180" stroke="#0e1624" stroke-opacity="0.11" stroke-width="13.6" stroke-linecap="round"/>
+    <line x1="164" y1="5" x2="164" y2="180" stroke="#0e1624" stroke-opacity="0.20" stroke-width="7.6" stroke-linecap="round"/>
+    <line x1="164" y1="5" x2="164" y2="180" stroke="#0e1624" stroke-opacity="0.37" stroke-width="4" stroke-linecap="round"/>
+    <line x1="206" y1="0" x2="206" y2="180" stroke="#0e1624" stroke-opacity="0.11" stroke-width="15.0" stroke-linecap="round"/>
+    <line x1="206" y1="0" x2="206" y2="180" stroke="#0e1624" stroke-opacity="0.21" stroke-width="8.4" stroke-linecap="round"/>
+    <line x1="206" y1="0" x2="206" y2="180" stroke="#0e1624" stroke-opacity="0.38" stroke-width="4.4" stroke-linecap="round"/>
+
+    <!-- Right Wall Gallery Frames (x=242..298) -->
+    <polygon points="242,104 268,116 268,176 242,164" fill="#f8fafc" fill-opacity="0.11" stroke="#f8fafc" stroke-opacity="0.08" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="242,104 268,116 268,176 242,164" fill="#f8fafc" fill-opacity="0.22" stroke="#f8fafc" stroke-opacity="0.15" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="242,104 268,116 268,176 242,164" fill="#f8fafc" fill-opacity="0.52"/>
+    <polygon points="246,116 264,125 264,168 246,159" fill="#89b8d9" fill-opacity="0.12" stroke="#89b8d9" stroke-opacity="0.09" stroke-width="9.799999999999999" stroke-linejoin="round"/>
+    <polygon points="246,116 264,125 264,168 246,159" fill="#89b8d9" fill-opacity="0.24" stroke="#89b8d9" stroke-opacity="0.16" stroke-width="4.8999999999999995" stroke-linejoin="round"/>
+    <polygon points="246,116 264,125 264,168 246,159" fill="#89b8d9" fill-opacity="0.56"/>
+    <polygon points="274,120 298,132 298,180 274,172" fill="#f8fafc" fill-opacity="0.11" stroke="#f8fafc" stroke-opacity="0.08" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="274,120 298,132 298,180 274,172" fill="#f8fafc" fill-opacity="0.21" stroke="#f8fafc" stroke-opacity="0.14" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="274,120 298,132 298,180 274,172" fill="#f8fafc" fill-opacity="0.50"/>
+    <polygon points="278,136 294,144 294,164 278,156" fill="#e89a54" fill-opacity="0.13" stroke="#e89a54" stroke-opacity="0.09" stroke-width="9.799999999999999" stroke-linejoin="round"/>
+    <polygon points="278,136 294,144 294,164 278,156" fill="#e89a54" fill-opacity="0.24" stroke="#e89a54" stroke-opacity="0.16" stroke-width="4.8999999999999995" stroke-linejoin="round"/>
+    <polygon points="278,136 294,144 294,164 278,156" fill="#e89a54" fill-opacity="0.58"/>
+
+    <!-- Right Glass Partition Door upper continuation (x=304..400, aligned with wall.svg glass door!) -->
+    <polygon points="304,18 400,66 400,180 304,180" fill="#2b425c" fill-opacity="0.16" stroke="#2b425c" stroke-opacity="0.12" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="304,18 400,66 400,180 304,180" fill="#2b425c" fill-opacity="0.31" stroke="#2b425c" stroke-opacity="0.21" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="304,18 400,66 400,180 304,180" fill="#2b425c" fill-opacity="0.74"/>
+    <polygon points="312,26 332,36 320,180 306,180" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.04" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="312,26 332,36 320,180 306,180" fill="#ffffff" fill-opacity="0.09" stroke="#ffffff" stroke-opacity="0.06" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="312,26 332,36 320,180 306,180" fill="#ffffff" fill-opacity="0.22"/>
+    <polygon points="348,44 366,53 354,180 340,180" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.03" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="348,44 366,53 354,180 340,180" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.04" stroke-width="5.6" stroke-linejoin="round"/>
+    <polygon points="348,44 366,53 354,180 340,180" fill="#ffffff" fill-opacity="0.16"/>
+    <line x1="304" y1="18" x2="400" y2="66" stroke="#0e1624" stroke-opacity="0.11" stroke-width="15.6" stroke-linecap="round"/>
+    <line x1="304" y1="18" x2="400" y2="66" stroke="#0e1624" stroke-opacity="0.21" stroke-width="8.7" stroke-linecap="round"/>
+    <line x1="304" y1="18" x2="400" y2="66" stroke="#0e1624" stroke-opacity="0.38" stroke-width="4.6" stroke-linecap="round"/>
+    <line x1="304" y1="18" x2="304" y2="180" stroke="#0e1624" stroke-opacity="0.11" stroke-width="15.3" stroke-linecap="round"/>
+    <line x1="304" y1="18" x2="304" y2="180" stroke="#0e1624" stroke-opacity="0.21" stroke-width="8.5" stroke-linecap="round"/>
+    <line x1="304" y1="18" x2="304" y2="180" stroke="#0e1624" stroke-opacity="0.38" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="336" y1="34" x2="336" y2="180" stroke="#0e1624" stroke-opacity="0.11" stroke-width="14.3" stroke-linecap="round"/>
+    <line x1="336" y1="34" x2="336" y2="180" stroke="#0e1624" stroke-opacity="0.20" stroke-width="8.0" stroke-linecap="round"/>
+    <line x1="336" y1="34" x2="336" y2="180" stroke="#0e1624" stroke-opacity="0.37" stroke-width="4.2" stroke-linecap="round"/>
+    <line x1="368" y1="50" x2="368" y2="180" stroke="#0e1624" stroke-opacity="0.11" stroke-width="14.3" stroke-linecap="round"/>
+    <line x1="368" y1="50" x2="368" y2="180" stroke="#0e1624" stroke-opacity="0.20" stroke-width="8.0" stroke-linecap="round"/>
+    <line x1="368" y1="50" x2="368" y2="180" stroke="#0e1624" stroke-opacity="0.37" stroke-width="4.2" stroke-linecap="round"/>
+    <line x1="304" y1="108" x2="400" y2="156" stroke="#0e1624" stroke-opacity="0.09" stroke-width="11.6" stroke-linecap="round"/>
+    <line x1="304" y1="108" x2="400" y2="156" stroke="#0e1624" stroke-opacity="0.18" stroke-width="6.5" stroke-linecap="round"/>
+    <line x1="304" y1="108" x2="400" y2="156" stroke="#0e1624" stroke-opacity="0.32" stroke-width="3.4" stroke-linecap="round"/>
+
+    <!-- Soft cool-slate frosted glass glaze so HUD typography pops clearly -->
+    <rect width="400" height="180" fill="url(#ft-glaze)"/>
+    <rect width="400" height="180" fill="url(#ft-sheen)"/>
+  </svg>

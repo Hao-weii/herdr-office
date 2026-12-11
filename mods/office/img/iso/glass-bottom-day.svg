@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 420" width="400" height="420" preserveAspectRatio="xMidYMid slice" shape-rendering="geometricPrecision">
+    <defs>
+      <radialGradient id="fb-sun" cx="24%" cy="22%" r="48%">
+        <stop offset="0%" stop-color="#fff1be" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#fff1be" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="fb-glaze" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1c2b3c" stop-opacity="0.62"/>
+        <stop offset="45%" stop-color="#1c2b3c" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#142130" stop-opacity="0.82"/>
+      </linearGradient>
+    </defs>
+    <!-- Warm terrazzo office floor continuing below the scene -->
+    <rect width="400" height="420" fill="#ddd7cd"/>
+    <!-- Warm oak plank zone on lower right continuing from YOUR DESK -->
+    <polygon points="210,0 400,0 400,420 120,420" fill="#d2c0a8" fill-opacity="0.16" stroke="#d2c0a8" stroke-opacity="0.12" stroke-width="22.4" stroke-linejoin="round"/>
+    <polygon points="210,0 400,0 400,420 120,420" fill="#d2c0a8" fill-opacity="0.30" stroke="#d2c0a8" stroke-opacity="0.20" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="210,0 400,0 400,420 120,420" fill="#d2c0a8" fill-opacity="0.72"/>
+    <line x1="0" y1="90" x2="400" y2="290" stroke="#45556b" stroke-opacity="0.04" stroke-width="6.8" stroke-linecap="round"/>
+    <line x1="0" y1="90" x2="400" y2="290" stroke="#45556b" stroke-opacity="0.07" stroke-width="3.8" stroke-linecap="round"/>
+    <line x1="0" y1="90" x2="400" y2="290" stroke="#45556b" stroke-opacity="0.14" stroke-width="2" stroke-linecap="round"/>
+    <line x1="0" y1="180" x2="400" y2="380" stroke="#45556b" stroke-opacity="0.04" stroke-width="6.8" stroke-linecap="round"/>
+    <line x1="0" y1="180" x2="400" y2="380" stroke="#45556b" stroke-opacity="0.07" stroke-width="3.8" stroke-linecap="round"/>
+    <line x1="0" y1="180" x2="400" y2="380" stroke="#45556b" stroke-opacity="0.14" stroke-width="2" stroke-linecap="round"/>
+    <line x1="400" y1="40" x2="0" y2="240" stroke="#45556b" stroke-opacity="0.04" stroke-width="6.8" stroke-linecap="round"/>
+    <line x1="400" y1="40" x2="0" y2="240" stroke="#45556b" stroke-opacity="0.07" stroke-width="3.8" stroke-linecap="round"/>
+    <line x1="400" y1="40" x2="0" y2="240" stroke="#45556b" stroke-opacity="0.14" stroke-width="2" stroke-linecap="round"/>
+    <line x1="400" y1="150" x2="0" y2="350" stroke="#45556b" stroke-opacity="0.04" stroke-width="6.8" stroke-linecap="round"/>
+    <line x1="400" y1="150" x2="0" y2="350" stroke="#45556b" stroke-opacity="0.07" stroke-width="3.8" stroke-linecap="round"/>
+    <line x1="400" y1="150" x2="0" y2="350" stroke="#45556b" stroke-opacity="0.14" stroke-width="2" stroke-linecap="round"/>
+    <line x1="400" y1="260" x2="80" y2="420" stroke="#45556b" stroke-opacity="0.04" stroke-width="6.8" stroke-linecap="round"/>
+    <line x1="400" y1="260" x2="80" y2="420" stroke="#45556b" stroke-opacity="0.07" stroke-width="3.8" stroke-linecap="round"/>
+    <line x1="400" y1="260" x2="80" y2="420" stroke="#45556b" stroke-opacity="0.14" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Lower-left Rug continuation (softened for roster legibility) -->
+    <polygon points="78,-18 188,36 74,98 -22,48" fill="#8b7fd6" fill-opacity="0.14" stroke="#8b7fd6" stroke-opacity="0.10" stroke-width="25.2" stroke-linejoin="round"/>
+    <polygon points="78,-18 188,36 74,98 -22,48" fill="#8b7fd6" fill-opacity="0.26" stroke="#8b7fd6" stroke-opacity="0.17" stroke-width="12.6" stroke-linejoin="round"/>
+    <polygon points="78,-18 188,36 74,98 -22,48" fill="#8b7fd6" fill-opacity="0.62"/>
+    <polygon points="20,16 116,-32 162,-8 66,40" fill="#f0f4f8" fill-opacity="0.11" stroke="#f0f4f8" stroke-opacity="0.08" stroke-width="22.4" stroke-linejoin="round"/>
+    <polygon points="20,16 116,-32 162,-8 66,40" fill="#f0f4f8" fill-opacity="0.20" stroke="#f0f4f8" stroke-opacity="0.13" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="20,16 116,-32 162,-8 66,40" fill="#f0f4f8" fill-opacity="0.48"/>
+
+    <!-- Center Rug continuation -->
+    <polygon points="196,12 296,62 204,116 108,68" fill="#3fb5b0" fill-opacity="0.13" stroke="#3fb5b0" stroke-opacity="0.10" stroke-width="25.2" stroke-linejoin="round"/>
+    <polygon points="196,12 296,62 204,116 108,68" fill="#3fb5b0" fill-opacity="0.25" stroke="#3fb5b0" stroke-opacity="0.17" stroke-width="12.6" stroke-linejoin="round"/>
+    <polygon points="196,12 296,62 204,116 108,68" fill="#3fb5b0" fill-opacity="0.60"/>
+    <polygon points="148,26 240,-20 282,2 190,48" fill="#f0f4f8" fill-opacity="0.10" stroke="#f0f4f8" stroke-opacity="0.07" stroke-width="22.4" stroke-linejoin="round"/>
+    <polygon points="148,26 240,-20 282,2 190,48" fill="#f0f4f8" fill-opacity="0.19" stroke="#f0f4f8" stroke-opacity="0.13" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="148,26 240,-20 282,2 190,48" fill="#f0f4f8" fill-opacity="0.46"/>
+
+    <!-- Second row blurred office desks deeper in the lower foreground -->
+    <polygon points="18,175 142,113 226,155 102,217" fill="#8b7fd6" fill-opacity="0.09" stroke="#8b7fd6" stroke-opacity="0.06" stroke-width="28" stroke-linejoin="round"/>
+    <polygon points="18,175 142,113 226,155 102,217" fill="#8b7fd6" fill-opacity="0.17" stroke="#8b7fd6" stroke-opacity="0.11" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="18,175 142,113 226,155 102,217" fill="#8b7fd6" fill-opacity="0.40"/>
+    <polygon points="48,162 146,113 196,138 98,187" fill="#f0f4f8" fill-opacity="0.08" stroke="#f0f4f8" stroke-opacity="0.06" stroke-width="22.4" stroke-linejoin="round"/>
+    <polygon points="48,162 146,113 196,138 98,187" fill="#f0f4f8" fill-opacity="0.15" stroke="#f0f4f8" stroke-opacity="0.10" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="48,162 146,113 196,138 98,187" fill="#f0f4f8" fill-opacity="0.36"/>
+    <polygon points="228,230 348,170 416,204 296,264" fill="#3fb5b0" fill-opacity="0.08" stroke="#3fb5b0" stroke-opacity="0.06" stroke-width="28" stroke-linejoin="round"/>
+    <polygon points="228,230 348,170 416,204 296,264" fill="#3fb5b0" fill-opacity="0.16" stroke="#3fb5b0" stroke-opacity="0.11" stroke-width="14" stroke-linejoin="round"/>
+    <polygon points="228,230 348,170 416,204 296,264" fill="#3fb5b0" fill-opacity="0.38"/>
+    <polygon points="254,218 352,169 398,192 300,241" fill="#f0f4f8" fill-opacity="0.07" stroke="#f0f4f8" stroke-opacity="0.05" stroke-width="22.4" stroke-linejoin="round"/>
+    <polygon points="254,218 352,169 398,192 300,241" fill="#f0f4f8" fill-opacity="0.14" stroke="#f0f4f8" stroke-opacity="0.10" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="254,218 352,169 398,192 300,241" fill="#f0f4f8" fill-opacity="0.34"/>
+
+    <!-- Warm sunlight sweep & soft white reflection from YOUR DESK card above -->
+    <rect width="400" height="420" fill="url(#fb-sun)"/>
+    <polygon points="264,0 392,0 392,108 264,108" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.03" stroke-width="22.4" stroke-linejoin="round"/>
+    <polygon points="264,0 392,0 392,108 264,108" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.06" stroke-width="11.2" stroke-linejoin="round"/>
+    <polygon points="264,0 392,0 392,108 264,108" fill="#ffffff" fill-opacity="0.20"/>
+
+    <!-- Translucent cool-slate frosted glass glaze so roster rows stay ultra-clean and readable -->
+    <rect width="400" height="420" fill="url(#fb-glaze)"/>
+  </svg>

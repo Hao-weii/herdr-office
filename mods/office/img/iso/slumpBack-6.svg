@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" shape-rendering="geometricPrecision"><title>兜帽駭客偶 · slumpBack</title><ellipse cx="32" cy="54" rx="20" ry="6.5" fill="rgba(15,23,42,0.18)"/><rect x="16" y="37" width="32" height="17" rx="8.5" fill="#4eb089" stroke="#243042" stroke-width="1.9"/><rect x="14" y="46" width="36" height="8" rx="4" fill="#338a67" stroke="#243042" stroke-width="1.7"/><ellipse cx="32" cy="34" rx="14" ry="13.5" fill="#332924" stroke="#243042" stroke-width="1.9"/><path d="M24,27 Q32,23 40,27" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.8" stroke-linecap="round"/><g transform="translate(0,11)">
+      <path d="M18,19 C18,9 24,5 32,5 C40,5 46,9 46,19 Z" fill="#dc2626" stroke="#243042" stroke-width="1.8"/>
+      <path d="M24,11 Q32,8 40,11" fill="none" stroke="#f87171" stroke-width="2" stroke-linecap="round"/>
+      <path d="M42,16 L54,20 Q52,24 44,23 Z" fill="#f87171" stroke="#243042" stroke-width="1.6"/>
+    </g></svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" shape-rendering="geometricPrecision"><title>耳機積木偶 · back</title><path d="M18,36 Q32,33 46,36 L47,57 Q32,61 17,57 Z" fill="#f07c3e" stroke="#243042" stroke-width="1.9" stroke-linejoin="round"/><path d="M18,52 Q32,55 46,52 L47,57 Q32,61 17,57 Z" fill="#c85a20"/><path d="M24,38 Q32,43 40,38" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/><rect x="12" y="39" width="7.2" height="15" rx="3.6" fill="#f07c3e" stroke="#243042" stroke-width="1.8"/><circle cx="15.6" cy="54" r="3" fill="#fde2c8" stroke="#243042" stroke-width="1.4"/><rect x="44.8" y="39" width="7.2" height="15" rx="3.6" fill="#f07c3e" stroke="#243042" stroke-width="1.8"/><circle cx="48.4" cy="54" r="3" fill="#fde2c8" stroke="#243042" stroke-width="1.4"/><g transform="translate(0,-1)">
+      <path d="M16,25 C15,10 22,5 32,5 C42,5 49,10 48,25 L48,34 C48,37 43,39 39,38 L25,38 C21,39 16,37 16,34 Z"
+        fill="#ea6d2f" stroke="#243042" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M22,34 Q32,37 42,34" fill="none" stroke="#c85a20" stroke-width="2" stroke-linecap="round"/>
+    </g></svg>

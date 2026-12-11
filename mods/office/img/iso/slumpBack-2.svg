@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" shape-rendering="geometricPrecision"><defs><linearGradient id="rb-band" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#f43f5e"/><stop offset="50%" stop-color="#facc15"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><title>貓耳積木偶 · slumpBack</title><ellipse cx="32" cy="54" rx="20" ry="6.5" fill="rgba(15,23,42,0.18)"/><rect x="16" y="37" width="32" height="17" rx="8.5" fill="#dce4ee" stroke="#243042" stroke-width="1.9"/><rect x="14" y="46" width="36" height="8" rx="4" fill="#a8b6c7" stroke="#243042" stroke-width="1.7"/><ellipse cx="32" cy="34" rx="14" ry="13.5" fill="#4a3728" stroke="#243042" stroke-width="1.9"/><path d="M24,27 Q32,23 40,27" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.8" stroke-linecap="round"/><g transform="translate(0,11)">
+      <path d="M16,24 C16,8 23,4 32,4 C41,4 48,8 48,24" fill="none" stroke="url(#rb-band)" stroke-width="3.6" stroke-linecap="round"/>
+      <path d="M16,24 C16,8 23,4 32,4 C41,4 48,8 48,24" fill="none" stroke="#243042" stroke-width="1.1"/>
+      <rect x="12" y="19" width="6.5" height="11.5" rx="3.2" fill="#ef4444" stroke="#243042" stroke-width="1.6"/>
+      <rect x="45.5" y="19" width="6.5" height="11.5" rx="3.2" fill="#38bdf8" stroke="#243042" stroke-width="1.6"/>
+    </g></svg>

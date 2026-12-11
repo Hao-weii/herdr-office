@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" shape-rendering="geometricPrecision"><title>嫩芽積木偶 · slumpBack</title><ellipse cx="32" cy="54" rx="20" ry="6.5" fill="rgba(15,23,42,0.18)"/><rect x="16" y="37" width="32" height="17" rx="8.5" fill="#e5b243" stroke="#243042" stroke-width="1.9"/><rect x="14" y="46" width="36" height="8" rx="4" fill="#be8c22" stroke="#243042" stroke-width="1.7"/><ellipse cx="32" cy="34" rx="14" ry="13.5" fill="#3d2c22" stroke="#243042" stroke-width="1.9"/><path d="M24,27 Q32,23 40,27" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.8" stroke-linecap="round"/><g transform="translate(0,11)">
+      <path d="M32,10 L32,4.5" stroke="#243042" stroke-width="1.9" stroke-linecap="round"/>
+      <ellipse cx="26.5" cy="4.5" rx="5.5" ry="2.8" transform="rotate(-18 26.5 4.5)" fill="#4ade80" stroke="#243042" stroke-width="1.5"/>
+      <ellipse cx="37.5" cy="4.5" rx="5.5" ry="2.8" transform="rotate(18 37.5 4.5)" fill="#86efac" stroke="#243042" stroke-width="1.5"/>
+    </g></svg>
