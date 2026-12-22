@@ -4,7 +4,7 @@
 // seat map is the panel's own (shared.json), read but never written, so both show the same seats.
 // Desktop actions share the panel menu model. Meeting setup stays in the Herdr panel.
 
-import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, WALK, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems, ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, buildIsoSceneFrame, trackStatusSince, timeFlags, waitText } from "/logic.js";
+import { ARCHETYPES, assignDefaultNames, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, quotaPacing, menuItems, DISPATCH_TITLE, agoText, SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, POSE_H, STATUS, ORDER, STROLL, WALK_FACES, ISO_WALK_FACES, ERRANDS, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, STYLES, RUGS, FRUIT_NAMES, stepErrands, buildSceneFrame, COURT_W, COURT_H, ORCHARD, COURT_NET, courtyardStep, toolOf, meetingOn, paletteOf, task, spot, windowName, tokens, resetsIn, seatAt, podRect, assignSeats, podsPerOffice, tagWidth, packTags, phaseAt, clockText, nextInQueue, parsePeekItems, ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, isoBehindPods, trackWalks, walkStep, walkDue, timeBadge, badgeSignature } from "/logic.js";
 
 // ---------- what main.js keeps to itself (copied as is; keep them in step) ----------
 
@@ -24,12 +24,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const setHtml = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
 
 let data = null;
-let statusSince = {}; // address -> { status, since } for waiting / overtime / nap flags
 let stageW = 380, stageH = 640;
 let floor = 0, demoFloor = null, showCourtyard = false, showUsage = false, lastFocus;
 let trips = {}, courtyardNext = Infinity, watering = null;
 let clock = clockText();
-const last = {}, walking = {};
+// Who is on their way (trackWalks), and where this render draws them (address -> walkStep).
+let tracks = {}, walking = {}, wakeTimer = null;
+const calmMotion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 // Idle agents' errands (address -> { kind, with, until }), since when each has rested, and who is
 // in which office (for errands, tabs and the roster).
 let errands = {}, rested = {};
@@ -469,11 +470,11 @@ function gauge(label, used, resetsAt, minutes) {
   const warning = quotaPacing({ used: u, minutes, resetsAt });
   const fullName = /^3P\b/.test(label) ? label.replace(/^3P/, "Claude / GPT") : /^Gem\b/.test(label) ? label.replace(/^Gem/, "Gemini") : label;
   const tip = `${fullName}：剩餘 ${rest}%（已用 ${R(u)}%）${warning ? ` · ⚡ ${warning}` : ""}${resetsAt ? ` · ${resetsIn(resetsAt)}` : ""}`;
-  return `<div class="gauge" title="${esc(tip)}"><div class="ring${ringCls}" style="--ring-c:${color};--ring-txt:${txtColor}">${mask("/img/ring-track.svg", "rgba(15,23,42,0.45)")}${mask(`/img/ring-${rest}.svg`, color, "ring-fill")}<span>${rest}%</span></div><span class="gauge-lbl${warning ? " is-pacing" : ""}">${esc(displayWindowLabel(label))}</span></div>`;
+  return `<div class="gauge" title="${esc(tip)}"><div class="ring${ringCls}" style="--ring-c:${color};--ring-txt:${txtColor}">${mask("/img/ring-track.svg", "var(--ring-track)")}${mask(`/img/ring-${rest}.svg`, color, "ring-fill")}<span>${rest}%</span></div><span class="gauge-lbl${warning ? " is-pacing" : ""}">${esc(displayWindowLabel(label))}</span></div>`;
 }
 
 function counter(value, label, tip) {
-  return `<div class="gauge" title="${esc(tip ?? "")}"><div class="ring">${mask("/img/ring-track.svg", "rgba(15,23,42,0.45)")}<span class="count">${esc(value)}</span></div>${esc(label)}</div>`;
+  return `<div class="gauge" title="${esc(tip ?? "")}"><div class="ring">${mask("/img/ring-track.svg", "var(--ring-track)")}<span class="count">${esc(value)}</span></div>${esc(label)}</div>`;
 }
 
 function renderUsage(u) {
@@ -499,7 +500,21 @@ function renderUsage(u) {
 
 // ---------- figures ----------
 
-const sprite = (pose, pal, s, iso = false) => `<img src="/img/${iso ? "iso/" : ""}${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
+const sprite = (pose, pal, s, iso = false) => `<img decoding="sync" src="/img/${iso ? "iso/" : ""}${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
+// Fetch all of someone's poses beforehand: a pose seen for the first time would leave them invisible
+// while its picture loads, in the middle of a walk.
+const POSES = ["stand", "standBack", "sofa", "back", "typeA", "typeB", "typeFront", "slumpFront", "slumpBack", "waveA", "waveB", "cheer"];
+const loadedSprites = new Map();
+function loadSprites(pal, iso) {
+  const key = `${pal}-${iso}`;
+  if (typeof Image !== "function" || loadedSprites.has(key)) return;
+  const walks = (iso ? ISO_WALK_FACES : WALK_FACES).flatMap((face) => [`walk${face}A`, `walk${face}B`]);
+  loadedSprites.set(key, [...POSES, ...walks].map((pose) => {
+    const img = new Image();
+    img.src = `/img/${iso ? "iso/" : ""}${pose}-${pal}.svg`;
+    return img;
+  }));
+}
 const internSprite = (pose, pal, s, iso = false) => `<img src="/img/${iso ? "iso/" : ""}intern-${pose}-${pal}.svg" style="width:${R(16 * s)}px;height:${R(POSE_H[pose] * s)}px" alt="">`;
 // Two frames, the second blinking in and out over the first.
 const flip = (a, b, w, h, period) => `<div class="flip" style="width:${w}px;height:${h}px;--p:${period}ms">${a}<div class="b">${b}</div></div>`;
@@ -507,7 +522,7 @@ const bob = (inner, w, h, period, d) => `<div style="position:relative;width:${w
 
 function figure(pose, pal, s, iso = false) {
   const w = R(16 * s), h = R(21 * s);
-  if (pose === "walk") return bob(flip(sprite("walkA", pal, s, iso), sprite("walkB", pal, s, iso), w, h, 360), w, h, 300, -1.5 * s);
+  if (pose.startsWith("walk")) return bob(flip(sprite(`${pose}A`, pal, s, iso), sprite(`${pose}B`, pal, s, iso), w, h, 240), w, h, 240, -1.5 * s);
   if (pose === "type") return flip(sprite("typeA", pal, s, iso), sprite("typeB", pal, s, iso), w, R(16 * s), 500);
   // Facing us behind a monitor: only the head shows, nodding along as it types.
   if (pose === "typeFront") return bob(sprite("typeFront", pal, s, iso), w, R(16 * s), 520, -0.7 * s);
@@ -518,19 +533,18 @@ function figure(pose, pal, s, iso = false) {
 }
 
 // Waiting / overtime / nap hints from how long the agent has been in its current status.
-function timeBadge(a) {
-  const f = timeFlags(a.status, statusSince[a.address]?.since, Date.now());
-  const t = waitText(f.age);
-  if (f.alarm) return `<span class="time-badge alarm" title="已等待 ${esc(t)}">HELP!! ${esc(t)}</span>`;
-  if (f.overtime) return `<span class="time-badge" title="已連續工作 ${esc(t)}">${f.overtime > 1 ? "加班中 ☕☕" : "加班中"} ${esc(t)}</span>`;
-  if (f.nap) return `<span class="time-badge nap" title="已閒置 ${esc(t)}">zZz ${esc(t)}</span>`;
-  return "";
+function timeMark(a) {
+  const b = timeBadge(a, Date.now());
+  return b ? `<span class="time-badge ${b.kind}" title="${esc(b.tip)}">${esc(b.text)}</span>` : "";
 }
 
-function sign(a) {
+// On the way there, "done" is only its mark: people share the aisles, and it must not cover someone
+// else's "waiting for you".
+function sign(a, onTheWay = false) {
   const st = STATUS[a.status];
   if (!st?.mark) return "";
-  return `<div class="extra sign st-${a.status}${a.status === "blocked" ? " pulse" : ""}" style="background:var(--${a.status})">${st.mark} ${st.label}</div>`;
+  if (onTheWay && a.status !== "blocked") return `<div class="extra sign st-${a.status}" style="background:var(--${a.status}-fill, var(--${a.status}))">${st.mark}</div>`;
+  return `<div class="extra sign st-${a.status}${a.status === "blocked" ? " pulse" : ""}" style="background:var(--${a.status}-fill, var(--${a.status}))">${st.mark} ${st.label}</div>`;
 }
 
 function rackLight(list, lo, s, iso = false) {
@@ -664,20 +678,20 @@ function spaceLegend(spaces, colors, counts, s, ui) {
 
 // ---------- characters ----------
 
-// Characters keep their element between polls, so a move to a new spot is animated.
-function actor(layer, seen, id, cls, left, top, w, h, inner, onClick) {
+// Characters keep their element between polls, so a move to a new spot is animated: over `ms`
+// for someone walking, else at once.
+function actor(layer, seen, id, cls, left, top, w, h, inner, onClick, ms = 0) {
   seen.add(id);
   let el = layer.querySelector(`[data-id="${CSS.escape(id)}"]`);
   if (!el) {
     el = document.createElement("div");
     el.dataset.id = id;
-    el.className = cls;
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
+    Object.assign(el.style, { left: "0px", top: "0px" });
     if (onClick) el.addEventListener("click", onClick);
     layer.appendChild(el);
   }
-  Object.assign(el.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` });
+  el.className = cls;
+  Object.assign(el.style, { transitionDuration: `${ms}ms`, translate: `${left}px ${top}px`, width: `${w}px`, height: `${h}px` });
   setHtml(el, inner);
   return el;
 }
@@ -830,6 +844,24 @@ function renderTabs(list, P) {
 
 // Newcomers walk in through the door: on the first render they stand in the doorway, a moment
 // later at their seat. Whoever is in when the window opens is simply there.
+function sendWalkers(people, { unit = 1, ...options }) {
+  const now = Date.now();
+  tracks = trackWalks(tracks, people, { ...options, unit, now, still: isSnapshot || !!calmMotion?.matches });
+  for (const { a } of people) {
+    const step = walkStep(tracks[a.address], now, unit);
+    if (step) walking[a.address] = step;
+  }
+}
+
+// Draw again when the next walker reaches a turn, a newcomer leaves the doorway or someone in the
+// courtyard moves on. Nothing runs while everyone stays put or the window is hidden.
+function wakeForWalkers() {
+  clearTimeout(wakeTimer);
+  const now = Date.now(), due = Math.min(walkDue(tracks, now), courtyardNext, ...Object.values(entering).map((since) => since + 300));
+  if (isSnapshot || isHidden() || !Number.isFinite(due)) return;
+  wakeTimer = setTimeout(render, Math.max(1, Math.ceil(due - now)));
+}
+
 function arrivals(list) {
   const now = Date.now();
   if (!seen) { seen = new Set(list.map((a) => a.address)); return; }
@@ -845,24 +877,15 @@ function renderScene(d, P) {
   const { A } = P;
   const m = meetingOn(d.meeting) ? d.meeting : null;
   const isoFitH = iso && !isWide() ? R((sceneWidth() || 380) * ISO_H / ISO_W) : stageH;
-  const rawFrame = buildSceneFrame({
-    all, floor: P.floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips,
+  const frame = buildSceneFrame({
+    all, floor: P.floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips, iso,
     talks: d.talks, errands, entering, stageW: sceneWidth(), stageH: isoFitH, pref: sceneLayout(),
   });
-  const frame = iso
-    ? buildIsoSceneFrame(rawFrame, { stageW: sceneWidth(), stageH: isoFitH, talks: d.talks, errands, entering, meeting: m })
-    : rawFrame;
   const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, gateOpen, farPlates } = frame;
   const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(style, d.daynight, d.demoHour);
   const charScale = iso ? s * ISO_CHAR_SCALE : s;
   const key = `${iso ? "iso" : (L.wide ? "w" : "t")}${R(s * 100)}f${P.floor}`;
-  const now = Date.now();
-  for (const p of inside) {
-    const prev = last[p.a.address], here = `${R(p.place[0])},${R(p.place[1])}`;
-    if (prev?.key !== key) delete walking[p.a.address];
-    if (prev && prev.key === key && prev.at !== here) walking[p.a.address] = now + WALK.duration;
-    last[p.a.address] = { key, at: here };
-  }
+  sendWalkers(inside, { view: key, net: frame.net, unit: frame.unit, iso });
   const names = resolvedNames(d), palettes = assignPalettes(d.agents);
   const interns = d.interns ?? {};
   const npods = iso ? Math.min(2, Math.max(2, rows * PODS_PER_ROW)) : rows * PODS_PER_ROW;
@@ -1006,27 +1029,35 @@ function renderScene(d, P) {
     }
     const q = iso ? isoQueueLabel(p.a.status, p.place, s, p.isQueueHead) : queueLabel(p.a.status, p.place, lo, s);
     if (iso && p.a.status === "working") return "";
-    return q && !q.show ? "" : sign(p.a);
+    return walking[p.a.address] ? sign(p.a, true) : q && !q.show ? "" : sign(p.a);
   };
   const layer = $("actors"), seenNow = new Set();
-  [...inside].sort((p, q) => p.place[1] - q.place[1]).forEach((p, z) => {
+  // Where each one is drawn now: on their way, or where they belong.
+  const spots = inside.map((p) => {
+    const step = walking[p.a.address], place = step?.place ?? p.place;
+    loadSprites(palettes[p.a.address], iso);
+    return { p, step, place, depth: place[1] + (POSE_H[place[2]] ?? 21) * frame.unit,
+      // In the flat rooms only whoever is picked at a near seat: their arrow goes over the name plate behind it.
+      front: iso ? !isoBehindPods(place) : p.a.focused && ["type", "slumpBack"].includes(place[2]) };
+  }).sort((x, y) => x.depth - y.depth);
+  spots.forEach(({ p, step, place, front }, z) => {
     const { a } = p;
-    const [x, y, finalPose] = p.place;
-    const pose = walking[a.address] ? "walk" : finalPose;
-    const w = R(16 * charScale), h = R((pose === "type" ? 16 : POSE_H[pose] ?? 21) * charScale);
+    const [x, y, pose] = place;
+    const w = R(16 * charScale), h = R((POSE_H[pose] ?? 21) * charScale);
     const name = names[a.address];
     const what = (task(a) || a.space_name) + (a.status === "working" ? ` · ${activeLabelOf(a)}` : "");
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div>${a.status === "tired" ? `<small>${esc(recoveryText(a, d.usage))}</small>` : ""}<small>${esc(hoverHintText(a))}</small></div>`;
     const ex = extra(p);
-    const q = p.meeting ? null : (iso ? isoQueueLabel(a.status, p.place, s, p.isQueueHead) : queueLabel(a.status, p.place, lo, s));
+    const q = p.meeting || step ? null : (iso ? isoQueueLabel(a.status, p.place, s, p.isQueueHead) : queueLabel(a.status, p.place, lo, s));
     const labelStyle = q ? `--label-top:${q.top}px;left:${R(q.x - (x*s-w/2))}px;right:auto;width:${q.width}px` : "";
-    const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex ? " high" : ""}">▼</div>` : "";
-    const isExtraQueue = iso && ["blocked", "done"].includes(a.status) && !p.meeting && next && a.address !== next.address;
+    const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick${ex && !iso ? " high" : ""}">▼</div>` : "";
+    const isExtraQueue = iso && !step && ["blocked", "done"].includes(a.status) && !p.meeting && next && a.address !== next.address;
     const el = actor(layer, seenNow, `ag-${a.address}-${key}`, isExtraQueue ? "char iso-queue-extra" : "char", R(x * s - w / 2), R(y * s), w, h,
       picked + figure(pose, palettes[a.address], charScale, iso) + `<div class="label${q ? " queue-label" : ""}" style="${labelStyle}">${hover}${ex}</div>`,
-      () => { focusAgent(a.address); });
+      () => { focusAgent(a.address); }, step?.ms);
     el.dataset.addr = a.address;
-    el.style.zIndex = String(10 + z);
+    // Among people on the move, nobody covers the one who is coming to ask you something.
+    el.style.zIndex = String((front ? 210 : 10) + z + (step && a.status === "blocked" ? spots.length : 0));
   });
   prune(layer, seenNow);
 
@@ -1050,14 +1081,14 @@ function renderScene(d, P) {
   const ilayer = $("interns"), iseen = new Set();
   const OFF = [[-19, 0], [19, 0], [-28, 6], [28, 6]];
   let more = "";
-  for (const p of inside) {
+  for (const { p, step, place } of spots) {
     const subs = interns[p.a.address] ?? [];
     subs.slice(0, 4).forEach((x, i) => {
       const k = 0.72, ks = charScale * k;
       const w = R(16 * ks), h = R(21 * ks);
-      const [dx, dy] = iso ? isoInternOffset(p.place, i) : OFF[i % OFF.length];
-      const [px, py, ppose] = p.place;
-      const top = py + (ppose === "type" ? 16 : POSE_H[ppose] ?? 21) * (iso ? ISO_CHAR_SCALE : 1) - 21 * k * (iso ? ISO_CHAR_SCALE : 1) + dy;
+      const [dx, dy] = iso ? isoInternOffset(place, i) : OFF[i % OFF.length];
+      const [px, py, ppose] = place;
+      const top = py + (POSE_H[ppose] ?? 21) * frame.unit - 21 * k * frame.unit + dy;
       const pal = paletteOf(x.id);
       const fig = x.status === "blocked"
         ? flip(internSprite("waveA", pal, ks, iso), internSprite("waveB", pal, ks, iso), w, h, 600)
@@ -1065,13 +1096,13 @@ function renderScene(d, P) {
           ? internSprite("cheer", pal, ks, iso)
           : x.status === "working" ? bob(internSprite("stand", pal, ks, iso), w, h, 700, -1.5 * s) : internSprite("stand", pal, ks, iso);
       const parent = p.a.address;
-      const el = actor(ilayer, iseen, `in-${x.id}-${key}`, "intern", R((px + dx) * s - w / 2), R(top * s), w, h, fig, () => x.kind === "hc" ? perform("peek", { terminal: x.id }) : focusAgent(parent));
+      const el = actor(ilayer, iseen, `in-${x.id}-${key}`, "intern", R((px + dx) * s - w / 2), R(top * s), w, h, fig, () => x.kind === "hc" ? perform("peek", { terminal: x.id }) : focusAgent(parent), step?.ms);
       el.dataset.addr = x.kind === "hc" ? x.id : parent;
       el.dataset.intern = x.kind === "hc" ? "true" : "";
       el.title = `${x.kind === "claude" ? "子代理" : "子 Agent"}（${x.type}）：${x.text}\n點一下前往主代理`;
     });
-    if (subs.length > 4) {
-      const [px, py] = p.place;
+    if (subs.length > 4 && !step) {
+      const [px, py] = place;
       more += `<div class="more" style="left:${R((px + 30) * s)}px;top:${R((py - 2) * s)}px;${chip(ui)}">+${subs.length - 4}</div>`;
     }
   }
@@ -1167,7 +1198,7 @@ function renderNameLayers(people, { scale, maxX, maxY, lo, names, ui, usage, pal
   const boxes = iso
     ? isoSceneFootLabels(people, { scale, maxX, maxY, names, walking })
     : sceneFootLabels(people, { scale, maxX, maxY, lo, names, walking });
-  setHtml(feet, people.filter(p=>offDesk(p.place[2])).map((p)=>{
+  setHtml(feet, people.filter(p=>offDesk(p.place[2])&&!walking[p.a.address]).map((p)=>{
     const { a } = p, box = boxes[a.address];
     if (!box) return '';
     const inDesk = iso && !p.meeting && ['blocked', 'done'].includes(a.status);
@@ -1215,7 +1246,7 @@ function renderRoster(list, P) {
       + `<span class="task${isDup ? " dup" : ""}" style="color:var(--${name ? "muted" : "foreground"})">${esc(isDup ? "—" : rawTask)}</span>`
       + (a.status === 'working' ? `<span class="activity">${esc(activeLabelOf(a))}</span>` : '')
       + (subs.length ? `<span class="subs" title="${esc(subs.map((x) => `${x.type}：${x.text}`).join("\n"))}">子代理 ${subs.length}</span>` : "")
-      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button><div class="st" style="color:var(--${a.status})"><div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}${timeBadge(a)}</div></div>`;
+      + `</div><button class="rename" data-rename="${esc(a.address)}" title="取名" aria-label="幫 Agent 取名"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button><div class="st" style="color:var(--${a.status}-txt, var(--${a.status}))">${timeMark(a)}<div class="dot" style="background:var(--${a.status})"></div>${STATUS[a.status]?.label ?? a.status}</div></div>`;
   };
   const colors = {};
   for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
@@ -1305,29 +1336,27 @@ function renderCourtyard(d, secondary = false) {
     el.style.zIndex = String(y + 28);
     el.title = `${FRUIT_NAMES[fruit]}樹 · 點一下澆水\n上次澆水：${Number.isFinite(at) && at > 0 ? new Date(at).toLocaleString("zh-TW") : "尚未澆水"}`;
   }
+  sendWalkers(d.agents.flatMap((a) => trips[a.address]?.place ? [{ a, place: trips[a.address].place }] : []), { view: key, net: COURT_NET, pace: STROLL });
   const ilayer = get("court-interns"), iseen = new Set();
   for (const a of d.agents) {
     const place = trips[a.address]?.place;
     if (!place) continue;
-    const [x, y, finalPose] = place, here = `${R(x)},${R(y)}`, prev = last[a.address];
-    if (prev?.key !== key) delete walking[a.address];
-    else if (prev.at !== here) walking[a.address] = Date.now() + WALK.duration;
-    last[a.address] = { key, at: here };
-    const pose = walking[a.address] ? "walk" : finalPose;
+    loadSprites(palettes[a.address], false);
+    const step = walking[a.address], [x, y, pose] = step?.place ?? place, h = POSE_H[pose] ?? 21;
     const name = resolvedNames(d)[a.address], what = task(a) || projectGroupOf(a).label;
     const hover = `<div class="hover" style="border-color:var(--${a.status})"><div>${esc(name ? `${name} · ${what}` : what)}</div><small>點一下在 Herdr 裡前往</small></div>`;
     const picked = a.focused ? `<div class="ring-pick" style="height:${Math.max(3, R(3 * s))}px"></div><div class="pick">▼</div>` : "";
-    const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(POSE_H[pose] ?? 21),
-      picked + figure(pose, palettes[a.address], s) + `<div class="label">${hover}</div>`, () => focusAgent(a.address));
+    const el = actor(layer, present, `ag-${a.address}-${key}`, "char", px(x - 8), px(y), px(16), px(h),
+      picked + figure(pose, palettes[a.address], s) + `<div class="label">${hover}</div>`, () => focusAgent(a.address), step?.ms);
     el.dataset.addr = a.address;
-    el.style.zIndex = String(y + (POSE_H[finalPose] ?? 21));
+    el.style.zIndex = String(R(y + h));
     const subs = d.interns?.[a.address] ?? [];
     subs.slice(0, 4).forEach((sub, i) => {
       const [dx, dy] = [[-19, 0], [19, 0], [-28, 6], [28, 6]][i], ks = s * 0.72;
-      const w = R(16 * ks), h = R(21 * ks), pal = paletteOf(sub.id);
-      const fig = sub.status === "blocked" ? flip(internSprite("waveA", pal, ks), internSprite("waveB", pal, ks), w, h, 600)
+      const w = R(16 * ks), ih = R(21 * ks), pal = paletteOf(sub.id);
+      const fig = sub.status === "blocked" ? flip(internSprite("waveA", pal, ks), internSprite("waveB", pal, ks), w, ih, 600)
         : sub.status === "done" ? internSprite("cheer", pal, ks) : internSprite("stand", pal, ks);
-      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + (POSE_H[finalPose] ?? 21) - 21 * 0.72 + dy), w, h, fig, () => sub.kind === "hc" ? perform("peek", { terminal: sub.id }) : focusAgent(a.address));
+      const el = actor(ilayer, iseen, `in-${sub.id}-${key}`, "intern", px(x + dx - 8 * 0.72), px(y + h - 21 * 0.72 + dy), w, ih, fig, () => sub.kind === "hc" ? perform("peek", { terminal: sub.id }) : focusAgent(a.address), step?.ms);
       el.dataset.addr = sub.kind === "hc" ? sub.id : a.address;
       el.dataset.intern = sub.kind === "hc" ? "true" : "";
       el.title = `子代理（${sub.type}）：${sub.text}\n點一下前往主代理`;
@@ -1532,6 +1561,8 @@ window.addEventListener('resize', () => { if (data) render(); });
 
 function render() {
   if (!data) return;
+  walking = {};
+  for (const [k, since] of Object.entries(entering)) if (Date.now() - since >= 300) delete entering[k];
   checkStatusChimes(data.agents);
   if (!data.demo) rosterMode = null;
   // The preview's "floor=2" shows that office once, when the line changes.
@@ -1565,6 +1596,7 @@ function render() {
   renderInspector();
   highlightAgent(linkedAddress);
   if ($("history-drawer").open) renderHistory();
+  wakeForWalkers();
 }
 
 function showError(text) {
@@ -1578,7 +1610,6 @@ async function poll() {
     const r = await fetch("/api/state", { cache: "no-store" });
     if (!r.ok) throw new Error(`讀不到辦公室狀態（${(await r.text()).slice(0, 120)}）`);
     data = await r.json();
-    statusSince = trackStatusSince(statusSince, data.agents ?? [], Date.now());
     showError(null);
     render();
   } catch (e) {
@@ -2023,6 +2054,7 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
       if (ambientRaf) { cancelAnimationFrame(ambientRaf); ambientRaf = 0; }
     } else if (!isSnapshot) {
       if (pollTimer !== null) void poll();
+      else render();
       if (ambientState.iso) {
         ambientLastPaint = 0;
         paintAmbientOffice(performance?.now?.() ?? 0);
@@ -2033,23 +2065,13 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 }
 
 if (!isSnapshot) {
-  // Sit them down once they arrive; send newcomers on from the doorway (paused automatically when window is hidden).
-  setInterval(() => {
-    if (isHidden()) return;
-    const now = Date.now();
-    let done = false;
-    if (now >= courtyardNext) done = true;
-    for (const [k, until] of Object.entries(walking)) if (until <= now) { delete walking[k]; done = true; }
-    for (const [k, since] of Object.entries(entering)) if (now - since >= 300) { delete entering[k]; done = true; }
-    if (done) render();
-  }, 300);
   setInterval(() => { if (!isHidden()) errandTick(); }, 2000);
   // The wall clock, and the sky when the hour turns.
   let flagSig = "";
   setInterval(() => {
     if (isHidden()) return;
-    const c = clockText(), now = Date.now();
-    const sig = Object.entries(statusSince).map(([k, v]) => { const f = timeFlags(v.status, v.since, now); return `${k}:${f.alarm ? 1 : 0}${f.overtime}${f.nap ? 1 : 0}${Math.floor(f.age / 60e3)}`; }).join("|");
+    const c = clockText();
+    const sig = badgeSignature(data?.agents ?? [], Date.now());
     if (c !== clock || sig !== flagSig) { clock = c; flagSig = sig; render(); }
   }, 10000);
 }
@@ -2105,7 +2127,7 @@ function connectEvents() {
   try {
     events = new EventSource("/api/events");
     events.onmessage = (event) => {
-      try { data = JSON.parse(event.data); statusSince = trackStatusSince(statusSince, data.agents ?? [], Date.now()); showError(null); render(); }
+      try { data = JSON.parse(event.data); showError(null); render(); }
       catch { startPolling(); }
     };
     events.onerror = startPolling;

@@ -1,7 +1,7 @@
 import { h_flex } from "gpui-base";
 import { spaces, panes, knownAgents, run, exec, hc, home, appHome, shared, setShared, readTextFile, notify, window as herdrWindow } from "herdr";
 import * as fs from "fs/promises";
-import { STYLES, phaseAt, task, toolOf } from "./logic.js";
+import { STYLES, joinTalk, phaseAt, task, toolOf } from "./logic.js";
 import { createBinResolver } from "./bins.js";
 
 let resolver;
@@ -85,17 +85,15 @@ export async function startAgent({ space, seat, cap, prog, task, demo }) {
   }
 }
 
-// Logs a message to talk.jsonl like the herdr-team skill does (the latest 100 lines).
+// The log of who said what to whom: written by talk-log.mjs alone. The message itself has been sent by
+// then and matters more, so a log that fails is no reason to stop.
 export async function logTalk(entry) {
-  const dir = `${appHome()}/data/office`, path = `${dir}/talk.jsonl`;
-  await fs.mkdir(dir, { recursive: true });
-  await fs.appendFile(path, JSON.stringify(entry) + "\n");
-  const lines = ((await readTextFile(path)) ?? "").split("\n").filter(Boolean);
-  if (lines.length > 100) {
-    const tmp = `${path}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, lines.slice(-100).join("\n") + "\n");
-    await fs.rename(tmp, path);
-  }
+  try { await runNode([`${appHome()}/mods/office/talk-log.mjs`, `${appHome()}/data/office`, JSON.stringify(entry)]); } catch { /* only the log */ }
+}
+export async function readTalk() {
+  const read = async (name) => { try { return (await readTextFile(`${appHome()}/data/office/${name}`)) ?? ""; } catch { return ""; } };
+  const now = await read("talk.jsonl");
+  return joinTalk(await read("talk.old.jsonl"), now);
 }
 
 // A dialog's button: plain, or filled (`primary`, in `color` when given, e.g. red to stop work).

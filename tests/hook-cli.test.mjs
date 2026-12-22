@@ -182,7 +182,7 @@ describe("scripts/office-hook.mjs", () => {
       assert.equal(capped[0].sessionId, "s-10");
       assert.equal(capped[49].sessionId, "s-59");
     } finally {
-      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

@@ -45,6 +45,10 @@ export function previewFixture(base, now = Date.now()) {
     [join(home, '.claude', 'projects', 'demo', 'session.jsonl'), json({ type: 'assistant', timestamp: new Date(now).toISOString(), message: { id: 'demo-reply', usage: { output_tokens: 1200, input_tokens: 4000 } } })],
     [join(home, '.codex', 'sessions', day, 'demo.jsonl'), json({ timestamp: new Date(now).toISOString(), payload: { rate_limits: { plan_type: 'plus', primary: { used_percent: 42, window_minutes: 300, resets_at: now / 1000 + 7200 }, secondary: { used_percent: 24, window_minutes: 10080, resets_at: now / 1000 + 345600 } } } })],
     [join(home, '.gemini', 'antigravity-cli', 'history.jsonl'), json({ display: 'Review the demo', timestamp: now, conversationId: 'demo-conversation' })],
+    [join(data, 'agy-usage.json'), json({ command: { data: { groups: [
+      { name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 0.81, reset_time: new Date(now + 7200000).toISOString() }, { window: 'weekly', remaining_fraction: 0.57, reset_time: new Date(now + 259200000).toISOString() }] },
+      { name: 'Claude and GPT models', buckets: [{ window: '5h', remaining_fraction: 0.93, reset_time: new Date(now + 7200000).toISOString() }, { window: 'weekly', remaining_fraction: 0.68, reset_time: new Date(now + 345600000).toISOString() }] },
+    ] } } })],
     [join(data, 'talk.jsonl'), json({ at: now, from: 'demo0', to: 'demo1', text: '登入流程已完成，請幫忙驗證' }) + json({ at: now + 1, from: 'you', to: 'demo3', text: '請檢查測試結果' })],
     [join(app, 'icons', 'claude.svg'), icon('C', '#d97757')],
     [join(app, 'icons', 'codex.svg'), icon('O', '#529b86')],
@@ -67,7 +71,7 @@ async function freePort() {
   return port;
 }
 
-async function captureWithCdp(browserPath, { url, screenshot, profile, width = 1280, height = 820 }) {
+async function captureWithCdp(browserPath, { url, screenshot, profile, width = 1280, height = 820, scheme = 'dark' }) {
   if (typeof WebSocket !== 'function') throw new Error('WebSocket unavailable');
   const cdpPort = await freePort();
   const args = [
@@ -113,6 +117,8 @@ async function captureWithCdp(browserPath, { url, screenshot, profile, width = 1
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // Always the same scheme, whatever this computer is set to.
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
     await send('Page.navigate', { url });
     // Wait until scene SVGs and characters have fully loaded and decoded (real wall-clock, no rushed virtual time).
     const expr = `(async () => {
@@ -140,6 +146,17 @@ async function captureWithCdp(browserPath, { url, screenshot, profile, width = 1
   }
 }
 
+// Everything a demo server may read or start points into the fixture. The usage check starts neither codex nor agy: that would show the person's real quota in the picture or, with no sign-in in the made-up home, open a
+// Google sign-in page in their own browser.
+export function previewEnv(fixture, port, base = process.env) {
+  const temp = join(fixture.home, '..', 'tmp');
+  return { ...base, HOME: fixture.home, USERPROFILE: fixture.home, HERDR_APP_HOME: fixture.app,
+    LOCALAPPDATA: join(fixture.home, 'AppData', 'Local'), APPDATA: join(fixture.home, 'AppData', 'Roaming'),
+    XDG_CONFIG_HOME: join(fixture.home, '.config'), XDG_CACHE_HOME: join(fixture.home, '.cache'),
+    TMPDIR: temp, TEMP: temp, TMP: temp, OFFICE_WEB_PORT: String(port), OFFICE_SKIP_CODEX_CLI: '1', CODEX_USAGE_FILE: '',
+    CODEX_HOME: join(fixture.home, '.codex'), OFFICE_SKIP_AGY_CLI: '', AGY_USAGE_FILE: join(fixture.data, 'agy-usage.json') };
+}
+
 export async function generatePreview({ output = join(ROOT, 'preview.png'), browser, log = console.log } = {}) {
   const browsers = [];
   if (browser) browsers.push(browser);
@@ -151,11 +168,7 @@ export async function generatePreview({ output = join(ROOT, 'preview.png'), brow
   let server, serverError, stderr = '';
   try {
     const fixture = await preparePreview(base), port = await freePort(), url = `http://127.0.0.1:${port}/`;
-    const env = { ...process.env, HOME: fixture.home, USERPROFILE: fixture.home, HERDR_APP_HOME: fixture.app,
-      LOCALAPPDATA: join(fixture.home, 'AppData', 'Local'), APPDATA: join(fixture.home, 'AppData', 'Roaming'),
-      XDG_CONFIG_HOME: join(fixture.home, '.config'), XDG_CACHE_HOME: join(fixture.home, '.cache'),
-      TMPDIR: join(base, 'tmp'), TEMP: join(base, 'tmp'), TMP: join(base, 'tmp'), OFFICE_WEB_PORT: String(port) };
-    server = spawn(process.execPath, [join(ROOT, 'mods/office/web/server.mjs')], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    server = spawn(process.execPath, [join(ROOT, 'mods/office/web/server.mjs')], { env: previewEnv(fixture, port), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     server.on('error', (err) => { serverError = err; });
     server.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
     let ready = false;

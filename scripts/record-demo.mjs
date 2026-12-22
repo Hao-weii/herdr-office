@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { preparePreview } from "./preview.mjs";
+import { preparePreview, previewEnv } from "./preview.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 const OUT_BASE = join(ROOT, "demo");
@@ -92,7 +92,7 @@ async function main() {
   const port = 7488;
   const debugPort = 9333;
   const server = spawn(process.execPath, [join(ROOT, "mods", "office", "web", "server.mjs")], {
-    env: { ...process.env, HOME: fixture.home, USERPROFILE: fixture.home, HERDR_APP_HOME: fixture.app, OFFICE_WEB_PORT: String(port) },
+    env: previewEnv(fixture, port),
     stdio: "ignore",
     windowsHide: true,
   });

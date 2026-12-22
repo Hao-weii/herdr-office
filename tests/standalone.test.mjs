@@ -10,7 +10,9 @@ import {
   parseAgyTranscript,
   discoverStandaloneAgents,
   readStandalonePeek,
+  transcriptStatus,
 } from "../mods/office/providers/standalone.mjs";
+import { createFileCache } from "../mods/office/file-cache.mjs";
 
 const jsonl = (rows) => rows.map((r) => JSON.stringify(r)).join("\n");
 
@@ -302,4 +304,125 @@ test("readStandalonePeek returns clean readable lines capped at 28", async () =>
   } finally {
     cleanup();
   }
+});
+
+const iso = (at) => new Date(at).toISOString();
+const asked = (cwd, at, content = "修登入") => ({ type: "user", cwd, timestamp: iso(at), message: { role: "user", content } });
+const toolUse = (at, id = "t1") => ({ type: "assistant", timestamp: iso(at), message: { role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id, name: "Bash", input: { command: "npm test" } }] } });
+const toolResult = (at, id = "t1") => ({ type: "user", timestamp: iso(at), message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
+const answered = (at) => ({ type: "assistant", timestamp: iso(at), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "修好了" }] } });
+
+test("an agent that is thinking stays working; an interrupted or untouched one does not", () => {
+  const now = Date.parse("2026-12-02T10:00:00Z"), quiet = now - 70 * 1000;
+  const status = (rows, mtimeMs = quiet) => parseClaudeTranscript(jsonl(rows), { now, mtimeMs }).status;
+  const turn = [asked("/r", quiet - 9000), toolUse(quiet - 5000), toolResult(quiet)];
+  assert.equal(status(turn), "working", "70 quiet seconds after a tool result is thinking, not idling");
+  assert.equal(status(turn, now - 4 * 60000), "idle", "an open turn that stays quiet runs out");
+  const stop = { type: "user", timestamp: iso(quiet), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] } };
+  assert.equal(status([...turn.slice(0, 2), stop], now - 2000), "idle");
+  // Slash commands are logged as user messages, but ask nothing and name nothing.
+  const command = parseClaudeTranscript(jsonl([{ ...asked("/r", quiet), isMeta: true }, asked("/r", quiet, "<command-name>/clear</command-name>"), asked("/r", quiet, "<local-command-stdout></local-command-stdout>")]), { now, mtimeMs: quiet });
+  assert.equal(command.status, "idle");
+  assert.equal(command.title, null);
+
+  const codex = (rows) => parseCodexTranscript(jsonl(rows), { now, mtimeMs: quiet }).status;
+  const item = (payload) => ({ type: "event_msg", timestamp: iso(quiet), payload });
+  assert.equal(codex([item({ type: "task_started" })]), "working");
+  assert.equal(codex([item({ type: "task_started" }), item({ type: "turn_aborted" })]), "idle");
+  assert.equal(codex([{ type: "response_item", timestamp: iso(quiet), payload: { type: "message", role: "user", content: [{ text: "<environment_context> cwd" }] } }]), "idle");
+});
+
+test("the time in a status comes from the transcript: when the question was asked, or answered", () => {
+  const now = Date.parse("2026-12-02T10:00:00Z"), at = now - 8 * 60000;
+  const parsed = parseClaudeTranscript(jsonl([asked("/r", at), toolUse(at + 1000), toolResult(at + 2000), asked("/r", at + 3000, "順便改文件")]), { now, mtimeMs: now });
+  assert.deepEqual([parsed.status, parsed.since], ["working", at], "a follow-up does not restart the clock");
+  const done = parseClaudeTranscript(jsonl([asked("/r", at), answered(at + 5000)]), { now, mtimeMs: at + 5000 });
+  assert.deepEqual([done.status, done.since], ["done", at + 5000]);
+  assert.deepEqual(transcriptStatus(done, { now: now + 60 * 60000, mtimeMs: at + 5000 }), { status: "idle", since: at + 5000 });
+});
+
+test("discovery parses a transcript once until it changes, yet ages its status by the clock", async () => {
+  const { root, put, cleanup } = makeTmp("office-cache-");
+  const now = Date.now(), cache = createFileCache();
+  const at = (ms) => discoverStandaloneAgents({ home: root, now: ms, cache });
+  const log = ".claude/projects/p/s1.jsonl";
+  try {
+    const original = jsonl([asked("/r", now - 5000, "AAAA"), answered(now - 4000)]);
+    put(log, original, now - 4000);
+    assert.equal((await at(now)).agents[0].title, "AAAA");
+    // Same size and mtime: the kept reading is used, so this edit goes unseen.
+    put(log, original.replace("AAAA", "BBBB"), now - 4000);
+    let [agent] = (await at(now + 1000)).agents;
+    assert.deepEqual([agent.title, agent.status], ["AAAA", "done"]);
+    [agent] = (await at(now + 11 * 60000)).agents;
+    assert.deepEqual([agent.title, agent.status], ["AAAA", "idle"], "a kept reading still grows old");
+    put(log, original.replace("AAAA", "CCCC") + "\n" + JSON.stringify(asked("/r", now, "再來")), now);
+    [agent] = (await at(now + 2000)).agents;
+    assert.deepEqual([agent.title, agent.status], ["CCCC", "working"]);
+
+    // A new conversation shows at the next folder scan, or at once when a hook reports it.
+    put(".claude/projects/p/s2.jsonl", jsonl([asked("/r", now)]), now);
+    assert.equal((await at(now + 3000)).agents.length, 1);
+    cache.forgetScans();
+    assert.equal((await at(now + 3000)).agents.length, 2);
+    put(".claude/projects/p/s3.jsonl", jsonl([asked("/r", now)]), now);
+    assert.equal((await at(now + 9000)).agents.length, 3);
+  } finally { cleanup(); }
+});
+
+test("file cache drops what is no longer used and never remembers a failed read", async () => {
+  const cache = createFileCache({ keepMs: 1000 }), st = { mtimeMs: 1, size: 1 };
+  await assert.rejects(cache.read("k", "a", st, 0, async () => { throw new Error("locked"); }));
+  assert.equal(await cache.read("k", "a", st, 0, async () => "read"), "read");
+  assert.equal(await cache.read("other", "a", st, 0, async () => "parsed differently"), "parsed differently");
+  cache.prune(900);
+  assert.equal(cache.size, 2);
+  cache.prune(1001);
+  assert.equal(cache.size, 0);
+});
+
+test("hook events run out, give way to a newer transcript, and stay with their own session", async () => {
+  const { root, put, cleanup } = makeTmp("office-hooks-");
+  const now = Date.now(), minute = 60000;
+  let n = 0;
+  // One Claude session in its own home folder, with one event reported for it.
+  const seen = async (rows, mtime, event, key = "s1") => {
+    const home = join(root, `h${++n}`);
+    put(`h${n}/.claude/projects/p/s1.jsonl`, jsonl(rows), mtime);
+    const { agents: [a] } = await discoverStandaloneAgents({ home, now, hookEvents: new Map([[key, event]]) });
+    return a;
+  };
+  const status = async (...args) => (await seen(...args)).status;
+  try {
+    const old = now - 20 * minute, waiting = [asked("/r", old), toolUse(old + 1000)];
+    // A tool that reported its start and nothing more: believed for ten minutes, not for thirty.
+    assert.equal(await status(waiting, old, { event: "PreToolUse", at: now - 9 * minute }), "working");
+    assert.equal(await status(waiting, old, { event: "PreToolUse", at: now - 11 * minute }), "idle");
+    assert.equal(await status(waiting, old, { event: "PostToolUse", at: now - 4 * minute }), "idle");
+    // A permission prompt waits for the person, and says which tool asked and since when.
+    const asks = await seen(waiting, old, { event: "PermissionRequest", tool: "claude", toolName: "Bash", at: old + 1500 });
+    assert.deepEqual([asks.status, asks.status_msg, asks.activeTool, asks.since], ["blocked", "等待核准 Bash", "Bash", old + 1500]);
+    // Answered (the tool's result is in the transcript), with no hook to say so.
+    assert.equal(await status([...waiting, toolResult(now - 1000)], now - 1000, { event: "PermissionRequest", at: old + 1500 }), "working");
+    // "Claude is waiting for your input" a minute after the answer is still an answer.
+    const finished = [asked("/r", now - 3 * minute), answered(now - 2 * minute)];
+    assert.equal(await status(finished, now - 2 * minute, { event: "Notification", message: "Claude is waiting for your input", at: now - minute }), "done");
+    // A subagent that finished leaves its parent working; a missed Stop is read from the transcript.
+    const busy = [asked("/r", now - minute), toolUse(now - 50000), toolResult(now - 40000)];
+    assert.equal(await status(busy, now - 40000, { event: "SubagentStop", at: now - 30000 }), "working");
+    assert.equal(await status(finished, now - 2 * minute, { event: "PreToolUse", at: now - 150000 }), "done");
+    assert.equal(await status([...finished, asked("/r", now - 5000)], now - 5000, { event: "Stop", at: now - 2 * minute }), "working");
+    // By folder: only an event of the same app.
+    const quiet = [asked("/r", old)];
+    assert.equal(await status(quiet, old, { event: "PreToolUse", tool: "claude", cwd: "/r", at: now }, "/r"), "working");
+    assert.equal(await status(quiet, old, { event: "PreToolUse", tool: "codex", cwd: "/r", at: now }, "/r"), "idle");
+
+    // Two sessions in one folder: the event belongs to the one it names, or to nobody.
+    const home = join(root, "two"), event = { event: "PermissionRequest", tool: "claude", cwd: "/r", at: now };
+    put("two/.claude/projects/p/s1.jsonl", jsonl(quiet), old);
+    put("two/.claude/projects/p/s2.jsonl", jsonl(quiet), old);
+    const both = async (hookEvents) => (await discoverStandaloneAgents({ home, now, hookEvents })).agents.map((a) => a.status).sort();
+    assert.deepEqual(await both({ s1: { ...event, sessionId: "s1" }, "/r": { ...event, sessionId: "s1" } }), ["blocked", "idle"]);
+    assert.deepEqual(await both({ "/r": event }), ["idle", "idle"]);
+  } finally { cleanup(); }
 });

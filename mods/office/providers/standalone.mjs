@@ -9,12 +9,15 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { createFileCache } from "../file-cache.mjs";
 import { agyPending, codexChild, jsonRows } from "../subagents.mjs";
 
 const TAIL_BYTES = 256 * 1024;
 const HEAD_BYTES = 16 * 1024;
 const MAX_PEEK_LINES = 28;
 const WORKING_TOOL_MS = 3 * 60000;
+// An open turn writes nothing while the model thinks, so a quiet file is not an idle agent yet.
+const WORKING_TURN_MS = 3 * 60000;
 const WORKING_MTIME_MS = 25 * 1000;
 const DONE_WINDOW_MS = 10 * 60000;
 const DEFAULT_ACTIVE_MS = 30 * 60000;
@@ -142,17 +145,43 @@ export async function resolveGitWorktree(cwd) {
   return { repoName: fallbackName, worktreeName: null, gitRoot: null, origin };
 }
 
-function classifyStatus({ hasPendingTool, lastTurnDone, updatedAt, mtimeMs, now }) {
+// `turn` is where the conversation stands: "open" (asked, not answered yet), "done" (answered),
+// "aborted" (the person interrupted it), or null when the transcript doesn't say.
+function classifyStatus({ hasPendingTool, turn, updatedAt, mtimeMs, now }) {
   const ref = Number.isFinite(mtimeMs) ? mtimeMs : (Number.isFinite(updatedAt) ? updatedAt : null);
-  const age = ref != null ? Math.max(0, now - ref) : 0;
-
+  if (ref == null) return hasPendingTool ? "working" : turn === "done" ? "done" : "idle";
+  const age = Math.max(0, now - ref);
   if (hasPendingTool && age < WORKING_TOOL_MS) return "working";
-  if (lastTurnDone && age < DONE_WINDOW_MS) return "done";
-  if (Number.isFinite(mtimeMs) && age < WORKING_MTIME_MS) return "working";
-  if (!Number.isFinite(mtimeMs) && !lastTurnDone && age < WORKING_MTIME_MS && ref != null) return "working";
-  if (age < DEFAULT_ACTIVE_MS) return "idle";
-  return "idle";
+  if (turn === "done") return age < DONE_WINDOW_MS ? "done" : "idle";
+  if (turn === "aborted") return "idle";
+  return age < (turn === "open" ? WORKING_TURN_MS : WORKING_MTIME_MS) ? "working" : "idle";
 }
+
+// What a transcript says, apart from the clock: the same reading gives a different status later,
+// so discovery keeps the parsed transcript and asks again with the current time.
+export function transcriptStatus(parsed, { now = Date.now(), mtimeMs = null } = {}) {
+  const status = classifyStatus({ ...parsed, mtimeMs, now });
+  const since = status === "working" ? parsed.turnAt ?? parsed.updatedAt : parsed.updatedAt;
+  return { status, since: since ?? mtimeMs };
+}
+
+// Follows a conversation's turns: how the latest one stands and when it began.
+function turnTracker() {
+  const t = {
+    state: null,
+    at: null,
+    open(ts) { if (t.state !== "open") t.at = ts; t.state = "open"; },
+    end(state = "done") { t.state = state; },
+  };
+  return t;
+}
+
+// The person pressed Esc; Claude Code notes it as a user message.
+const INTERRUPTED_RE = /^\[Request interrupted by user/;
+// Slash commands and their output are logged as user messages, but nobody has to answer them.
+const LOCAL_COMMAND_RE = /^<(?:command-|local-command-)/;
+// Codex sends its setup (folder, AGENTS.md) as a user message before the first question.
+const CODEX_CONTEXT_RE = /^(?:<[a-z_]+>|# AGENTS\.md instructions)/;
 
 function parseRowsBounded(text) {
   const str = String(text ?? "");
@@ -174,7 +203,7 @@ export function parseClaudeTranscript(text, { now = Date.now(), mtimeMs = null }
   let tool = null;
   let lastText = "";
   let updatedAt = null;
-  let lastTurnDone = false;
+  const turn = turnTracker();
 
   const pendingTools = new Map();
   const subagents = new Map();
@@ -193,15 +222,24 @@ export function parseClaudeTranscript(text, { now = Date.now(), mtimeMs = null }
     const msg = row.message ?? row;
     const role = row.type === "user" || row.type === "assistant" ? row.type : msg?.role;
     const content = msg?.content;
+    const said = (value) => {
+      const line = cleanLine(value);
+      if (!line) return;
+      lines.push(`[你] ${line}`);
+      if (INTERRUPTED_RE.test(line)) {
+        pendingTools.clear();
+        subagents.clear();
+        turn.end("aborted");
+        return;
+      }
+      if (row.isMeta || LOCAL_COMMAND_RE.test(line)) return;
+      if (!title) title = cleanLine(value, 60);
+      turn.open(ts);
+    };
 
     if (role === "user") {
       if (typeof content === "string") {
-        const line = cleanLine(content);
-        if (line) {
-          lines.push(`[你] ${line}`);
-          if (!title) title = cleanLine(content, 60);
-          lastTurnDone = false;
-        }
+        said(content);
       } else if (Array.isArray(content)) {
         for (const block of content) {
           if (!block || typeof block !== "object") continue;
@@ -211,14 +249,9 @@ export function parseClaudeTranscript(text, { now = Date.now(), mtimeMs = null }
               pendingTools.delete(id);
               subagents.delete(id);
             }
-            lastTurnDone = false;
+            turn.open(ts);
           } else if (block.type === "text" && block.text) {
-            const line = cleanLine(block.text);
-            if (line) {
-              lines.push(`[你] ${line}`);
-              if (!title) title = cleanLine(block.text, 60);
-              lastTurnDone = false;
-            }
+            said(block.text);
           }
         }
       }
@@ -251,7 +284,6 @@ export function parseClaudeTranscript(text, { now = Date.now(), mtimeMs = null }
                 status: "working",
               });
             }
-            lastTurnDone = false;
           } else if (block.type === "text" && block.text) {
             const line = cleanLine(block.text);
             if (line) {
@@ -266,7 +298,9 @@ export function parseClaudeTranscript(text, { now = Date.now(), mtimeMs = null }
       const stopReason = msg?.stop_reason ?? row.stop_reason;
       if (!hasToolUse && (stopReason === "end_turn" || stopReason === "stop_sequence" || stopReason === "stop")) {
         pendingTools.clear();
-        lastTurnDone = true;
+        turn.end();
+      } else if (hasToolUse || assistantText) {
+        turn.open(ts);
       }
       continue;
     }
@@ -277,28 +311,23 @@ export function parseClaudeTranscript(text, { now = Date.now(), mtimeMs = null }
         pendingTools.delete(id);
         subagents.delete(id);
       }
-      lastTurnDone = false;
+      turn.open(ts);
     }
   }
 
-  const status = classifyStatus({
-    hasPendingTool: pendingTools.size > 0,
-    lastTurnDone,
-    updatedAt,
-    mtimeMs,
-    now,
-  });
-
-  return {
+  const parsed = {
     cwd,
     title,
-    status,
     tool,
     lastText,
     updatedAt,
+    hasPendingTool: pendingTools.size > 0,
+    turn: turn.state,
+    turnAt: turn.at,
     subagents: [...subagents.values()],
     lines: lines.slice(-MAX_PEEK_LINES),
   };
+  return { ...parsed, ...transcriptStatus(parsed, { now, mtimeMs }) };
 }
 
 /**
@@ -311,7 +340,7 @@ export function parseCodexTranscript(text, { now = Date.now(), mtimeMs = null } 
   let tool = null;
   let lastText = "";
   let updatedAt = null;
-  let lastTurnDone = false;
+  const turn = turnTracker();
 
   const pendingTools = new Map();
   const lines = [];
@@ -334,7 +363,7 @@ export function parseCodexTranscript(text, { now = Date.now(), mtimeMs = null } 
       if (line) {
         lines.push(`[你] ${line}`);
         if (!title) title = cleanLine(item.message, 60);
-        lastTurnDone = false;
+        turn.open(ts);
       }
       continue;
     }
@@ -350,7 +379,7 @@ export function parseCodexTranscript(text, { now = Date.now(), mtimeMs = null } 
 
     if (item.type === "task_complete" || item.type === "turn_complete" || item.type === "stop" || item.type === "end_turn") {
       pendingTools.clear();
-      lastTurnDone = true;
+      turn.end();
       if (item.last_agent_message) {
         const line = cleanLine(item.last_agent_message);
         if (line && line !== lastText) {
@@ -361,8 +390,14 @@ export function parseCodexTranscript(text, { now = Date.now(), mtimeMs = null } 
       continue;
     }
 
+    if (item.type === "turn_aborted") {
+      pendingTools.clear();
+      turn.end("aborted");
+      continue;
+    }
+
     if (item.type === "task_started" || item.type === "turn_started") {
-      lastTurnDone = false;
+      turn.open(ts);
       continue;
     }
 
@@ -373,14 +408,14 @@ export function parseCodexTranscript(text, { now = Date.now(), mtimeMs = null } 
       pendingTools.set(id, name);
       const target = toolTarget(item.arguments ?? item.input);
       lines.push(`[工具] ${name}${target ? ` ${target}` : ""}`);
-      lastTurnDone = false;
+      turn.open(ts);
       continue;
     }
 
     if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
       const id = item.call_id ?? item.id;
       if (id) pendingTools.delete(id);
-      lastTurnDone = false;
+      turn.open(ts);
       continue;
     }
 
@@ -392,36 +427,32 @@ export function parseCodexTranscript(text, { now = Date.now(), mtimeMs = null } 
       if (!line) continue;
       if (role === "user") {
         lines.push(`[你] ${line}`);
+        if (CODEX_CONTEXT_RE.test(line)) continue;
         if (!title) title = cleanLine(combined, 60);
-        lastTurnDone = false;
+        turn.open(ts);
       } else if (role === "assistant") {
         lastText = line;
         lines.push(`[助理] ${line}`);
         if (item.status === "completed" && pendingTools.size === 0) {
-          lastTurnDone = true;
+          turn.end();
         }
       }
     }
   }
 
-  const status = classifyStatus({
-    hasPendingTool: pendingTools.size > 0,
-    lastTurnDone,
-    updatedAt,
-    mtimeMs,
-    now,
-  });
-
-  return {
+  const parsed = {
     cwd,
     title,
-    status,
     tool,
     lastText,
     updatedAt,
+    hasPendingTool: pendingTools.size > 0,
+    turn: turn.state,
+    turnAt: turn.at,
     subagents: [],
     lines: lines.slice(-MAX_PEEK_LINES),
   };
+  return { ...parsed, ...transcriptStatus(parsed, { now, mtimeMs }) };
 }
 
 function extractAgyCwd(rows) {
@@ -452,7 +483,7 @@ export function parseAgyTranscript(text, { now = Date.now(), mtimeMs = null } = 
   let tool = null;
   let lastText = "";
   let updatedAt = null;
-  let lastTurnDone = false;
+  const turn = turnTracker();
 
   const pendingTools = new Map();
   const unlinkedTools = [];
@@ -471,7 +502,7 @@ export function parseAgyTranscript(text, { now = Date.now(), mtimeMs = null } = 
       if (line) {
         lines.push(`[你] ${line}`);
         if (!title) title = cleanLine(raw, 60);
-        lastTurnDone = false;
+        turn.open(ts);
       }
       continue;
     }
@@ -487,7 +518,7 @@ export function parseAgyTranscript(text, { now = Date.now(), mtimeMs = null } = 
         if (!call.id) unlinkedTools.push(id);
         const target = toolTarget(call.args ?? call.arguments);
         lines.push(`[工具] ${call.name}${target ? ` ${target}` : ""}`);
-        lastTurnDone = false;
+        turn.open(ts);
       }
     }
 
@@ -502,12 +533,12 @@ export function parseAgyTranscript(text, { now = Date.now(), mtimeMs = null } = 
           pendingTools.set(id, call.name);
           const target = toolTarget(call.args ?? call.arguments);
           lines.push(`[工具] ${call.name}${target ? ` ${target}` : ""}`);
-          lastTurnDone = false;
+          turn.open(ts);
         } else if (part.functionResponse) {
           const id = part.functionResponse.id ?? part.id;
           if (id) pendingTools.delete(id);
           else if (unlinkedTools.length) pendingTools.delete(unlinkedTools.shift());
-          lastTurnDone = false;
+          turn.open(ts);
         } else if (part.text && (role === "model" || role === "assistant" || !role)) {
           const line = cleanLine(part.text);
           if (line) {
@@ -522,7 +553,7 @@ export function parseAgyTranscript(text, { now = Date.now(), mtimeMs = null } = 
       const id = row.tool_use_id ?? row.call_id ?? row.id;
       if (id && pendingTools.has(id)) pendingTools.delete(id);
       else if (unlinkedTools.length) pendingTools.delete(unlinkedTools.shift());
-      lastTurnDone = false;
+      turn.open(ts);
       continue;
     }
 
@@ -542,28 +573,23 @@ export function parseAgyTranscript(text, { now = Date.now(), mtimeMs = null } = 
     )) {
       pendingTools.clear();
       unlinkedTools.length = 0;
-      lastTurnDone = true;
+      turn.end();
     }
   }
 
-  const status = classifyStatus({
-    hasPendingTool: pendingTools.size > 0,
-    lastTurnDone,
-    updatedAt,
-    mtimeMs,
-    now,
-  });
-
-  return {
+  const parsed = {
     cwd,
     title,
-    status,
     tool,
     lastText,
     updatedAt,
+    hasPendingTool: pendingTools.size > 0,
+    turn: turn.state,
+    turnAt: turn.at,
     subagents: agyPending(rows),
     lines: lines.slice(-MAX_PEEK_LINES),
   };
+  return { ...parsed, ...transcriptStatus(parsed, { now, mtimeMs }) };
 }
 
 async function readHeadAndTail(filePath, tailBytes = TAIL_BYTES) {
@@ -589,58 +615,67 @@ async function safeReaddir(dir, opts) {
   try { return await readdir(dir, opts); } catch { return []; }
 }
 
-function findHookEvent(hookEvents, { sessionId, cwd }) {
-  if (!hookEvents) return null;
-  const entries = hookEvents instanceof Map ? [...hookEvents.entries()] : Object.entries(hookEvents);
-  if (sessionId) {
-    for (const [k, v] of entries) {
-      if (k === sessionId) return v;
-    }
-  }
-  if (cwd) {
-    const target = normPath(cwd);
-    for (const [k, v] of entries) {
-      if (k === cwd || normPath(k) === target) return v;
-    }
-  }
+// How long a hook event speaks for its agent. Events can go missing (a crash, a closed terminal),
+// so each runs out and the transcript decides again. A tool may run for ten minutes; a permission
+// prompt waits for as long as the person takes.
+const HOOK_TTL = { blocked: DEFAULT_ACTIVE_MS, done: DONE_WINDOW_MS, tool: 10 * 60000, turn: WORKING_TURN_MS };
+const TOOL_APPS = new Set(["claude", "claude-code", "codex", "agy", "antigravity"]);
+
+function readHookEvent(hookEvent) {
+  const ev = typeof hookEvent === "string" ? { event: hookEvent } : hookEvent;
+  const name = ev.event ?? ev.hook_event_name ?? ev.type ?? "";
+  // office-hook.mjs reports the agent's app in `tool` and the tool it runs in `toolName`.
+  const tool = ev.toolName ?? ev.tool_name ?? (TOOL_APPS.has(String(ev.tool).toLowerCase()) ? null : ev.tool) ?? null;
+  const asks = /permission|approve|confirm|waiting|授權|核准/i.test(ev.message ?? "");
+  const at = parseTimestamp(ev.updatedAt ?? ev.timestamp ?? ev.at);
+  const as = (status, ttl) => ({ status, ttl, name, tool, at, message: ev.message ?? "" });
+  if (name === "PermissionRequest" || ev.status === "blocked") return as("blocked", HOOK_TTL.blocked);
+  if (name === "Notification" && asks) return as("blocked", HOOK_TTL.blocked);
+  if (name === "Stop" || ev.status === "done") return as("done", HOOK_TTL.done);
+  if (name === "PreToolUse") return as("working", HOOK_TTL.tool);
+  // A finished subagent hands back to its parent, which goes on working.
+  if (["PostToolUse", "UserPromptSubmit", "SubagentStop"].includes(name) || ev.status === "working") return as("working", HOOK_TTL.turn);
   return null;
 }
 
-function applyHookEvent(agent, hookEvent, now, activeWindowMs) {
-  if (!hookEvent) return;
-  const ev = typeof hookEvent === "string" ? { event: hookEvent } : hookEvent;
-  const ts = parseTimestamp(ev.updatedAt ?? ev.timestamp ?? ev.at);
-  if (ts != null && now - ts > activeWindowMs) return;
+// The transcript has moved on since the event, so the event no longer counts.
+function hookOutdated(hook, parsed) {
+  if (hook.at == null || parsed.updatedAt == null) return false;
+  // After an answer: "waiting for your input", or a background subagent that ended later.
+  if (["Notification", "SubagentStop"].includes(hook.name) && parsed.turn === "done") return true;
+  if (parsed.updatedAt <= hook.at) return false;
+  if (hook.status === "blocked") return !parsed.hasPendingTool;
+  if (hook.status === "done") return parsed.turn === "open" && parsed.updatedAt - hook.at > 1000;
+  return parsed.turn === "done" || parsed.turn === "aborted";
+}
 
-  const name = ev.event ?? ev.hook_event_name ?? ev.type ?? "";
-  const tool = ev.tool ?? ev.tool_name ?? null;
+function applyHookEvent(agent, hookEvent, parsed, now) {
+  const hook = hookEvent ? readHookEvent(hookEvent) : null;
+  if (!hook || (hook.at != null && now - hook.at > hook.ttl) || hookOutdated(hook, parsed)) return;
+  if (agent.status !== hook.status) agent.since = hook.status === "working" ? parsed.turnAt ?? hook.at : hook.at;
+  agent.status = hook.status;
+  if (hook.tool) agent.activeTool = hook.tool;
+  if (hook.status === "blocked") agent.status_msg = cleanLine(hook.message || (hook.tool ? `等待核准 ${hook.tool}` : "等待授權確認"), 100);
+  else if (hook.message) agent.status_msg = cleanLine(hook.message, 100);
+}
 
-  if (name === "PermissionRequest" || ev.status === "blocked") {
-    agent.status = "blocked";
-    agent.status_msg = cleanLine(ev.message ?? (tool ? `等待核准 ${tool}` : "等待授權確認"), 100);
-    if (tool) agent.activeTool = tool;
-    return;
-  }
-  if (name === "Stop" || name === "SubagentStop" || ev.status === "done") {
-    agent.status = "done";
-    if (ev.message) agent.status_msg = cleanLine(ev.message, 100);
-    return;
-  }
-  if (name === "PreToolUse" || name === "UserPromptSubmit" || ev.status === "working") {
-    agent.status = "working";
-    if (tool) agent.activeTool = tool;
-    if (ev.message) agent.status_msg = cleanLine(ev.message, 100);
-    return;
-  }
-  if (name === "PostToolUse") {
-    if (agent.status !== "blocked") agent.status = "working";
-    if (tool) agent.activeTool = tool;
-    return;
-  }
-  if (name === "Notification" && /permission|approve|confirm|waiting|授權|核准/i.test(ev.message ?? "")) {
-    agent.status = "blocked";
-    agent.status_msg = cleanLine(ev.message, 100);
-  }
+// A session's own event, else one reported for its folder. The folder only counts when it can't
+// be anyone else's: one agent of that app works there, and the event names no other known session.
+function hookEventFinder(hookEvents, sessions) {
+  const entries = hookEvents instanceof Map ? [...hookEvents.entries()] : Object.entries(hookEvents ?? {});
+  const bySession = new Map(entries), byFolder = new Map(entries.map(([k, v]) => [normPath(k), v]));
+  const known = new Set(sessions.map((x) => x.sessionId).filter(Boolean));
+  const place = ({ agent }) => `${agent.app}\0${normPath(agent.cwd)}`;
+  const crowd = new Map();
+  for (const x of sessions) crowd.set(place(x), (crowd.get(place(x)) ?? 0) + 1);
+  return (x) => {
+    if (x.sessionId && bySession.has(x.sessionId)) return bySession.get(x.sessionId);
+    if (!x.agent.cwd || crowd.get(place(x)) > 1) return null;
+    const ev = byFolder.get(normPath(x.agent.cwd));
+    if (!ev || known.has(ev.sessionId)) return null;
+    const app = String(ev.tool ?? "").toLowerCase();
+    return TOOL_APPS.has(app) && !x.agent.app.startsWith(app) ? null : ev;
+  };
 }
 
 function codexDayPaths(now) {
@@ -664,8 +699,67 @@ const STANDALONE_CAPABILITIES = Object.freeze({
   openFolder: true,
 });
 
+const statOf = (path) => stat(path).catch(() => null);
+
+// Where each tool keeps its conversations: the files that could be one, as { path, sessionId }.
+async function claudeTranscripts(roots) {
+  const found = [];
+  for (const root of roots) {
+    const projectsDir = join(root, "projects");
+    for (const proj of await safeReaddir(projectsDir, { withFileTypes: true })) {
+      if (!proj.isDirectory()) continue;
+      const dir = join(projectsDir, proj.name);
+      for (const entry of await safeReaddir(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue; // subagents/ are read with their parent
+        found.push({ path: join(dir, entry.name), sessionId: entry.name.slice(0, -".jsonl".length) });
+      }
+    }
+  }
+  return found;
+}
+
+async function codexTranscripts(roots, now) {
+  const found = [];
+  for (const root of roots) for (const day of codexDayPaths(now)) {
+    const dir = join(root, "sessions", day);
+    for (const entry of await safeReaddir(dir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(".jsonl")) found.push({ path: join(dir, entry.name), sessionId: entry.name.slice(0, -".jsonl".length) });
+    }
+  }
+  return found;
+}
+
+async function agyTranscripts(home) {
+  const brainDir = join(home, ".gemini", "antigravity-cli", "brain");
+  return (await safeReaddir(brainDir, { withFileTypes: true })).filter((conv) => conv.isDirectory())
+    .map((conv) => ({ path: join(brainDir, conv.name, ".system_generated", "logs", "transcript.jsonl"), sessionId: conv.name }));
+}
+
+function parseCodexFile(text) {
+  const rows = jsonRows(text);
+  const meta = rows.find((r) => r.type === "session_meta")?.payload;
+  if (meta && (meta.source?.subagent || meta.source === "subagent")) return { child: codexChild(rows) };
+  return { sessionId: meta?.id ?? null, parsed: parseCodexTranscript(text) };
+}
+
+// Claude Code notes its native subagents beside the transcript, in <session>/subagents/*.meta.json.
+async function claudeSubagents(transcript, { cache, now, activeWindowMs }) {
+  const dir = join(transcript.path.slice(0, -".jsonl".length), "subagents"), found = [];
+  for (const file of await safeReaddir(dir)) {
+    if (!file.endsWith(".meta.json")) continue;
+    const path = join(dir, file), st = await statOf(path);
+    if (!st || now - st.mtimeMs > activeWindowMs) continue;
+    const meta = await cache.read("claude-meta", path, st, now,
+      async () => safeJson((await readFile(path, "utf8")).replace(/^\uFEFF/, ""), null)).catch(() => null);
+    if (!meta || meta.finished) continue;
+    found.push({ id: file.slice(0, -".meta.json".length), kind: "claude", type: meta.agentType ?? "subagent", text: cleanLine(meta.description ?? "", 80), status: "working" });
+  }
+  return found;
+}
+
 /**
  * Discover active Claude Code, Codex, and agy sessions from local files without Herdr.
+ * Pass the same `cache` (createFileCache) each time to only parse transcripts that changed.
  */
 export async function discoverStandaloneAgents({
   home = homedir(),
@@ -674,35 +768,32 @@ export async function discoverStandaloneAgents({
   hookEvents = null,
   now = Date.now(),
   activeWindowMs = DEFAULT_ACTIVE_MS,
+  cache = createFileCache(),
 } = {}) {
-  const agents = [];
-  const interns = {};
-  const transcripts = {};
-  const spacesMap = new Map();
-  const wtCache = new Map();
+  const sessions = [], interns = {}, spacesMap = new Map();
+  const roots = (own, extra) => [...new Set([join(home, own), ...extra].filter(Boolean))];
+  const addInterns = (address, list) => { if (list?.length) (interns[address] ??= []).push(...list); };
 
-  const getWorktree = async (cwd) => {
-    const key = cwd || "";
-    if (!wtCache.has(key)) wtCache.set(key, await resolveGitWorktree(cwd));
-    return wtCache.get(key);
+  // The transcripts touched lately. Folders are listed every few seconds; the recent files are
+  // checked every time.
+  const recent = async (tool, list) => {
+    const withStat = async (files) => (await Promise.all(files.map(async (f) => ({ ...f, st: await statOf(f.path) }))))
+      .filter((f) => f.st && now - f.st.mtimeMs <= activeWindowMs);
+    return withStat(await cache.scan(`${tool}\0${home}`, now, async () => withStat(await list())));
   };
+  const load = (kind, f, parse) => cache.read(kind, f.path, f.st, now, async () => parse(await readHeadAndTail(f.path))).catch(() => null);
 
-  const registerAgent = async ({ prefix, app, programName, filePath, sessionId, parsed, st }) => {
-    const address = `${prefix}-${hash8(filePath)}`;
+  const addAgent = async ({ prefix, app, programName }, f, parsed) => {
     const cwd = parsed.cwd || "";
-    const wt = await getWorktree(cwd);
-    const spaceRoot = wt.gitRoot || cwd || filePath;
+    const wt = await cache.scan(`worktree\0${cwd}`, now, () => resolveGitWorktree(cwd), 60000);
+    const spaceRoot = wt.gitRoot || cwd || f.path;
     const space = `sp-${hash8(normPath(spaceRoot))}`;
     const spaceName = wt.repoName || fallbackDirName(cwd) || "未分類";
-
-    if (!spacesMap.has(space)) {
-      spacesMap.set(space, { id: space, name: spaceName, active: false, folder: spaceRoot });
-    }
-
+    if (!spacesMap.has(space)) spacesMap.set(space, { id: space, name: spaceName, active: false, folder: spaceRoot });
     const agent = {
-      address,
+      address: `${prefix}-${hash8(f.path)}`,
       cwd,
-      status: parsed.status,
+      ...transcriptStatus(parsed, { now, mtimeMs: f.st.mtimeMs }),
       status_msg: "",
       app,
       program: { name: programName },
@@ -712,177 +803,56 @@ export async function discoverStandaloneAgents({
       space_name: spaceName,
       focused: false,
       pinned: false,
-      seq: Math.floor(st.birthtimeMs || st.mtimeMs || now),
+      seq: Math.floor(f.st.birthtimeMs || f.st.mtimeMs || now),
       source: "standalone",
       origin: wt.origin,
       worktree: wt.worktreeName,
       activeTool: parsed.tool || null,
-      transcriptPath: filePath,
+      transcriptPath: f.path,
       capabilities: { ...STANDALONE_CAPABILITIES },
     };
-
-    applyHookEvent(agent, findHookEvent(hookEvents, { sessionId, cwd }), now, activeWindowMs);
-    agents.push(agent);
-    transcripts[address] = { path: filePath, app, lines: parsed.lines };
-
-    if (parsed.subagents?.length) {
-      interns[address] = parsed.subagents.map((s) => ({ ...s, id: `${address}:${s.id}` }));
-    }
+    sessions.push({ agent, parsed, sessionId: f.sessionId });
+    addInterns(agent.address, parsed.subagents?.map((s) => ({ ...s, id: `${agent.address}:${s.id}` })));
     return agent;
   };
 
-  // 1. Claude Code: <dir>/projects/*/*.jsonl (skip subagents/ subdirectories)
-  const claudeRoots = [...new Set([join(home, ".claude"), ...claudeDirs].filter(Boolean))];
-  for (const root of claudeRoots) {
-    const projectsDir = join(root, "projects");
-    const projects = await safeReaddir(projectsDir, { withFileTypes: true });
-    for (const proj of projects) {
-      if (!proj.isDirectory()) continue;
-      const projPath = join(projectsDir, proj.name);
-      const entries = await safeReaddir(projPath, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
-        const filePath = join(projPath, entry.name);
-        let st;
-        try { st = await stat(filePath); } catch { continue; }
-        if (now - st.mtimeMs > activeWindowMs) continue;
-
-        try {
-          const text = await readHeadAndTail(filePath);
-          const parsed = parseClaudeTranscript(text, { now, mtimeMs: st.mtimeMs });
-          const sessionId = entry.name.replace(/\.jsonl$/, "");
-          const agent = await registerAgent({
-            prefix: "ext-cl",
-            app: "claude-code",
-            programName: "Claude Code",
-            filePath,
-            sessionId,
-            parsed,
-            st,
-          });
-
-          // Also pick up Claude Code's native subagents/*.meta.json files.
-          const subDir = join(projPath, sessionId, "subagents");
-          for (const subFile of await safeReaddir(subDir)) {
-            if (!subFile.endsWith(".meta.json")) continue;
-            try {
-              const subPath = join(subDir, subFile);
-              const subStat = await stat(subPath);
-              if (now - subStat.mtimeMs > activeWindowMs) continue;
-              const meta = safeJson((await readFile(subPath, "utf8")).replace(/^\uFEFF/, ""), null);
-              if (meta && !meta.finished) {
-                (interns[agent.address] ??= []).push({
-                  id: `${agent.address}:${subFile.replace(/\.meta\.json$/, "")}`,
-                  kind: "claude",
-                  type: meta.agentType ?? "subagent",
-                  text: cleanLine(meta.description ?? "", 80),
-                  status: "working",
-                });
-              }
-            } catch { /* partial or unreadable meta */ }
-          }
-        } catch { /* partial or unreadable transcript */ }
-      }
-    }
+  // 1. Claude Code: <dir>/projects/*/*.jsonl
+  for (const f of await recent("claude", () => claudeTranscripts(roots(".claude", claudeDirs)))) {
+    const parsed = await load("claude", f, parseClaudeTranscript);
+    if (!parsed) continue;
+    const agent = await addAgent({ prefix: "ext-cl", app: "claude-code", programName: "Claude Code" }, f, parsed);
+    const subs = await claudeSubagents(f, { cache, now, activeWindowMs });
+    addInterns(agent.address, subs.map((s) => ({ ...s, id: `${agent.address}:${s.id}` })));
   }
 
-  // 2. Codex: <dir>/sessions/YYYY/MM/DD/*.jsonl (today and yesterday; skip subagent files)
-  const codexRoots = [...new Set([join(home, ".codex"), ...codexDirs].filter(Boolean))];
-  const codexParentsById = new Map();
-  const codexParentsByCwd = new Map();
-  const codexChildren = [];
-  const days = codexDayPaths(now);
-
-  for (const root of codexRoots) {
-    for (const day of days) {
-      const dayDir = join(root, "sessions", day);
-      const entries = await safeReaddir(dayDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
-        const filePath = join(dayDir, entry.name);
-        let st;
-        try { st = await stat(filePath); } catch { continue; }
-        if (now - st.mtimeMs > activeWindowMs) continue;
-
-        try {
-          const text = await readHeadAndTail(filePath);
-          const rows = jsonRows(text);
-          const meta = rows.find((r) => r.type === "session_meta")?.payload;
-          if (meta && (meta.source?.subagent || meta.source === "subagent")) {
-            const child = codexChild(rows);
-            if (child) codexChildren.push(child);
-            continue;
-          }
-          const parsed = parseCodexTranscript(text, { now, mtimeMs: st.mtimeMs });
-          const sessionId = meta?.id ?? entry.name.replace(/\.jsonl$/, "");
-          const agent = await registerAgent({
-            prefix: "ext-cx",
-            app: "codex",
-            programName: "Codex",
-            filePath,
-            sessionId,
-            parsed,
-            st,
-          });
-          if (sessionId) codexParentsById.set(sessionId, agent.address);
-          if (agent.cwd) {
-            const key = normPath(agent.cwd);
-            (codexParentsByCwd.get(key) ?? codexParentsByCwd.set(key, []).get(key)).push(agent.address);
-          }
-        } catch { /* partial or unreadable transcript */ }
-      }
-    }
+  // 2. Codex: <dir>/sessions/YYYY/MM/DD/*.jsonl, today's and yesterday's. Subagents have files of
+  // their own, matched to a parent by id, else by a folder only one parent works in.
+  const codexAgents = [], codexChildren = [];
+  for (const f of await recent("codex", () => codexTranscripts(roots(".codex", codexDirs), now))) {
+    const file = await load("codex", f, parseCodexFile);
+    if (file?.child) codexChildren.push(file.child);
+    if (!file?.parsed) continue;
+    const session = { ...f, sessionId: file.sessionId ?? f.sessionId };
+    codexAgents.push({ id: session.sessionId, agent: await addAgent({ prefix: "ext-cx", app: "codex", programName: "Codex" }, session, file.parsed) });
   }
-
   for (const child of codexChildren) {
-    let parentAddr = child.parent ? codexParentsById.get(child.parent) : null;
-    if (!parentAddr && child.cwd) {
-      const matches = codexParentsByCwd.get(normPath(child.cwd)) ?? [];
-      if (matches.length === 1) parentAddr = matches[0];
-    }
-    if (parentAddr) {
-      (interns[parentAddr] ??= []).push({
-        id: child.id,
-        kind: "codex",
-        type: child.type,
-        text: child.text,
-        status: child.status,
-      });
-    }
+    const sameFolder = child.cwd ? codexAgents.filter((x) => normPath(x.agent.cwd) === normPath(child.cwd)) : [];
+    const parent = codexAgents.find((x) => child.parent && x.id === child.parent) ?? (sameFolder.length === 1 ? sameFolder[0] : null);
+    if (parent) addInterns(parent.agent.address, [{ id: child.id, kind: "codex", type: child.type, text: child.text, status: child.status }]);
   }
 
   // 3. agy: ~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl
-  const brainDir = join(home, ".gemini", "antigravity-cli", "brain");
-  for (const conv of await safeReaddir(brainDir, { withFileTypes: true })) {
-    if (!conv.isDirectory()) continue;
-    const filePath = join(brainDir, conv.name, ".system_generated", "logs", "transcript.jsonl");
-    let st;
-    try { st = await stat(filePath); } catch { continue; }
-    if (now - st.mtimeMs > activeWindowMs) continue;
-
-    try {
-      const text = await readHeadAndTail(filePath);
-      const parsed = parseAgyTranscript(text, { now, mtimeMs: st.mtimeMs });
-      await registerAgent({
-        prefix: "ext-ag",
-        app: "agy",
-        programName: "agy",
-        filePath,
-        sessionId: conv.name,
-        parsed,
-        st,
-      });
-    } catch { /* partial or unreadable transcript */ }
+  for (const f of await recent("agy", () => agyTranscripts(home))) {
+    const parsed = await load("agy", f, parseAgyTranscript);
+    if (parsed) await addAgent({ prefix: "ext-ag", app: "agy", programName: "agy" }, f, parsed);
   }
 
-  agents.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.address.localeCompare(b.address));
+  const hookEventOf = hookEventFinder(hookEvents, sessions);
+  for (const x of sessions) applyHookEvent(x.agent, hookEventOf(x), x.parsed, now);
+  cache.prune(now);
 
-  return {
-    agents,
-    interns,
-    spaces: [...spacesMap.values()],
-    transcripts,
-  };
+  const agents = sessions.map((x) => x.agent).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.address.localeCompare(b.address));
+  return { agents, interns, spaces: [...spacesMap.values()] };
 }
 
 /**

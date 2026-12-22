@@ -5,6 +5,14 @@ import { join, resolve, delimiter } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 export const speechExcerpt = (text) => [...String(text).replace(/[`*_>#\[\]]/g, '').replace(/\s+/g, ' ').trim()].slice(0, 44).join('');
+// People write a speech in several goes, so a file that isn't empty may still be half a speech. They
+// are asked to close it with this line; without it, the speech counts once it has stopped growing.
+export const SPEECH_END = '<!-- done -->';
+const STILL_POLLS = 40; // 20 s
+export function speechOf(raw) {
+  const text = String(raw ?? '').trim(), ended = /<!--\s*done\s*-->$/i.test(text);
+  return { text: ended ? text.replace(/<!--\s*done\s*-->$/i, '').trim() : text, ended };
+}
 export function validActions(value, participants) {
   return Array.isArray(value) ? value.filter((a) => a && participants.includes(a.address) && /^[A-Za-z0-9_-]{1,32}$/.test(a.address)
     && typeof a.task === 'string' && a.task.trim() && a.task.length <= 3000).map((a) => ({ address: a.address, task: a.task.trim() })) : [];
@@ -64,18 +72,23 @@ export async function runMeeting(req, options = {}) {
         }
       }
     }
+    const read = () => { try { return speechOf(readFileSync(file, 'utf8')); } catch { return speechOf(''); } };
+    const heard = (text) => {
+      save({ last_speech: { speaker: p.address, text: speechExcerpt(text), at: Date.now() }, speakers: state.speakers.filter((a) => a !== p.address) });
+      return { text };
+    };
+    let draft = '', since = 0;
     for (let i = 0; i < (options.maxPolls ?? 2400) && !cancelled(); i++) {
-      if (existsSync(file)) {
-        const text = readFileSync(file, 'utf8').trim();
-        if (text) {
-          save({ last_speech: { speaker: p.address, text: speechExcerpt(text), at: Date.now() }, speakers: state.speakers.filter((a) => a !== p.address) });
-          return { text };
-        }
-      }
+      const { text, ended } = read();
+      if (text !== draft) { draft = text; since = i; }
+      if (text && (ended || i - since >= STILL_POLLS)) return heard(text);
       const st = status(await info(p.address));
       if (['gone', 'blocked', 'error', 'tired'].includes(st) || (i > 3 && st !== 'working')) break;
       await sleep(500);
     }
+    // They have stopped: whatever stands there now is the speech.
+    const { text } = read();
+    if (text && !cancelled()) return heard(text);
     save({ speakers: state.speakers.filter((a) => a !== p.address) });
     return { why: cancelled() ? '會議已停止' : '沒有寫出發言' };
   }
@@ -89,7 +102,7 @@ export async function runMeeting(req, options = {}) {
         const file = join(WORK, `r${r}-${p.address}.md`);
         return ask(p, file, `[會議] 題目：${req.topic}，參加者：${req.participants.map(who).join('、')}，第 ${r}/${req.rounds} 輪。`
           + (r === 1 ? '請獨立思考，不要讀其他人的發言。' : `先讀完整紀錄 ${transcript}，針對其他人的意見交叉回應。`)
-          + ` 用繁體中文寫下 150 字以內看法到：${file}。寫完就停下來：不要改任何程式碼、不要做其他事，也不用回覆訊息。`)
+          + ` 用繁體中文寫下 150 字以內看法到：${file}。寫完後在最後另起一行寫 ${SPEECH_END}，代表發言完整，然後停下來：不要改任何程式碼、不要做其他事，也不用回覆訊息。`)
           .catch(() => { save({ speakers: state.speakers.filter((a) => a !== p.address) }); return { why: '發言讀取失敗' }; });
       };
       const append = (p, out) => appendFileSync(transcript, `## ${who(p)} · 第 ${r} 輪\n\n${out.text ?? `（${out.why}）`}\n\n`);
@@ -108,7 +121,7 @@ export async function runMeeting(req, options = {}) {
         const file = join(WORK, 'summary.md'), actionsFile = join(WORK, 'actions.json');
         rmSync(actionsFile, { force: true });
         const out = await ask(lead, file, `[會議] 請讀完整紀錄 ${transcript}，整理結論、共識、分歧及下一步，繁體中文 300 字內。`
-          + `先將具體待辦寫入 ${actionsFile}，JSON 陣列 [{"address":"參加者 address","task":"具體任務"}]，合法 address：${state.participants.join('、')}，沒有待辦就寫 []。再將結論寫入：${file}。寫完停下來，不要改程式碼或做其他事。`);
+          + `先將具體待辦寫入 ${actionsFile}，JSON 陣列 [{"address":"參加者 address","task":"具體任務"}]，合法 address：${state.participants.join('、')}，沒有待辦就寫 []。再將結論寫入：${file}，並在最後另起一行寫 ${SPEECH_END}，代表寫完。然後停下來，不要改程式碼或做其他事。`);
         let actions = [];
         try { actions = validActions(JSON.parse(readFileSync(actionsFile, 'utf8')), state.participants); } catch { /* malformed or absent actions */ }
         writeFileSync(join(KEEP, 'actions.json'), JSON.stringify(actions));

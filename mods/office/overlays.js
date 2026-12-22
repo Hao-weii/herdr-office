@@ -4,7 +4,7 @@ import { agents, knownAgents, theme, run, props, openOverlay, closeOverlay, exec
 import * as fs from "fs/promises";
 import { MEET_SEATS, toolOf, paletteOf, task, menuItems, DISPATCH_TITLE, STYLES, DOCKS, detectPanelDock, repositionPanelLayout, openFileCommand, agoText, parseTalkHistory } from "./logic.js";
 
-import { statusColor, LAYOUTS, DAYNIGHT, styleOf, layoutOf, daynightOf, spaceById, startAgent, logTalk, dialogButton, openDesktop, runHc, nodeBin } from "./view-support.js";
+import { statusColor, LAYOUTS, DAYNIGHT, styleOf, layoutOf, daynightOf, spaceById, startAgent, logTalk, readTalk, dialogButton, openDesktop, runHc, nodeBin } from "./view-support.js";
 
 // Mounted on Office.prototype; `this` remains the GPUI View instance.
 export const overlays = {
@@ -14,7 +14,7 @@ export const overlays = {
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.spawn(async (cx) => {
-      try { this.history = parseTalkHistory(await readTextFile(`${appHome()}/data/office/talk.jsonl`)); }
+      try { this.history = parseTalkHistory(await readTalk()); }
       catch { this.historyError = "讀不到對話紀錄"; }
       this.historyLoading = false;
       cx.notify();

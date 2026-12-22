@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARCHETYPES, INTERN_ARCHETYPES, POSE_H, RACK } from "../logic.js";
+import { ARCHETYPES, INTERN_ARCHETYPES, POSE_H, RACK, WALK_FACES } from "../logic.js";
 import { writeIsoModernAssets } from "./iso-modern.mjs";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "img");
@@ -679,13 +679,14 @@ function lounge(open = false) {
   cv.rect(143, 16, 53, 112, C.zone);
   for (let y = 20; y < 126; y += 8) for (let x = 147 + ((y / 8) % 2) * 4; x < 194; x += 8) cv.rect(x, y, 1, 1, C.zoneDot);
   chair(cv, 161, 7, true);
-  cv.rect(147, 33, 46, 3, C.shadow);
-  cv.box(145, 14, 50, 14, C.oak, C.oakHi, null);
-  cv.box(145, 26, 50, 5, C.oakEdge);
-  cv.box(147, 30, 3, 4, C.white).box(190, 30, 3, 4, C.white);
+  // Room for one person to pass between the glass and the desk.
+  cv.rect(152, 33, 41, 3, C.shadow);
+  cv.box(150, 14, 45, 14, C.oak, C.oakHi, null);
+  cv.box(150, 26, 45, 5, C.oakEdge);
+  cv.box(152, 30, 3, 4, C.white).box(190, 30, 3, 4, C.white);
   // laptop seen from behind, a tray of papers, a small speaker
   cv.box(163, 15, 14, 9, C.alu, null, C.aluLo).rect(169, 18, 2, 2, C.white);
-  cv.box(148, 17, 11, 8, C.white, null, C.gray1).rect(149, 18, 9, 2, C.snow).rect(149, 20, 9, 1, C.gray2);
+  cv.box(152, 17, 10, 8, C.white, null, C.gray1).rect(153, 18, 8, 2, C.snow).rect(153, 20, 8, 1, C.gray2);
   cv.map(182, 17, outline([".ggg.", "ggggg", "gGgGg", ".ggg."]), { "#": C.line, g: C.gray1, G: C.gray3 });
   plant(cv, 186, 108);
   cv.save(open ? "lounge-open.svg" : "lounge.svg");
@@ -1011,7 +1012,8 @@ const MEEPLE_PALETTES = [
   { F: '#fff4e8', L: '#ffffff', B: '#4ea3a8', D: '#347f84', S: '#f7cfa0', A: '#734b3b', Q: '#9e6d58', R: '#f59fa5', K: '#202836', P: '#374d4f' },
 ];
 
-function meepleHead(index, back, pose = 'stand') {
+// `look`: how far the face is turned to the right, in pixels.
+function meepleHead(index, back, pose = 'stand', look = 0) {
   const g = pixels(12, 11);
   const slump = pose.startsWith('slump');
   const cheer = pose === 'cheer';
@@ -1030,6 +1032,9 @@ function meepleHead(index, back, pose = 'stand') {
     } else if (cheer) {
       g.rect(3, 6, 2, 1, 'K').rect(7, 6, 2, 1, 'K');
       g.rect(3, 7, 1, 1, 'R').rect(8, 7, 1, 1, 'R');
+    } else if (look) {
+      // Turned: the eyes move over, the far cheek is out of sight.
+      g.rect(4 + look, 5, 1, 2, 'K').rect(7 + look, 5, 1, 2, 'K').rect(3 + look, 7, 1, 1, 'R');
     } else {
       g.rect(4, 5, 1, 2, 'K').rect(7, 5, 1, 2, 'K');
       g.rect(3, 7, 1, 1, 'R').rect(8, 7, 1, 1, 'R');
@@ -1061,7 +1066,7 @@ function meepleHead(index, back, pose = 'stand') {
   } else if (index === 7) {
     // 額頭護目鏡 (wide strap + twin lenses + tiny tuft)
     g.rect(6, 2, 1, 1, 'B').rect(1, 3, 10, 2, 'A');
-    if (!back) g.rect(3, 3, 2, 2, 'Q').rect(7, 3, 2, 2, 'Q');
+    if (!back) g.rect(3 + look, 3, 2, 2, 'Q').rect(Math.min(7 + look, 9), 3, 2, 2, 'Q');
   } else if (index === 8) {
     // 三齒小皇冠 (three-pronged gold crown)
     g.rect(3, 1, 1, 2, 'A').rect(5, 1, 2, 2, 'Q').rect(8, 1, 1, 2, 'A').rect(3, 2, 6, 1, 'A');
@@ -1078,11 +1083,30 @@ function meepleHead(index, back, pose = 'stand') {
   return g.grid();
 }
 
+// Walking sideways: the body narrows, one arm swings across it, and the feet stride (A) or pass
+// each other (B). Drawn going right; left is its mirror image.
+function meepleStride(index, frame) {
+  const g = pixels(16, 21), wide = frame === 'A';
+  g.rect(5, 10, 6, 7, 'B').rect(4, 11, 8, 6, 'B').rect(4, 16, 8, 1, 'D');
+  g.rect(5, 10, 6, 2, 'S').rect(3, 11, 2, 1, 'S'); // the scarf's end trails behind
+  if (wide) g.rect(2, 17, 4, 3, 'P').rect(10, 16, 4, 3, 'P');
+  else g.rect(6, 17, 4, 3, 'P').rect(5, 17, 1, 2, 'P');
+  if (wide) g.rect(9, 12, 2, 2, 'D').rect(11, 13, 2, 2, 'D').rect(12, 14, 1, 1, 'F');
+  else g.rect(7, 12, 2, 3, 'D').rect(7, 15, 2, 1, 'F');
+  g.paste(meepleHead(index, false, 'stand', 2), 2, 0);
+  return g.grid();
+}
+const mirrored = (rows) => rows.map((row) => [...row].reverse().join(''));
+
 function meeplePose(index, pose) {
+  const side = pose.match(/^walk(Left|Right)([AB])$/);
+  if (side) return side[1] === 'Left' ? mirrored(meepleStride(index, side[2])) : meepleStride(index, side[2]);
+  const up = pose.startsWith('walkUp');
+  if (up) pose = pose.replace('Up', '');
   if (pose === 'head') return meepleHead(index, false, 'stand');
   const height = POSE_H[pose] ?? 21;
   const g = pixels(16, height);
-  const back = ['back', 'standBack', 'typeA', 'typeB', 'slumpBack'].includes(pose);
+  const back = up || ['back', 'standBack', 'typeA', 'typeB', 'slumpBack'].includes(pose);
   const slump = pose.startsWith('slump');
   const seated = ['back', 'typeA', 'typeB', 'typeFront'].includes(pose);
   const sofa = pose === 'sofa';
@@ -1149,7 +1173,7 @@ function meeplePose(index, pose) {
 }
 
 function characters() {
-  const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
+  const poses=['stand',...WALK_FACES.flatMap((face)=>[`walk${face}A`,`walk${face}B`]),'sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
   const internPoses=['stand','waveA','waveB','cheer'];
   let n=0;
   if(MEEPLE_PALETTES.length!==ARCHETYPES.length)throw new Error('archetype palette mismatch');

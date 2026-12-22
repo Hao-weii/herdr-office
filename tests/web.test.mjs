@@ -3,12 +3,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
-import { readPeek, terminalLines, windowCommand, createTerminalCache, stateSignature, shouldExitIdle, discoverKnownAgents, createTalkWriter } from "../mods/office/web/server.mjs";
+import { readPeek, terminalLines, windowCommand, createTerminalCache, stateSignature, shouldExitIdle, discoverKnownAgents } from "../mods/office/web/server.mjs";
 import { createOfficeActions, dispatchText } from "../mods/office/web/actions.mjs";
 
 test("desktop actions validate parameters and use fixed command argument arrays", async () => {
@@ -64,21 +65,6 @@ test("dispatch does not add Enter after a turn starts and failed starts release 
 test("known agents detection includes Windows command shims and excludes missing tools", () => {
   const programs = discoverKnownAgents({ platform: "win32", home: "C:/Users/test", env: { PATH: "C:/Tools" }, exists: (path) => path === "C:/Tools/codex.cmd" });
   assert.deepEqual(programs, [{ key: "codex", name: "Codex", run: ["C:/Tools/codex.cmd"] }]);
-});
-
-test("concurrent dispatch logs atomically keep the latest 100 entries", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "herdr-office-talk-"));
-  try {
-    const original = Array.from({ length: 100 }, (_, at) => ({ at, from: "you", to: "t1", text: String(at) }));
-    writeFileSync(join(directory, "talk.jsonl"), original.map(JSON.stringify).join("\n") + "\n");
-    const write = createTalkWriter(directory);
-    await Promise.all([write({ at: 100, from: "you", to: "t1", text: "first" }), write({ at: 101, from: "you", to: "t2", text: "second" })]);
-    const lines = readFileSync(join(directory, "talk.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
-    assert.equal(lines.length, 100);
-    assert.equal(lines[0].at, 2);
-    assert.deepEqual(lines.slice(-2).map((line) => line.text), ["first", "second"]);
-    assert.deepEqual(readdirSync(directory), ["talk.jsonl"]);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("hc metadata cache refreshes only new, changed or expired terminals", async () => {
@@ -159,7 +145,7 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
     env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(PORT), OFFICE_WEB_TOKEN: "" },
     stdio: "ignore",
   });
-  t.after(() => { server.kill(); rmSync(home, { recursive: true, force: true }); });
+  t.after(() => { server.kill(); rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
   for (let i = 0; i < 50; i++) {
     try { if ((await get("/api/ping")).body === "office") break; } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 100));
@@ -171,6 +157,9 @@ test("web server serves the office and refuses what isn't its own", async (t) =>
   assert.match((await get("/app.js")).type, /javascript/);
   assert.match((await get("/logic.js")).body, /export function pickLayout/);
   assert.equal((await get("/img/typeA-0.svg")).type, "image/svg+xml");
+  // A walking figure changes picture all the time: asking the server again each time would leave it blank.
+  assert.match((await fetch(`http://127.0.0.1:${PORT}/img/typeA-0.svg`)).headers.get("cache-control"), /stale-while-revalidate/);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/app.js`)).headers.get("cache-control"), "no-cache");
   assert.equal((await get("/herdr/icons/claude.svg")).body, "<svg/>");
 
   // Nothing outside the art and icon folders.
@@ -274,7 +263,7 @@ test("configured session tokens are escaped in HTML and required by POST endpoin
   const server = spawn(process.execPath, [resolve("mods/office/web/server.mjs")], {
     env: { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(port), OFFICE_WEB_TOKEN: token }, stdio: "ignore",
   });
-  t.after(() => { server.kill(); rmSync(home, { recursive: true, force: true }); });
+  t.after(() => { server.kill(); rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
   let page;
   for (let i = 0; i < 50; i++) {
     try { page = await fetch(base); if (page.ok) break; } catch { /* starting */ }
@@ -283,6 +272,51 @@ test("configured session tokens are escaped in HTML and required by POST endpoin
   assert.match(await page.text(), /content="test-token&quot;with&amp;characters"/);
   const response = await fetch(`${base}/api/water`, { method: "POST", headers: { "x-office-token": token }, body: JSON.stringify({ tree: "28,52" }) });
   assert.equal(response.status, 200);
+});
+
+test("without Herdr, statuses follow the transcripts and hooks, and a restart keeps how long they lasted", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-office-alone-"));
+  const port = PORT + 200, base = `http://127.0.0.1:${port}`, now = Date.now(), asked = now - 7 * 60000;
+  const write = (session, rows, at) => {
+    const dir = join(home, ".claude", "projects", "p");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${session}.jsonl`), rows.map(JSON.stringify).join("\n"));
+    utimesSync(join(dir, `${session}.jsonl`), at / 1000, at / 1000);
+  };
+  const question = { type: "user", cwd: home, timestamp: new Date(asked).toISOString(), message: { role: "user", content: "修登入" } };
+  const tool = { type: "assistant", timestamp: new Date(asked + 1000).toISOString(), message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] } };
+  write("s1", [question, tool], asked + 1000);
+  let server;
+  const start = async () => {
+    server = spawn(process.execPath, [resolve("mods/office/web/server.mjs")], {
+      // No PATH or install folder to find Herdr in.
+      env: { SystemRoot: process.env.SystemRoot, PATH: dirname(process.execPath), HOME: home, USERPROFILE: home, LOCALAPPDATA: home, HERDR_APP_HOME: home, OFFICE_WEB_PORT: String(port) }, stdio: "ignore",
+      cwd: home, // tools started in this bare environment leave their caches here
+    });
+    for (let i = 0; i < 50; i++) {
+      try { if ((await fetch(`${base}/api/ping`)).ok) return; } catch { /* starting */ }
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+  };
+  const stop = () => new Promise((ok) => { server.once("exit", ok); server.kill(); });
+  const agents = async () => (await (await fetch(`${base}/api/state`)).json()).agents;
+  const hook = (event) => fetch(`${base}/api/hook`, { method: "POST", body: JSON.stringify(event) });
+  t.after(async () => { await stop(); await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }); // its helpers close a little later
+  await start();
+  assert.deepEqual((await agents()).map((a) => [a.status, a.since]), [["idle", asked + 1000]]);
+  // Waiting for permission since before the window opened: shown at once, with the real time.
+  const event = { event: "PermissionRequest", tool: "claude", toolName: "Bash", sessionId: "s1", at: asked + 2000 };
+  await hook(event);
+  assert.deepEqual((await agents()).map((a) => [a.status, a.since]), [["blocked", asked + 2000]]);
+  mkdirSync(join(home, "data", "office"), { recursive: true });
+  writeFileSync(join(home, "data", "office", "hook-events.json"), JSON.stringify([event]));
+  await stop();
+  await start();
+  assert.deepEqual((await agents()).map((a) => [a.status, a.since]), [["blocked", asked + 2000]]);
+  // A conversation that just started is found without waiting for the next folder scan.
+  write("s2", [{ ...question, timestamp: new Date().toISOString() }], Date.now());
+  await hook({ event: "SessionStart", tool: "claude", sessionId: "s2", at: Date.now() });
+  assert.equal((await agents()).length, 2);
 });
 
 test('meeting action dispatch validates membership, skips unavailable agents and logs only successes', async () => {

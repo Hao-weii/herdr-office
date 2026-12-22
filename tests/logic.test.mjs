@@ -7,7 +7,7 @@ import {
   WALL_H, POD_H, POD_X, SEAT_X, LOUNGE_H, MEET_H, SCENE_W, QUEUE_X, QUEUE_Y, LOUNGE_SPOTS, PALETTES,
   paletteOf, task, spot, windowName, tokens, resetsIn, pickLayout, meetingOn, toolOf,
   menuItems, nextInQueue, DESK_PAD, tagWidth, packTags, seatAt, seatPlace, podRect, assignSeats, podsPerOffice, demoAgents, errandSpot, WINDOW_X, phaseAt, clockText, DEMO,
-  openFileCommand, isQuotaError, stepErrands, buildSceneFrame, ERRAND_MS, WALK, DOOR, STYLES, FRUIT_NAMES, agoText, parseTalkHistory,
+  openFileCommand, isQuotaError, stepErrands, buildSceneFrame, ERRAND_MS, WALK, WALK_FACES, ISO_WALK_FACES, DOOR, STYLES, FRUIT_NAMES, agoText, parseTalkHistory,
 } from "../mods/office/logic.js";
 
 test('five two-character worlds have complete identical SVG inventories and preserve their own skies', () => {
@@ -100,7 +100,7 @@ test("shared errands clean stale work, track rest and choose every destination d
     if (kind === "courtyard") {
       assert.equal(e.since, now);
       assert.equal(e.until, now + e.route.reduce((sum, s) => sum + s.duration, 0));
-    } else assert.equal(e.until, now + WALK.duration + ERRAND_MS.min);
+    } else assert.equal(e.until, now + WALK.longest + ERRAND_MS.min);
   }
   // Working agents on a different floor cannot become chat targets.
   const e = {};
@@ -438,7 +438,7 @@ test('twelve complete sprite palettes avoid collisions, remain stable for later 
   const files=readdirSync(new URL('../mods/office/img/',import.meta.url));
   const poses=files.filter(f=>f.endsWith('-0.svg')&&!f.startsWith('ring-')&&!f.startsWith('intern-')).map(f=>f.replace('-0.svg',''));
   const internPoses=files.filter(f=>f.endsWith('-0.svg')&&f.startsWith('intern-')).map(f=>f.replace('-0.svg',''));
-  assert.equal(poses.length,15);
+  assert.equal(poses.length,21);
   assert.equal(internPoses.length,4);
   for(const pose of [...poses,...internPoses]) for(let i=0;i<12;i++) assert.ok(files.includes(`${pose}-${i}.svg`),`${pose}-${i}`);
   assert.equal(new Set(Array.from({length:12},(_,i)=>readFileSync(new URL(`../mods/office/img/head-${i}.svg`,import.meta.url),'utf8'))).size,12);
@@ -490,7 +490,7 @@ test('queue rows leave clean foot-label space and bounded labels remain inside b
 
 test('twelve interleaved archetypes keep exact pose sizes and distinct front/back silhouettes', () => {
   assert.deepEqual(ARCHETYPES,['耳機積木偶','毛球帽偶','貓耳積木偶','鴨舌帽偶','嫩芽積木偶','貝雷帽偶','兜帽駭客偶','護目鏡偶','小皇冠偶','蝴蝶結偶','光環積木偶','雙丸子偶']);
-  const poses=['stand','walkA','walkB','sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
+  const poses=['stand',...WALK_FACES.flatMap(face=>[`walk${face}A`,`walk${face}B`]),'sofa','back','standBack','typeFront','typeA','typeB','slumpFront','slumpBack','waveA','waveB','cheer','head'];
   const mask=(pose,i)=>{
     const svg=readFileSync(new URL(`../mods/office/img/${pose}-${i}.svg`,import.meta.url),'utf8'), w=pose==='head'?12:16,h=pose==='head'?11:POSE_H[pose];
     assert.match(svg,new RegExp(`viewBox="0 0 ${w} ${h}"`));
@@ -503,6 +503,9 @@ test('twelve interleaved archetypes keep exact pose sizes and distinct front/bac
   };
   for(const pose of poses)for(let i=0;i<12;i++)mask(pose,i);
   for(const pose of ['stand','standBack','typeA','head']) assert.equal(new Set(Array.from({length:12},(_,i)=>mask(pose,i).join('\n'))).size,12,pose+' silhouette');
+  for(let i=0;i<12;i++)assert.deepEqual(mask('walkLeftA',i),mask('walkRightA',i).map(row=>[...row].reverse().join('')),'left mirrors right '+i);
+  const iso=readdirSync(new URL('../mods/office/img/iso/',import.meta.url));
+  for(const face of ISO_WALK_FACES)for(const frame of ['A','B'])for(let i=0;i<12;i++)assert.ok(iso.includes(`walk${face}${frame}-${i}.svg`));
   for(let i=0;i<12;i++)assert.deepEqual(mask('typeA',i).slice(0,7),mask('standBack',i).slice(0,7),'back-view ear/hat/horn remains visible '+i);
   for(const pose of ['stand','waveA','waveB','cheer'])for(let i=0;i<12;i++){
     const svg=readFileSync(new URL(`../mods/office/img/intern-${pose}-${i}.svg`,import.meta.url),'utf8');
@@ -680,67 +683,63 @@ test('isometric seat, spot and label geometry', async () => {
   assert.equal(L.isIsoStyle("modern"), true); assert.equal(L.isIsoStyle("cozy"), false);
 });
 
-test('buildIsoSceneFrame places agents by status and applies meeting, trip, talk and entering overrides', async () => {
+test('the 2.5D room follows the same rules as the flat ones, at its own spots', async () => {
   const L = await import("../mods/office/logic.js");
-  const mk = (address, status) => ({ address, status });
-  const agents = [mk("a", "working"), mk("b", "blocked"), mk("c", "done"), mk("d", "idle"), mk("e", "idle")];
-  const frame = {
-    L: { meet: false }, list: agents,
-    placed: agents.map((a, i) => ({ a, seat: i < 4 ? i : null })),
-  };
-  const opts = { stageW: 400, stageH: 300 };
-  const out = L.buildIsoSceneFrame(frame, opts);
-  assert.equal(out.L.iso, true); assert.equal(out.L.w, L.ISO_W);
-  assert.ok(out.L.s >= 0.55);
-  const by = Object.fromEntries(out.placed.map((p) => [p.a.address, p]));
+  const mk = (address, status, since) => ({ address, status, since });
+  const all = [mk("a", "working"), mk("b", "blocked", 50), mk("c", "done"), mk("d", "idle"), mk("e", "idle")];
+  const args = { all, per: 8, cap: 2, seatsMap: { a: 0, b: 1, c: 2, d: 3, e: 4 }, ownerMap: { 0: "s", 1: "s" }, iso: true, stageW: 400, stageH: 300 };
+  const place = (over, id) => L.buildSceneFrame({ ...args, ...over }).placed.find((p) => p.a.address === id);
+  const out = L.buildSceneFrame(args), by = out.at;
+  assert.equal(out.L.iso, true); assert.equal(out.L.w, L.ISO_W); assert.ok(out.L.s >= 0.55);
+  assert.equal(L.buildSceneFrame({ ...args, stageW: 10, stageH: 10 }).L.s, 0.55);
   assert.deepEqual(by.a.place, L.isoSpot(by.a.a, 0, 0));
   assert.deepEqual(by.b.place, L.ISO_QUEUE_SPOTS.blocked[0]);
   assert.deepEqual(by.c.place, L.ISO_QUEUE_SPOTS.done[1]); // blocked present → done steps aside
   assert.equal(by.b.isQueueHead, true);
   assert.deepEqual(by.d.place, L.ISO_LOUNGE_SPOTS[0]);
   assert.deepEqual(by.e.place, L.ISO_LOUNGE_SPOTS[1]);
-  assert.equal(out.inside.length, 5);
-  assert.equal(out.at.a, by.a);
-  assert.equal(L.buildIsoSceneFrame(frame, { stageW: 10, stageH: 10 }).L.s, 0.55);
 
-  // Talk moves the speaker beside the target, within the scene.
-  const talk = L.buildIsoSceneFrame(frame, { ...opts, talks: [{ from: "d", to: "a", text: "hi" }] });
-  const d = talk.placed.find((p) => p.a.address === "d");
+  // Whoever has waited longest is the one at your desk, wherever they are in the list.
+  const queue = { all: [mk("late", "blocked", 90), mk("early", "blocked", 10)], seatsMap: { late: 0, early: 1 } };
+  assert.equal(place(queue, "early").isQueueHead, true);
+  assert.deepEqual(place(queue, "early").place, L.ISO_QUEUE_SPOTS.blocked[0]);
+  assert.equal(L.nextInQueue(queue.all).address, "early");
+
+  // A talk, an errand (only when idle, and indoors), the doorway, a trip outside.
+  const d = place({ talks: [{ from: "d", to: "a", text: "hi" }] }, "d");
   assert.equal(d.talk.to, "a"); assert.equal(d.place[0], by.a.place[0] + 22);
+  const errands = { d: { kind: "water" }, a: { kind: "water" }, e: { kind: "courtyard" } };
+  assert.equal(place({ errands }, "d").errand.kind, "water");
+  assert.equal(place({ errands }, "a").errand, undefined);
+  assert.equal(place({ errands }, "e").errand, undefined);
+  assert.deepEqual(place({ entering: { d: 1 } }, "d").place, [...L.ISO_DOOR, "stand"]);
+  assert.deepEqual(place({ trips: { e: { place: null } } }, "e").place, [...L.ISO_DOOR, "stand"]);
+  assert.ok(!L.buildSceneFrame({ ...args, trips: { e: { place: [1, 1, "stand"] } } }).at.e);
 
-  // Errand only affects idle agents; courtyard errands are ignored here.
-  const err = L.buildIsoSceneFrame(frame, { ...opts, errands: { d: { kind: "water" }, a: { kind: "water" }, e: { kind: "courtyard" } } });
-  assert.equal(err.placed.find((p) => p.a.address === "d").errand.kind, "water");
-  assert.equal(err.placed.find((p) => p.a.address === "a").errand, undefined);
-  assert.equal(err.placed.find((p) => p.a.address === "e").errand, undefined);
-
-  // Entering sends the agent to the door; trip sends it to the door too and excludes it when it has a place.
-  const ent = L.buildIsoSceneFrame(frame, { ...opts, entering: { d: 1 } });
-  assert.deepEqual(ent.placed.find((p) => p.a.address === "d").place, [L.ISO_DOOR[0], L.ISO_DOOR[1], "stand"]);
-  const trip = L.buildIsoSceneFrame({ ...frame, placed: frame.placed.map((p) => p.a.address === "e" ? { ...p, trip: {} } : p) }, opts);
-  assert.deepEqual(trip.placed.find((p) => p.a.address === "e").place, [L.ISO_DOOR[0], L.ISO_DOOR[1], "stand"]);
-
-  // Meeting participants sit in meeting seats regardless of status.
-  const meet = L.buildIsoSceneFrame(frame, { ...opts, meeting: { participants: ["a", "ghost"] } });
-  assert.deepEqual(meet.placed.find((p) => p.a.address === "a").place, L.ISO_MEET_SEATS[0]);
-
-  // Far plates list north-seat agents that are not typing facing the viewer.
-  const far = L.buildIsoSceneFrame({ ...frame, placed: [{ a: mk("x", "idle"), seat: 2 }, { a: mk("y", "working"), seat: 3 }], list: [mk("x", "idle"), mk("y", "working")] }, opts);
-  assert.deepEqual(far.farPlates.map((p) => p.a.address), ["x"]);
+  // Meetings take everyone, whatever their status; an eighth and beyond stand behind the chairs.
+  assert.deepEqual(place({ meeting: { participants: ["a", "ghost"] } }, "a").place, L.ISO_MEET_SEATS[0]);
+  for (const iso of [true, false]) {
+    const many = Array.from({ length: 8 }, (_, i) => mk(`m${i}`, "idle"));
+    const frame = L.buildSceneFrame({ ...args, iso, all: many, seatsMap: Object.fromEntries(many.map((a, i) => [a.address, i])), meeting: { participants: many.map((a) => a.address) } });
+    assert.equal(new Set(frame.placed.map((p) => p.place.join())).size, 8);
+  }
+  // The back of a far monitor names whoever is away from it.
+  assert.deepEqual(L.buildSceneFrame({ ...args, all: [mk("x", "idle"), mk("y", "working")], seatsMap: { x: 2, y: 3 } }).farPlates.map((p) => p.a.address), ["x"]);
 });
 
 test('time-in-status tracking and waiting / overtime / nap flags', async () => {
   const L = await import("../mods/office/logic.js");
   const m = 60e3;
   const t0 = 1_000_000;
-  let map = L.trackStatusSince({}, [{ address: "a", status: "blocked" }, { address: "b", status: "working" }], t0);
-  assert.deepEqual(map.a, { status: "blocked", since: t0 });
-  // Same status keeps its original clock (same object); a change restarts; vanished agents drop.
-  const map2 = L.trackStatusSince(map, [{ address: "a", status: "blocked" }, { address: "b", status: "idle" }, { address: "c", status: "idle" }], t0 + 10 * m);
-  assert.equal(map2.a, map.a);
-  assert.deepEqual(map2.b, { status: "idle", since: t0 + 10 * m });
-  assert.equal(L.trackStatusSince(map2, [{ address: "c", status: "idle" }], t0 + 11 * m).a, undefined);
-  assert.deepEqual(L.trackStatusSince(undefined, [{ address: "z", status: "done" }], 5), { z: { status: "done", since: 5 } });
+  const look = (prev, now, ...agents) => L.settleStatuses(prev, agents.map(([address, status, since]) => ({ address, status, since })), now);
+  const first = look(undefined, t0, ["a", "blocked"], ["b", "working"], ["c", "idle", t0 - 9 * m]);
+  assert.deepEqual(first.agents.map((a) => a.since), [t0, t0, t0 - 9 * m], "the host's own time wins over first sight");
+  // The same status keeps its clock; a change restarts it; vanished agents are forgotten.
+  const later = look(first.tracks, t0 + 10 * m, ["a", "blocked"], ["b", "idle"]);
+  assert.deepEqual(later.agents.map((a) => [a.status, a.since]), [["blocked", t0], ["idle", t0 + 10 * m]]);
+  assert.equal(later.tracks.c, undefined);
+  assert.equal(look(first.tracks, t0 + m, ["a", "blocked", t0 + m]).agents[0].since, t0, "a repeated report is not a new wait");
+  assert.equal(look(undefined, t0, ["a", "idle", t0 + m]).agents[0].since, t0, "a clock ahead of ours is not believed");
 
   assert.equal(L.timeFlags("blocked", 0, 5 * m - 1).alarm, false);
   assert.equal(L.timeFlags("blocked", 0, 5 * m).alarm, true);
@@ -758,4 +757,132 @@ test('time-in-status tracking and waiting / overtime / nap flags', async () => {
   assert.equal(L.waitText(7 * m), "7 分鐘");
   assert.equal(L.waitText(65 * m), "1 小時 5 分");
   assert.equal(L.waitText(NaN), "");
+  // The roster's mark is short enough to sit beside a name; its tip says it in full.
+  const mark = (status, minutes) => L.timeBadge({ status, since: 0 }, minutes * m);
+  assert.deepEqual(mark("blocked", 12), { kind: "alarm", text: "12 分", tip: "已等待 12 分鐘" });
+  assert.deepEqual(mark("working", 75), { kind: "overtime", text: "75 分", tip: "加班中，已連續工作 1 小時 15 分" });
+  assert.equal(mark("working", 130).text, "2 小時");
+  assert.deepEqual(mark("idle", 130), { kind: "nap", text: "zZz", tip: "打盹中，已閒置 2 小時 10 分" });
+  assert.equal(mark("working", 5), null);
+  assert.equal(mark("done", 500), null);
+});
+
+test("a shown status lasts long enough to read, except around a waiting agent", async () => {
+  const { settleStatuses, STATUS_DWELL } = await import("../mods/office/logic.js");
+  const t0 = 1_000_000;
+  let tracks;
+  const see = (status, at, since) => { const r = settleStatuses(tracks, [{ address: "a", status, since }], t0 + at); tracks = r.tracks; return [r.agents[0].status, r.agents[0].since - t0, r.nextAt - t0]; };
+  assert.deepEqual(see("idle", 0), ["idle", 0, Infinity]);
+  assert.deepEqual(see("working", 100), ["working", 100, Infinity], "how someone was found holds nothing back");
+  // A blip: held back, then forgotten when the old status returns.
+  assert.deepEqual(see("idle", 1000), ["working", 100, 100 + STATUS_DWELL]);
+  assert.deepEqual(see("working", 2000), ["working", 100, Infinity]);
+  // A real change shows once the time is up, with the time it really began.
+  assert.deepEqual(see("done", 3000, t0 + 3000), ["working", 100, 100 + STATUS_DWELL]);
+  assert.deepEqual(see("done", 100 + STATUS_DWELL, t0 + 3000), ["done", 3000, Infinity]);
+  // Waiting for the person, and no longer waiting, both show at once.
+  assert.deepEqual(see("blocked", 4200).slice(0, 2), ["blocked", 4200]);
+  assert.deepEqual(see("working", 4300).slice(0, 2), ["working", 4300]);
+});
+
+test("people walk along the aisles, not through desks, at an even pace", async () => {
+  const L = await import("../mods/office/logic.js");
+  // Furniture nobody may cross, in the places feet go. The desks of a row, sofas, tables, your desk.
+  const flat = (F) => {
+    const boxes = [];
+    for (let pod = 0; pod < F.rows * 2; pod++) { const r = L.podRect(pod); boxes.push([r.x + 6, r.y + 20, r.x + 90, r.y + 48]); }
+    const { x, y } = F.L.lo;
+    boxes.push([x + 44, y + 63, x + 93, y + 77], [x + 30, y + 27, x + 110, y + 38], [x + 30, y + 103, x + 110, y + 114], [x + 150, y + 15, x + 194, y + 30]);
+    return boxes;
+  };
+  const crosses = (path, boxes) => boxes.find(([l, t, r, b]) => path.slice(1).some((p, i) => Array.from({ length: 41 }, (_, k) => k / 40)
+    .some((k) => { const x = path[i][0] + (p[0] - path[i][0]) * k, y = path[i][1] + (p[1] - path[i][1]) * k; return x > l && x < r && y > t && y < b; })));
+  const feet = ([x, y, pose]) => [x, y + L.POSE_H[pose]];
+  const statuses = ["working", "blocked", "done", "idle", "tired"];
+  for (const pref of ["tall", "wide"]) for (const n of [4, 16]) for (const meeting of [null, { participants: ["p0", "p1", "p2", "p3"] }]) {
+    const all = Array.from({ length: n }, (_, i) => ({ address: `p${i}`, status: statuses[i % 5], space: "s", seq: i }));
+    const F = L.buildSceneFrame({ all, per: 16, cap: 4, seatsMap: Object.fromEntries(all.map((a, i) => [a.address, i])), ownerMap: { 0: "s", ...(n > 4 ? { 1: "s", 2: "s", 3: "s" } : {}) }, meeting, stageW: 800, stageH: 800, pref });
+    assert.equal(F.L.wide, pref === "wide");
+    const boxes = flat(F), places = [...F.placed.map((p) => p.place), [...L.DOOR, "stand"], ...["water", "cat"].map((kind) => L.errandSpot(kind, F.L.lo))];
+    for (const from of places) for (const to of places) {
+      const path = L.walkPath(F.net, feet(from), feet(to));
+      assert.deepEqual([path[0], path.at(-1)], [feet(from), feet(to)]);
+      const box = crosses(path, boxes);
+      assert.equal(box, undefined, `${pref} ${n} ${!!meeting}: ${from} -> ${to} by ${JSON.stringify(path)} crosses ${box}`);
+    }
+  }
+  // The 2.5D islands' table tops, as polygons.
+  const inside = ([x, y], poly) => { let hit = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit; } return hit; };
+  const tables = [0, 1].map((pod) => { const r = L.isoPodRect(pod); return [[22, 54], [94, 18], [128, 35], [56, 69]].map(([x, y]) => [r.x + x, r.y + y]); });
+  const isoFeet = ([x, y, pose]) => [x, y + L.POSE_H[pose] * L.ISO_CHAR_SCALE];
+  const spots = [...Array.from({ length: 8 }, (_, seat) => L.isoSpot({ status: "working" }, seat, 0)), ...L.ISO_LOUNGE_SPOTS, L.ISO_QUEUE_SPOTS.blocked[0], [...L.ISO_DOOR, "stand"], L.isoErrandSpot("water"), L.isoErrandSpot("window"), L.isoErrandSpot("cat")];
+  for (const from of spots) for (const to of spots) {
+    const path = L.walkPath(L.ISO_NET, isoFeet(from), isoFeet(to));
+    for (let i = 1; i < path.length; i++) for (let k = 0; k <= 40; k++) {
+      const at = [0, 1].map((d) => path[i - 1][d] + (path[i][d] - path[i - 1][d]) * k / 40);
+      assert.ok(!tables.some((t) => inside(at, t)), `${from} -> ${to} steps on a desk at ${at}`);
+    }
+  }
+});
+
+test("a walk turns at each waypoint, faces where it goes, and can be called back halfway", async () => {
+  const L = await import("../mods/office/logic.js");
+  const F = L.buildSceneFrame({ all: [{ address: "a", status: "idle", space: "s" }], per: 8, cap: 2, seatsMap: { a: 0 }, ownerMap: { 0: "s" }, stageW: 400, stageH: 700, pref: "tall" });
+  const who = (place) => [{ a: { address: "a" }, place }], opts = { view: "1F", net: F.net };
+  const sofa = F.at.a.place, desk = L.seatPlace(0);
+  let tracks = L.trackWalks({}, who(sofa), { ...opts, now: 0 });
+  assert.equal(L.walkStep(tracks.a, 0), null, "whoever is there at the first look just is");
+  assert.equal(L.walkDue(tracks, 0), Infinity);
+
+  tracks = L.trackWalks(tracks, who(desk), { ...opts, now: 1000 });
+  const steps = [];
+  for (let now = 1000; ; now = L.walkDue(tracks, now)) {
+    const step = L.walkStep(tracks.a, now);
+    if (!step) { assert.ok(now <= 1000 + L.WALK.longest + 1); break; }
+    steps.push(step);
+    // Rendering again on the way changes nothing.
+    assert.equal(L.trackWalks(tracks, who(desk), { ...opts, now }).a.walk, tracks.a.walk);
+  }
+  assert.ok(steps.length >= 4, "round the furniture");
+  assert.deepEqual(new Set(steps.map((s) => s.place[2])), new Set(["walk", "walkLeft", "walkRight", "walkUp"]));
+  assert.ok(steps.every((s) => `${s.place[2]}A` in L.POSE_H));
+  const [x, y] = steps.at(-1).place;
+  assert.deepEqual([x, y + 21], [desk[0], desk[1] + 16], "the last step ends with the feet under the chair");
+
+  // Even pace: a short way takes less time than a long one, unless it has to be hurried.
+  const time = (from, to) => { const t = L.trackWalks(L.trackWalks({}, who(from), { ...opts, now: 0 }), who(to), { ...opts, now: 0 }); return t.a.walk?.until ?? 0; };
+  assert.ok(Math.abs(time([42, 200, "stand"], [52, 200, "stand"]) - 10 / L.WALK.speed * 1000) < 1);
+  assert.ok(time(sofa, L.LOUNGE_SPOTS[1].map((v, i) => i === 1 ? v + F.L.lo.y : v)) < time(sofa, desk));
+
+  // Called back: from where they are, not from where they set out.
+  const halfway = L.walkDue(tracks, 1000) / 2 + 500;
+  const back = L.trackWalks(tracks, who(sofa), { ...opts, now: halfway }).a.walk;
+  assert.ok(back.until - halfway < tracks.a.walk.until - 1000);
+  // Another floor or size: simply there. So are people who asked for less motion.
+  assert.equal(L.trackWalks(tracks, who(sofa), { ...opts, view: "2F", now: 5000 }).a.walk, null);
+  assert.equal(L.trackWalks(tracks, who(sofa), { ...opts, now: 9000, still: true }).a.walk, null);
+});
+
+test("a stroll in the courtyard keeps to the path and arrives when the trip moves on", async () => {
+  const L = await import("../mods/office/logic.js");
+  const route = L.courtyardRoute("walk", 0);
+  let tracks = {}, at = 0;
+  for (const step of route) {
+    if (step.place) {
+      tracks = L.trackWalks(tracks, [{ a: { address: "a" }, place: step.place }], { view: "c", net: L.COURT_NET, pace: L.STROLL, now: at });
+      const until = tracks.a.walk?.until ?? at;
+      assert.ok(until - at <= step.duration + 1, `${step.place}: ${until - at} of ${step.duration} ms`);
+    }
+    at += step.duration;
+  }
+});
+
+test("walk directions: flat rooms have four, the 2.5D room is seen at an angle", async () => {
+  const { walkFace, WALK_FACES, ISO_WALK_FACES } = await import("../mods/office/logic.js");
+  assert.deepEqual([[9, 1], [-9, 1], [1, 9], [1, -9]].map(([x, y]) => walkFace(x, y)), ["Right", "Left", "", "Up"]);
+  assert.deepEqual([[20, 10], [-20, 10], [20, -10], [-20, -10], [1, 9], [9, 0], [-4, 16]].map(([x, y]) => walkFace(x, y, true)), ["Right", "Left", "UpRight", "UpLeft", "", "Right", "Left"]);
+  for (let deg = 0; deg < 360; deg += 5) {
+    const x = Math.cos(deg * Math.PI / 180), y = Math.sin(deg * Math.PI / 180);
+    assert.ok(WALK_FACES.includes(walkFace(x, y)) && ISO_WALK_FACES.includes(walkFace(x, y, true)));
+  }
 });

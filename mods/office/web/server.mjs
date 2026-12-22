@@ -16,11 +16,13 @@ import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from 'node:util';
-import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory, toolOf } from "../logic.js";
+import { DEMO, TALK_MS, TOOL_NAMES, demoAgents, isQuotaError, ORCHARD, parseTalkHistory, settleStatuses, toolOf } from "../logic.js";
 import { createBinResolver, executableCandidates } from "../bins.js";
+import { createFileCache } from "../file-cache.mjs";
 import { discoverSubagents } from "../subagents.mjs";
 import { discoverStandaloneAgents, readStandalonePeek } from "../providers/standalone.mjs";
 import { openFileCommand } from "../logic.js";
+import { appendTalk, readTalk } from "../talk-log.mjs";
 import { createOfficeActions } from "./actions.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +38,9 @@ const escapeAttr = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
 const splitDirs = (value) => String(value ?? "").split(delimiter).map((s) => s.trim()).filter(Boolean);
 const normPath = (value) => String(value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
+// Parsed transcripts, kept between readings.
+const transcriptCache = createFileCache();
+
 // In-memory ring of recent hook events (merged with hook-events.json on disk).
 const liveHookEvents = new Map();
 function recordHookEvent(ev) {
@@ -44,6 +49,8 @@ function recordHookEvent(ev) {
   const normalized = { ...ev, at };
   if (ev.sessionId) liveHookEvents.set(String(ev.sessionId), normalized);
   if (ev.cwd) liveHookEvents.set(normPath(ev.cwd), normalized);
+  // A new conversation's file isn't in the last folder scan yet.
+  if (["SessionStart", "UserPromptSubmit"].includes(ev.event)) transcriptCache.forgetScans();
   // Prune entries older than 30 minutes.
   const cutoff = Date.now() - 30 * 60000;
   for (const [k, v] of liveHookEvents) if ((v.at ?? 0) < cutoff) liveHookEvents.delete(k);
@@ -175,6 +182,14 @@ function refreshUsage() {
     .finally(() => { usageRunning = false; });
 }
 
+// The shown statuses and how long they have lasted (see settleStatuses).
+let statusTracks = {};
+function settled(agents, now) {
+  const shown = settleStatuses(statusTracks, agents, now);
+  statusTracks = shown.tracks;
+  return shown.agents;
+}
+
 async function collect() {
   const shared = await readJson(join(HOME, "shared.json"), {});
   // The panel's look, and its seat map (one per office size) so both show the same seats.
@@ -185,9 +200,7 @@ async function collect() {
     rosterGroup: shared['office.rosterGroup'] === 'flat' ? 'flat' : 'project',
   };
   refreshUsage();
-  let talkText = "";
-  try { talkText = await readFile(join(DATA, "talk.jsonl"), "utf8"); } catch { /* no history yet */ }
-  const history = parseTalkHistory(talkText, 100);
+  const history = parseTalkHistory(readTalk(DATA), 100);
   const talkHistory = history.slice(0, 30);
   // A file named `demo` in the data folder (or OFFICE_DEMO=1) swaps in the made-up office.
   let demo = /^(1|true|yes)$/i.test(process.env.OFFICE_DEMO ?? "") ? "" : null;
@@ -198,7 +211,7 @@ async function collect() {
     const hour = demo.match(/hour=(\d+)/)?.[1], floor = demo.match(/floor=(\d+)/)?.[1];
     const size = Math.min(60, Number(demo.match(/agents=(\d+)/)?.[1] ?? DEMO.length));
     return {
-      agents: demoAgents(size), spaces: [], names: {}, interns: {}, talks: [], talkHistory, meeting: null, usage, ...settings, demo: true, mode: "demo",
+      agents: settled(demoAgents(size), Date.now()), spaces: [], names: {}, interns: {}, talks: [], talkHistory, meeting: null, usage, ...settings, demo: true, mode: "demo",
       demoHour: hour === undefined ? null : Number(hour) % 24, demoFloor: floor === undefined ? null : Number(floor), at: Date.now(),
     };
   }
@@ -249,6 +262,7 @@ async function collect() {
             focused: !!(space.active && tab.active),
             pinned: !!(g?.pinned ?? t.pinned),
             seq: g?.created_ms ?? 0,
+            since: g?.status_ms ?? null,
             source: "herdr",
           });
         }
@@ -256,7 +270,7 @@ async function collect() {
     }
     const known = new Set(agents.map((a) => a.address));
     for (const g of Object.values(info)) if (g.labels?.["office.name"]) names[g.address] = g.labels["office.name"];
-    const discovered = await discoverSubagents({ agents, sessionMap }).catch(() => ({}));
+    const discovered = await discoverSubagents({ agents, sessionMap, cache: transcriptCache }).catch(() => ({}));
     Object.assign(interns, discovered);
     for (const g of Object.values(info)) {
       if (!g.parent || g.state !== "live" || !g.status || !known.has(g.parent)) continue;
@@ -270,7 +284,7 @@ async function collect() {
 
   // Always discover standalone sessions (Claude Code, Codex, VS Code, t3code, Orca, agy)
   // and merge non-duplicate external agents alongside Herdr (or run standalone without Herdr).
-  const standalone = await discoverStandaloneAgents({ home: homedir(), claudeDirs, codexDirs, hookEvents }).catch(() => ({ agents: [], interns: {}, spaces: [] }));
+  const standalone = await discoverStandaloneAgents({ home: homedir(), claudeDirs, codexDirs, hookEvents, cache: transcriptCache }).catch(() => ({ agents: [], interns: {}, spaces: [] }));
   const mappedTranscripts = new Set(Object.values(sessionMap ?? {}).map((v) => normPath(v?.transcript)).filter(Boolean));
   let standaloneAdded = 0;
   for (const ext of standalone.agents ?? []) {
@@ -300,7 +314,7 @@ async function collect() {
   const talks = history.filter((x) => now - x.at < TALK_MS).reverse();
   const meeting = await readJson(join(DATA, "meeting.json"), null);
   const mode = herdrAvailable ? (standaloneAdded > 0 ? "hybrid" : "herdr") : "standalone";
-  return { agents, spaces, names, interns, talks, talkHistory, meeting, usage, ...settings, demo: false, mode, demoHour: null, demoFloor: null, at: now };
+  return { agents: settled(agents, now), spaces, names, interns, talks, talkHistory, meeting, usage, ...settings, demo: false, mode, demoHour: null, demoFloor: null, at: now };
 }
 
 // Several windows polling at once share one reading.
@@ -321,11 +335,15 @@ function inside(root, rel) {
   return full.startsWith(resolve(root) + sep) ? full : null;
 }
 
+// Pictures are used straight from the cache and refreshed behind the scenes: asking again at every change of pose
+// leaves a walking figure blank for a moment. Everything else is checked each time.
+const PICTURE_CACHE = "max-age=60, stale-while-revalidate=604800";
+
 async function sendFile(res, path) {
   if (!path) return send(res, 404, "not found");
   try {
     const body = await readFile(path);
-    res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "cache-control": "no-cache" });
+    res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "cache-control": extname(path) === ".svg" ? PICTURE_CACHE : "no-cache" });
     res.end(body);
   } catch { send(res, 404, "not found"); }
 }
@@ -375,22 +393,8 @@ async function atomicWrite(path, content) {
   await rename(tmp, path);
 }
 
-export function createTalkWriter(directory) {
-  let queue = Promise.resolve();
-  return (entry) => {
-    const task = queue.then(async () => {
-      await mkdir(directory, { recursive: true });
-      let text = "";
-      try { text = await readFile(join(directory, "talk.jsonl"), "utf8"); } catch (e) { if (e.code !== "ENOENT") throw e; }
-      const lines = text.split("\n").filter(Boolean);
-      lines.push(JSON.stringify(entry));
-      await atomicWrite(join(directory, "talk.jsonl"), lines.slice(-100).join("\n") + "\n");
-    });
-    queue = task.catch(() => {});
-    return task;
-  };
-}
-const writeTalk = createTalkWriter(DATA);
+// The message has been sent by then: a log that fails must not make it look otherwise.
+const writeTalk = async (entry) => { try { appendTalk(DATA, entry); } catch { /* only the log */ } };
 
 const officeAction = createOfficeActions({ hc: runHc, herdr: runHerdrApp, readState: state,
   knownAgents: async () => discoverKnownAgents(), updateShared, writeTalk,

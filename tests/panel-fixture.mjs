@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 
 let props = {}, checking = true, now = 10000, historySource = null, liveAgents = [], liveTerminals = [];
-const notifications = [];
+const notifications = [], execs = [];
 const assetPaths = [];
 const store = {}, writes = [], after = [], every = [], ids = new Set(), jobs = [], nodes = new Map(), actions = [], text = [];
 const context = createContext({ console, setTimeout, Date: class extends Date { static now() { return now; } } });
@@ -31,7 +31,7 @@ const api = {
     agents: () => liveAgents, terminals: () => liveTerminals, spaces: () => [], panes: () => [], knownAgents: async () => [],
     theme: () => new Proxy({}, { get: () => "#888888" }), props: () => props,
     run: (...args) => actions.push(args), openOverlay() {}, closeOverlay: (id) => actions.push(["close", id]), notify: (value) => notifications.push(value),
-    exec: async () => ({ stdout: "{}", code: 0 }), hc: async () => ({ stdout: "{}", code: 0 }),
+    exec: async (...args) => { execs.push(args); return { stdout: "{}", code: 0 }; }, hc: async () => ({ stdout: "{}", code: 0 }),
     home: () => "C:/Users/test", appHome: () => "C:/Users/test/.config/herdr-app", checking: () => checking,
     shared: (key) => store[key], setShared: (key, value) => { store[key] = value; writes.push(key); },
     readTextFile: async (file) => file.endsWith("/talk.jsonl") ? historySource : null, layout: () => null, window: () => ({ platform: "windows" }),
@@ -71,6 +71,9 @@ for (const id of ["office-usage", "office-history", "office-talk-history", "offi
 
 jobs.length = 0;
 historySource = Array.from({ length: 40 }, (_, at) => JSON.stringify({ at, from: "you", to: "t1", text: `message ${at}` })).join("\n") + "\n{partial";
+const support = modules.get(new URL("../mods/office/view-support.js", import.meta.url).href).namespace;
+await support.logTalk({ at: 1, from: "you", to: "t1", text: "你好" });
+assert.deepEqual([...execs.at(-1)[1]], ["C:/Users/test/.config/herdr-app/mods/office/talk-log.mjs", "C:/Users/test/.config/herdr-app/data/office", '{"at":1,"from":"you","to":"t1","text":"你好"}']);
 const historyView = render({ talkHistory: true, overlay: "history" });
 await jobs.shift()(cx);
 assert.equal(historyView.history.length, 30);
@@ -95,7 +98,7 @@ after.length = 0;
 view.courtyardNext = Infinity;
 view.scheduleTick(cx);
 assert.equal(after.length, 0, "stationary scene needs no animation timer");
-view.walking.a = now + 1400;
+view.walkAt = now + 1400;
 view.entering.b = now;
 store["office.reserved"] = [{ until: now + 2000 }];
 view.pendingSeats = { key: "2", seats: { a: 0 } };
@@ -111,7 +114,7 @@ assert.equal(view.entering.b, undefined);
 assert.equal(after[0].delay, 1100);
 now += 1100;
 after.shift().fn(cx);
-assert.equal(view.walking.a, undefined);
+assert.equal(view.walkAt, Infinity);
 assert.equal(after[0].delay, 600);
 now += 600;
 after.shift().fn(cx);
@@ -129,6 +132,25 @@ view.poll(cx); await jobs.shift()(cx);
 assert.equal(notifications.length, 1); assert.equal(notifications[0].title, 'Agent 恢復精神');
 view.poll(cx); await jobs.shift()(cx);
 assert.equal(notifications.length, 1);
+// A status that changes right after another waits its turn, and wakes the panel when it is due.
+liveAgents = [{ address: 'held', app: 'codex', status: 'idle', since: now - 1000 }];
+view.people(); now += 1000;
+liveAgents[0] = { ...liveAgents[0], status: 'working', since: now };
+assert.deepEqual([view.people()[0].status, view.people()[0].since], ['working', now]);
+now += 1000; liveAgents[0] = { ...liveAgents[0], status: 'idle', since: now };
+assert.equal(view.people()[0].status, 'working');
+after.length = 0; view.scheduleTick(cx);
+assert.equal(after[0].delay, 3000);
+now += 3000; after.shift().fn(cx);
+assert.equal(view.people()[0].status, 'idle');
+liveAgents[0] = { ...liveAgents[0], status: 'blocked' };
+assert.equal(view.people()[0].status, 'blocked');
+// The roster marks a long wait, by Herdr's own clock.
+liveAgents = [{ address: 'late', app: 'codex', space: 's', status: 'blocked', since: now - 7 * 60000 }];
+view.roster(view.people(), api.herdr.theme(), { offices: 1, floor: 0, officeOf: { late: 0 }, trips: {} });
+assert.equal(nodes.get('mark-late').attrs.tooltip, '已等待 7 分鐘');
+assert.ok(text.includes('7 分'));
+liveAgents = []; view.people(); after.length = 0; view.tickAt = null;
 const saved = writes.length;
 view.saveSeats();
 view.scheduleTick(cx);

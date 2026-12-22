@@ -21,13 +21,14 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, spaces, theme, run, props, openOverlay, closeOverlay, appHome, checking, shared, setShared, readTextFile, notify, layout as currentLayout } from "herdr";
 import * as fs from "fs/promises";
 import {
-  SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H, WALK,
+  SCENE_W, WALL_H, LOUNGE_H, FILL_H, MEET_H, TALK_MS, TOOL_NAMES, toolOf, meetingOn, POSE_H,
   STATUS, ORDER, ARCHETYPES, assignDefaultNames, detectPanelDock, sceneFootLabels, footLabelBox, assignPalettes, projectGroupOf, groupRoster, footText, offDesk, paletteOf, task, POD_W, POD_H, PODS_PER_ROW, SEATS_PER_POD, DESK_PAD, tagWidth,
   packTags, seatAt, podRect, assignSeats, podsPerOffice, demoAgents, ERRANDS, clockText, DEMO,
   inferActivity, rackStatus, RACK, queueLabel, skySuffix, worldArt, seasonalWorld, recoveryText, nextInQueue, isQuotaError, RUGS, stepErrands, buildSceneFrame,
-  ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, buildIsoSceneFrame,
+  ISO_W, ISO_H, ISO_POD_W, ISO_POD_H, ISO_CHAR_SCALE, ISO_RACK, ISO_DESK_CARD, isIsoStyle, isoPodRect, isoSeatAt, isoInternOffset, isoQueueLabel, isoSceneFootLabels, isoBehindPods,
+  trackWalks, walkStep, walkDue, settleStatuses, timeBadge, badgeSignature,
 } from "./logic.js";
-import { statusColor, styleOf, layoutOf, phaseNow, whoIs, startAgent, runNode } from "./view-support.js";
+import { statusColor, styleOf, layoutOf, phaseNow, whoIs, startAgent, readTalk, runNode } from "./view-support.js";
 import { overlays } from "./overlays.js";
 import { usageView } from "./usage-view.js";
 import { courtyardView } from "./courtyard-view.js";
@@ -85,8 +86,8 @@ export default class Office extends View {
     this.stageH = 640;
     this.hovered = null;
     this.usage = null;
-    // Walking: where each agent stood last render, and until when it is walking.
-    this.last = {};
+    // Who is on their way (trackWalks), and where this render draws them (address -> walkStep).
+    this.tracks = {};
     this.walking = {};
     this.tickCx = cx;
     if (props()?.talkHistory) return this.initTalkHistory(cx);
@@ -117,15 +118,25 @@ export default class Office extends View {
     this.refresh(cx);
     cx.timer.every(60000, (cx) => this.refresh(cx));
     cx.timer.every(2000, (cx) => this.errandTick(cx));
-    // The wall clock, and the sky when the hour turns.
-    cx.timer.every(10000, (cx) => { const c = clockText(); if (c !== this.clock) { this.clock = c; cx.notify(); } });
+    // The wall clock, the sky when the hour turns, and the marks of a long wait in the roster.
+    cx.timer.every(10000, (cx) => {
+      const c = clockText(), marks = badgeSignature(this.people(), Date.now());
+      if (c !== this.clock || marks !== this.marks) { this.clock = c; this.marks = marks; cx.notify(); }
+    });
   }
 
   // The agents to draw: the real ones, or the made-up office while previewing.
   // Quota/rate-limit errors arrive from Herdr as `blocked`, so cross-check `terminals()` to
   // mark them as `tired` (slumped at their own desk) instead of waiting for a reply.
+  // `since` comes from Herdr; a status that just changed may be held for a moment (settleStatuses).
   people() {
-    if (this.demo) return this.demo;
+    const shown = settleStatuses(this.statusTracks, this.demo ?? this.reported(), Date.now());
+    this.statusTracks = shown.tracks;
+    this.statusNext = shown.nextAt;
+    return shown.agents;
+  }
+
+  reported() {
     const byAddr = Object.fromEntries(terminals().map((t) => [t.address, t]));
     return agents().map((a) => {
       const term = byAddr[a.address];
@@ -268,7 +279,7 @@ export default class Office extends View {
       } catch { /* no data folder yet */ }
       try {
         const now = Date.now();
-        const talks = ((await readTextFile(`${base}/talk.jsonl`)) ?? "").trim().split("\n")
+        const talks = (await readTalk()).trim().split("\n")
           .map((l) => { try { return JSON.parse(l); } catch { return null; } })
           .filter((x) => x && now - x.at < TALK_MS);
         const sig = talks.map((x) => x.at).join(",");
@@ -324,14 +335,17 @@ export default class Office extends View {
 
   // An intern: a smaller character beside its parent, posed by its own status; hover for its task.
   // `s` is scene coordinate scale; `spriteScale` is character visual scale (larger in 2.5D iso).
+  // It keeps up with a parent who is on their way.
   intern(x, i, parentPlace, s, key, parent, spriteScale = s, iso = false) {
+    const step = this.walking[parent?.address];
+    parentPlace = step?.place ?? parentPlace;
     const k = 0.72, ks = spriteScale * k;
     const w = Math.round(16 * ks), h = Math.round(21 * ks);
     const OFF = [[-19, 0], [19, 0], [-28, 6], [28, 6]];
     const [dx, dy] = iso ? isoInternOffset(parentPlace, i) : OFF[i % OFF.length];
     const [px, py, ppose] = parentPlace;
     const scaleRatio = spriteScale / s;
-    const parentH = (ppose === "type" ? 16 : POSE_H[ppose] ?? 21) * scaleRatio;
+    const parentH = (POSE_H[ppose] ?? 21) * scaleRatio;
     const top = py + parentH - 21 * k * scaleRatio + dy;
     const pal = paletteOf(x.id);
     const figure = x.status === "blocked"
@@ -343,7 +357,7 @@ export default class Office extends View {
     const tip = x.kind !== "hc" ? `子代理（${x.type}）：${x.text}\n點一下前往主代理` : `子 Agent（${x.type}）：${x.text}`;
     return div().id(`in-${x.id}-${key}`).absolute()
       .left(Math.round((px + dx) * s - w / 2)).top(Math.round(top * s)).w(w).h(h)
-      .transition("left", WALK).transition("top", WALK)
+      .map((el) => this.slide(el, step))
       .tooltip(tip)
       .when(x.kind === "hc", (el) => el.on_click(() => run("terminal.peek", { terminal: x.id }))
         .on_mouse_down("right", (_e, cx) => { this.internMenu(x); cx.stop_propagation(); }))
@@ -410,11 +424,17 @@ export default class Office extends View {
       .child(div().absolute().top(0).left(0).loop("opacity", { from: -8, to: 9, period, easing: "linear" }).child(b));
   }
 
+  // Slides an element along the walker's current stretch of the aisle, else puts it there at once.
+  slide(el, step) {
+    const policy = { duration: step?.ms || 1, easing: "linear" };
+    return el.transition("left", policy).transition("top", policy);
+  }
+
   figure(pose, pal, s, iso = false) {
     const w = Math.round(16 * s);
-    if (pose === "walk") return div().relative().w(w).h(Math.round(21 * s))
-      .child(div().absolute().left(0).loop("top", { from: 0, to: -1.5 * s, period: 300 })
-        .child(this.flip(this.sprite("walkA", pal, s, iso), this.sprite("walkB", pal, s, iso), w, Math.round(21 * s), 360)));
+    if (pose.startsWith("walk")) return div().relative().w(w).h(Math.round(21 * s))
+      .child(div().absolute().left(0).loop("top", { from: 0, to: -1.5 * s, period: 240 })
+        .child(this.flip(this.sprite(`${pose}A`, pal, s, iso), this.sprite(`${pose}B`, pal, s, iso), w, Math.round(21 * s), 240)));
     if (pose === "type") return this.flip(this.sprite("typeA", pal, s, iso), this.sprite("typeB", pal, s, iso), w, Math.round(16 * s), 500);
     if (pose === "typeFront") return div().relative().w(w).h(Math.round(16 * s))
       .child(div().absolute().left(0).loop("top", { from: 0, to: -0.7 * s, period: 520 }).child(this.sprite("typeFront", pal, s, iso)));
@@ -427,16 +447,18 @@ export default class Office extends View {
   }
 
   // Only what needs the person gets a sign: a waiting or a finished agent.
-  sign(a, t) {
+  // `onTheWay`: "done" is only its mark then, so it can't cover someone else's "waiting for you".
+  sign(a, t, onTheWay = false) {
     const st = STATUS[a.status];
     if (!st?.mark) return null;
+    const short = onTheWay && a.status !== "blocked";
     const color = t[a.status];
     const el = this.speechBubble(
       h_flex().h(19).px(7).gap(3).rounded(10).items_center().bg(color).text_color(t.background)
-        .text_size(11).font_semibold().child(st.mark).child(st.label),
+        .text_size(11).font_semibold().child(st.mark).when(!short, (el) => el.child(st.label)),
       color,
     );
-    return a.status === "blocked" ? el.loop("opacity", { from: 0.45, to: 1, period: 900 }) : el;
+    return a.status === "blocked" ? el.loop("opacity", { from: 0.75, to: 1, period: 900 }) : el;
   }
 
   rackLight(list, lo, s, iso = false) {
@@ -454,20 +476,21 @@ export default class Office extends View {
   // `key` changes with the layout and scale, so a resize starts the characters afresh where
   // they belong; within one layout the same element moves, and the move is animated.
   character(a, place, s, t, key, name, extra, queue = null, palette = paletteOf(a.address), spriteScale = s, iso = false) {
-    const [x, y, finalPose] = place;
-    const pose = this.walking[a.address] ? "walk" : finalPose;
+    const step = this.walking[a.address];
+    const [x, y, pose] = step?.place ?? place;
+    if (step) queue = null; // its sign is placed for where it is going
     const pal = palette;
-    const h = Math.round((pose === "type" ? 16 : POSE_H[pose] ?? 21) * spriteScale);
+    const h = Math.round((POSE_H[pose] ?? 21) * spriteScale);
     const w = Math.round(16 * spriteScale);
     const hovered = this.hovered === a.address;
-    const isoHideQueueSign = iso && !hovered && !extra && queue;
+    const isoHideQueueSign = iso && !hovered && !extra && (queue || step);
     const label = hovered || extra === false || isoHideQueueSign || queue && !queue.show
       ? null
-      : extra ?? this.sign(a, t);
+      : extra ?? this.sign(a, t, !!step);
     const picked = a.focused && !hovered;
     return div().id(`ag-${a.address}-${key}`).absolute()
       .left(Math.round(x * s - w / 2)).top(Math.round(y * s)).w(w).h(h)
-      .transition("left", WALK).transition("top", WALK)
+      .map((el) => this.slide(el, step))
       .on_click(() => run("agent.focus", { terminal: a.address }))
       .on_mouse_down("right", (_e, cx) => { this.menu(a); cx.stop_propagation(); })
       .on_hover((on, cx) => { this.hovered = on ? a.address : this.hovered === a.address ? null : this.hovered; cx.notify(); })
@@ -483,8 +506,8 @@ export default class Office extends View {
   }
 
   footName(a, place, s, name, minX, maxX, layoutBox) {
-    if (!offDesk(place[2]) || this.hovered === a.address) return null;
-    const poseH = this.walking[a.address] ? 21 : POSE_H[place[2]] ?? 21;
+    if (!offDesk(place[2]) || this.walking[a.address] || this.hovered === a.address) return null;
+    const poseH = POSE_H[place[2]] ?? 21;
     const box = layoutBox ?? footLabelBox({ place, poseH, scale: s, minX, maxX, width: Math.max(0, Math.min(62, maxX - minX - 6)) });
     return div().id(`foot-${a.address}`).absolute().left(box.left).top(box.top).w(box.width).flex().justify_center()
       .when(!!box.leader, (el) => el.child(div().id(`leader-${a.address}`).absolute().left(box.leader.x-box.left).top(box.leader.top-box.top).w(1).h(box.leader.height).bg(styleOf().ui.labelBorder)))
@@ -602,21 +625,22 @@ export default class Office extends View {
   scheduleTick(cx = this.tickCx) {
     if (!cx || checking()) return;
     const now = Date.now(), held = shared("office.reserved") ?? [];
-    const due = Math.min(this.pendingSeats ? now : Infinity, ...Object.values(this.walking),
-      ...Object.values(this.entering).map((since) => since + 300), this.courtyardNext ?? Infinity,
+    const due = Math.min(this.pendingSeats ? now : Infinity, this.walkAt ?? Infinity,
+      ...Object.values(this.entering).map((since) => since + 300), this.courtyardNext ?? Infinity, this.statusNext ?? Infinity,
       ...held.map((r) => r.until));
     if (!Number.isFinite(due) || (this.tickAt != null && this.tickAt <= due)) return;
     const token = this.tickToken = (this.tickToken ?? 0) + 1;
     this.tickAt = due;
-    cx.timer.after(Math.max(1, due - now), (cx) => {
+    cx.timer.after(Math.max(1, Math.ceil(due - now)), (cx) => {
       if (token !== this.tickToken) return;
       this.tickAt = null;
       this.tickCx = cx;
       const now = Date.now();
       let changed = false;
-      for (const [id, until] of Object.entries(this.walking)) if (until <= now) { delete this.walking[id]; changed = true; }
+      if (this.walkAt <= now) { this.walkAt = Infinity; changed = true; } // the next stretch, or they are there
       for (const [id, since] of Object.entries(this.entering)) if (since + 300 <= now) { delete this.entering[id]; changed = true; }
       if (this.courtyardNext <= now) { this.courtyardNext = Infinity; changed = true; }
+      if (this.statusNext <= now) { this.statusNext = Infinity; changed = true; }
       if ((shared("office.reserved") ?? []).some((r) => r.until <= now)) changed = true;
       this.saveSeats();
       if (changed) cx.notify();
@@ -800,14 +824,15 @@ export default class Office extends View {
         .on_click((_e, cx) => { this.showUsage = true; this.showCourtyard = false; cx.notify(); }));
   }
 
-  trackWalk(placed, key) {
+  sendWalkers(people, { unit = 1, ...options }) {
     const now = Date.now();
-    for (const { a, place: [x, y] } of placed) {
-      const prev = this.last[a.address], here = `${Math.round(x)},${Math.round(y)}`;
-      if (prev?.key !== key) delete this.walking[a.address];
-      else if (prev.at !== here) this.walking[a.address] = now + WALK.duration;
-      this.last[a.address] = { key, at: here };
+    this.tracks = trackWalks(this.tracks, people, { ...options, unit, now });
+    this.walking = {};
+    for (const { a } of people) {
+      const step = walkStep(this.tracks[a.address], now, unit);
+      if (step) this.walking[a.address] = step;
     }
+    this.walkAt = walkDue(this.tracks, now);
   }
 
   scene(all, t, P) {
@@ -815,18 +840,15 @@ export default class Office extends View {
     const m = P.meeting;
     const style = styleOf().id;
     const iso = isIsoStyle(style);
-    const rawFrame = buildSceneFrame({
-      all, floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips: P.trips,
+    const frame = buildSceneFrame({
+      all, floor, per: P.per, cap: P.cap, seatsMap: A.seats, ownerMap: A.owner, meeting: m, trips: P.trips, iso,
       talks: this.talks, errands: this.errands, entering: this.entering, stageW: this.stageW, stageH: this.stageH, pref: layoutOf().id,
     });
-    const frame = iso
-      ? buildIsoSceneFrame(rawFrame, { stageW: this.stageW, stageH: this.stageH, talks: this.talks, errands: this.errands, entering: this.entering, meeting: m })
-      : rawFrame;
     const { list, owner, rows, L, placed, inside, colors, counts, legend, spaceNames, at, base, gateOpen, farPlates } = frame;
     const s = L.s, lo = L.lo, mo = L.mo, phase = phaseNow(this.demoHour ?? null);
     const charScale = iso ? s * ISO_CHAR_SCALE : s;
     const key = `${floor}-${iso ? "iso" : (L.wide ? "w" : "t")}${Math.round(s * 100)}`;
-    this.trackWalk(inside, key);
+    this.sendWalkers(inside, { view: key, net: frame.net, unit: frame.unit, iso });
     const names = this.names(), palettes = assignPalettes(all);
     const interns = this.interns(list);
     const extra = (p) => {
@@ -843,7 +865,12 @@ export default class Office extends View {
     const footBoxes = iso
       ? isoSceneFootLabels(inside, { scale: s, maxX: L.w * s, maxY: L.h * s, names, walking: this.walking })
       : sceneFootLabels(inside, { scale: s, maxX: L.w * s, maxY: L.h * s, lo, names, walking: this.walking });
-    const byDepth = [...inside].sort((p, q) => p.place[1] - q.place[1]);
+    // Where each one is drawn now: on their way, or where they belong.
+    const placeNow = (p) => this.walking[p.a.address]?.place ?? p.place;
+    // Among people on the move, nobody covers the one who is coming to ask you something.
+    const asking = (p) => this.walking[p.a.address] && p.a.status === "blocked" ? 1000 : 0;
+    const depth = (p) => { const [, y, pose] = placeNow(p); return y + (POSE_H[pose] ?? 21) * frame.unit + asking(p); };
+    const byDepth = [...inside].sort((p, q) => depth(p) - depth(q));
     const px = (n) => Math.round(n * s);
     const sky = skySuffix(style, phase);
     const hasBlocked = list.some((a) => a.status === "blocked");
@@ -921,7 +948,8 @@ export default class Office extends View {
             .bg("#ef4444").border(1).border_color("#ffffff").text_color("#ffffff").text_size(FS.head).font_semibold()
             .flex().items_center().justify_center().loop("opacity", { from: 0.65, to: 1, period: 900 }).child("!")
         : null;
-      const visibleActors = byDepth.filter((p) => !(["blocked", "done"].includes(p.a.status) && !p.meeting && next && p.a.address !== next.address));
+      const visibleActors = byDepth.filter((p) => !(["blocked", "done"].includes(p.a.status) && !p.meeting && !this.walking[p.a.address] && next && p.a.address !== next.address));
+      const actor = (p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : isoQueueLabel(p.a.status, p.place, s, p.isQueueHead), palettes[p.a.address], charScale, true);
       const deskFront = deskActive && next
         ? div().id("iso-desk-front").absolute().left(px(dc.x)).top(px(dc.y))
             .child(image("mods/office/img/iso/your-desk-front.svg").w(px(dc.w)).h(px(dc.h - 24)))
@@ -940,11 +968,12 @@ export default class Office extends View {
         .when(!!m?.last_speech && Date.now() - m.last_speech.at < TALK_MS, (el) => el.child(div().absolute().left(px(180)).top(px(52)).child(this.bubble(`${names[m.last_speech.speaker] ?? m.last_speech.speaker}：${m.last_speech.text}`, t))))
         .children(inside.filter((p) => !p.meeting && !p.talk && p.seat != null && p.seat < npods * SEATS_PER_POD).map((p) => this.screen(p.a, p.seat, s, true)).filter(Boolean))
         .children(this.seatSpots(npods, new Set(all.filter((a) => P.officeOf[a.address] === floor).map((a) => A.seats[a.address] - base)), owner, spaceNames, base, P.cap, s, t, true))
-        .children(visibleActors.map((p) => this.character(p.a, p.place, s, t, key, names[p.a.address], extra(p), p.meeting ? null : isoQueueLabel(p.a.status, p.place, s, p.isQueueHead), palettes[p.a.address], charScale, true)))
+        .children(visibleActors.filter((p) => isoBehindPods(placeNow(p))).map(actor))
         .children(isoPodsFront)
         .when(!!deskFront, (el) => el.child(deskFront))
+        .children(visibleActors.filter((p) => !isoBehindPods(placeNow(p))).map(actor))
         .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a, charScale, true))))
-        .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
+        .children(inside.filter((p) => !this.walking[p.a.address] && (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
         .children(inside.filter((p) => p.meeting || !["blocked", "done"].includes(p.a.status)).map((p) => this.footName(p.a, p.place, s, names[p.a.address], 4, L.w * s - 4, footBoxes[p.a.address])).filter(Boolean))
         // Paint Your Desk chrome overlays above actors & chair front so nothing clips the focal card chrome.
         .when(!!deskBadge, (el) => el.child(deskBadge))
@@ -977,7 +1006,7 @@ export default class Office extends View {
       .children(this.pods(npods, s, true))
       .children([...new Set([...farPlates, ...inside.filter((p) => p.seat != null && seatAt(p.seat).north && this.walking[p.a.address])])].map((p) => this.plate(p.a, p.seat, s, names[p.a.address], false)))
       .children(inside.flatMap((p) => (interns[p.a.address] ?? []).slice(0, 4).map((x, i) => this.intern(x, i, p.place, s, key, p.a))))
-      .children(inside.filter((p) => (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
+      .children(inside.filter((p) => !this.walking[p.a.address] && (interns[p.a.address] ?? []).length > 4).map((p) => this.moreInterns(interns[p.a.address].length - 4, p.place, s)))
       .children(inside.map((p) => this.footName(p.a, p.place, s, names[p.a.address], p.place[0] >= lo.x + 141 ? (lo.x + 141) * s : 0, p.place[0] >= lo.x + 141 ? (lo.x + SCENE_W) * s : L.w * s, footBoxes[p.a.address])).filter(Boolean))
       .children(inside.filter((p) => this.hovered === p.a.address).map((p) => this.hoverName(p.a, p.place, s, t, names[p.a.address], L.w * s, palettes[p.a.address])));
   }
@@ -991,7 +1020,9 @@ export default class Office extends View {
     for (const a of list) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
     const groups = groupRoster(sorted, colors), mode = shared('office.rosterGroup') === 'flat' ? 'flat' : 'project';
     const isoModern = isIsoStyle(styleOf().id);
+    const now = Date.now();
     const row = (a, groupLabel = null) => {
+          const mark = timeBadge(a, now);
           const color = statusColor(t, a.status);
           const name = names[a.address];
           const outside = !!P.trips[a.address]?.place;
@@ -1024,6 +1055,12 @@ export default class Office extends View {
               .hover((st) => st.bg(t.raised))
               .on_click((_e, cx) => { this.rename(a); cx.stop_propagation(); })
               .child(svg("mods/workspace-chrome/square-pen.svg").size(12).text_color(t.muted))))
+            .when(!!mark, (el) => el.child(div().id(`mark-${a.address}`).flex_none().px(5).rounded(8).tooltip(mark.tip)
+              .text_size(FS.cap).font_semibold().whitespace_nowrap()
+              .bg(mark.kind === "alarm" ? t.blocked : "#00000000")
+              .text_color(mark.kind === "alarm" ? "#ffffff" : mark.kind === "overtime" ? t.working : t.dim)
+              .when(mark.kind === "alarm", (el) => el.loop("opacity", { from: 0.8, to: 1, period: 1200 }))
+              .child(mark.text)))
             .child(h_flex().w(62).flex_none().justify_end().gap(5).items_center().text_size(FS.body).font_semibold().text_color(color)
               .child(div().w(6).h(6).rounded(3).bg(color))
               .child(STATUS[a.status]?.label ?? a.status));

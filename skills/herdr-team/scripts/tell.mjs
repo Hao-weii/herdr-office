@@ -10,14 +10,14 @@
 // knows where to reply.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TOOLS = { "claude-code": "Claude Code", codex: "Codex", antigravity: "agy" };
 const ALIASES = { claude: "claude-code", "claude-code": "claude-code", codex: "codex", agy: "antigravity", antigravity: "antigravity" };
-const LOG = join(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"), "data", "office", "talk.jsonl");
+const APP_HOME = process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app");
 
 // Finds `hc` even inside agent subshells (e.g. Codex on Windows) that strip user PATH entries.
 export function resolveHc(env = process.env, platform = process.platform, exists = existsSync) {
@@ -104,17 +104,15 @@ function resolveTarget(to, list) {
   throw new Error(`no teammate called "${to}". Run: node tell.mjs who`);
 }
 
-function log(entry) {
+// The office's talk-log.mjs does the writing. Where the office isn't installed, just add the line:
+// never rewrite the file, or lines other agents are adding at that moment get lost.
+export async function log(entry, appHome = APP_HOME) {
+  const directory = join(appHome, "data", "office");
   try {
-    mkdirSync(join(LOG, ".."), { recursive: true });
-    appendFileSync(LOG, JSON.stringify(entry) + "\n");
-    // Keep only the latest 100 lines.
-    const lines = readFileSync(LOG, "utf8").trim().split("\n");
-    if (lines.length > 100) {
-      const tmp = `${LOG}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmp, lines.slice(-100).join("\n") + "\n");
-      renameSync(tmp, LOG);
-    }
+    const office = await import(pathToFileURL(join(appHome, "mods", "office", "talk-log.mjs"))).catch(() => null);
+    if (office) return office.appendTalk(directory, entry);
+    mkdirSync(directory, { recursive: true });
+    appendFileSync(join(directory, "talk.jsonl"), JSON.stringify(entry) + "\n");
   } catch { /* the message itself matters more than the log */ }
 }
 
@@ -133,7 +131,7 @@ if (isMain) {
       const target = resolveTarget(cmd, teammates());
       if (target.status === "blocked") throw new Error(`${target.address} is waiting for the person (blocked); don't interrupt it`);
       deliver(target.address, text);
-      log({ at: Date.now(), from: process.env.HC_TERMINAL_ID ?? null, to: target.address, text: text.slice(0, 120) });
+      await log({ at: Date.now(), from: process.env.HC_TERMINAL_ID ?? null, to: target.address, text: text.slice(0, 120) });
       console.log(`sent to ${target.address} (${target.tool}${target.name ? `, ${target.name}` : ""})`);
     }
   } catch (e) {

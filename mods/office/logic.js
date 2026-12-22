@@ -58,7 +58,11 @@ export const TALK_MS = 10000;
 export const TOOL_NAMES = { "claude-code": "Claude Code", claude: "Claude Code", codex: "Codex", antigravity: "agy", agy: "agy" };
 export const toolOf = (a) => TOOL_NAMES[a.app] ?? TOOL_NAMES[a.program?.key] ?? a.program?.name ?? a.app ?? "Agent";
 export const meetingOn = (m) => !!m && (m.status === "running" || m.status === "summarizing") && Date.now() - (m.updated_at ?? 0) < 40 * 60000;
-export const POSE_H = { walkA: 21, walkB: 21, walk: 21, stand: 21, standBack: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
+export const POSE_H = { stand: 21, standBack: 21, wave: 21, waveA: 21, waveB: 21, cheer: 21, sofa: 19, back: 16, type: 16, typeA: 16, typeB: 16, typeFront: 16, slumpFront: 16, slumpBack: 16 };
+// Seen walking toward us, away, or sideways; the 2.5D cast is drawn at an angle, so its back view
+// has a side too. Each is two frames, A and B.
+export const WALK_FACES = ["", "Up", "Left", "Right"], ISO_WALK_FACES = ["", "Left", "Right", "UpLeft", "UpRight"];
+for (const face of new Set([...WALK_FACES, ...ISO_WALK_FACES])) for (const frame of ["", "A", "B"]) POSE_H[`walk${face}${frame}`] = 21;
 export const PALETTES = 12;
 export const DOCKS = [
   { id: 'left', label: '左' },
@@ -203,7 +207,6 @@ export function layoutFootLabels(items, { maxY = Infinity, tagH = 16, gapX = 3, 
   }
   return Object.fromEntries(result);
 }
-export const WALK = { duration: 1400, easing: "ease-in-out" };
 
 export const STYLES = [
   { id: "modern", label: "現代", ui: { label: "#ffffffe6", labelBorder: "#d1d1d6", text: "#3a3a3c", plate: "#ffffff", wall: "#d6e8efd9", wallBorder: "#a7adb4" } },
@@ -243,10 +246,11 @@ const ISO_SEAT_REL = [
   { dx: 42, dy: 15, sx: 50, sy: 32, plateX: 38, plateY: 42, north: true },
   { dx: 80, dy: -4, sx: 88, sy: 13, plateX: 76, plateY: 23, north: true },
 ];
+// The sofas first, then free floor: by the coffee machine, the windows, the door, and below the islands.
 export const ISO_LOUNGE_SPOTS = [
-  [232, 57, "sofa"], [198, 62, "sofa"], [154, 78, "stand"],
-  [218, 92, "stand"], [294, 94, "stand"], [86, 104, "stand"],
-  [318, 86, "stand"], [180, 100, "stand"], [266, 98, "stand"],
+  [232, 57, "sofa"], [198, 62, "sofa"], [131, 76, "stand"],
+  [214, 186, "stand"], [294, 90, "stand"], [86, 104, "stand"],
+  [318, 82, "stand"], [240, 202, "stand"], [128, 206, "stand"],
 ];
 // Aligned with your-desk.svg chair at (264+80=344, 124+62=186) so the protagonist sits inside the swivel chair.
 export const ISO_QUEUE_SPOTS = {
@@ -311,7 +315,7 @@ export function isoSpot(a, seat, n, hasBlocked = false) {
 }
 
 export function isoErrandSpot(kind, n = 0, target = null) {
-  if (kind === "water") return [158, 92, "standBack"];
+  if (kind === "water") return [170, 74, "standBack"];
   if (kind === "window") return [84 + (n % 2) * 26, 108 - (n % 2) * 12, "standBack"];
   if (kind === "cat") return [282, 92, "stand"];
   if (kind === "chat" && target) return [Math.min(target[0] + 22, ISO_W - 18), target[1] - 2, "stand"];
@@ -328,10 +332,10 @@ export function isoQueueLabel(status, place, scale, isHead) {
 
 export function isoSceneFootLabels(people, { scale, maxX, maxY, names = {}, walking = {} }) {
   const cs = ISO_CHAR_SCALE;
-  const items = people.filter((p) => offDesk(p.place[2])).map(({ a, place, ...p }) => {
+  const items = people.filter((p) => offDesk(p.place[2]) && !walking[p.a.address]).map(({ a, place, ...p }) => {
     const inDesk = ["blocked", "done"].includes(a.status) && !p.meeting;
     return {
-      key: a.address, place, poseH: (walking[a.address] ? 21 : POSE_H[place[2]] ?? 21) * cs,
+      key: a.address, place, poseH: (POSE_H[place[2]] ?? 21) * cs,
       text: footText(a, names[a.address]), scale,
       minX: inDesk ? (ISO_DESK_CARD.x + 4) * scale : 4,
       maxX: inDesk ? (ISO_DESK_CARD.x + ISO_DESK_CARD.w - 4) * scale : maxX - 4,
@@ -347,48 +351,6 @@ export function isoSceneFootLabels(people, { scale, maxX, maxY, names = {}, walk
   return layoutFootLabels(items, { maxY: maxY - 4, gapX: 6, gapY: 4, obstacles });
 }
 
-export function buildIsoSceneFrame(frame, { stageW, stageH, talks = [], errands = {}, entering = {}, meeting = null }) {
-  const s = Math.max(0.55, Math.min(stageW / ISO_W, stageH / ISO_H));
-  const L = { wide: false, meet: frame.L.meet, w: ISO_W, h: ISO_H, lo: { x: 0, y: 0 }, mo: { x: 200, y: 74 }, s, iso: true };
-  const hasBlocked = frame.list.some((a) => a.status === "blocked");
-  const chairs = meeting ? meeting.participants.filter((id) => frame.list.some((a) => a.address === id)) : [];
-  const count = { working: 0, blocked: 0, done: 0, tired: 0, idle: 0 };
-  const queueHead = {};
-  const placed = frame.placed.map((p) => {
-    const a = p.a;
-    const chair = chairs.indexOf(a.address);
-    if (chair >= 0) {
-      const [x, y, pose] = ISO_MEET_SEATS[chair % ISO_MEET_SEATS.length];
-      return { ...p, place: [x, y, pose] };
-    }
-    const key = a.status in count ? a.status : "idle";
-    const idx = count[key]++;
-    if ((key === "blocked" || key === "done") && idx === 0) queueHead[a.address] = true;
-    const place = p.trip ? [ISO_DOOR[0], ISO_DOOR[1], "stand"] : isoSpot({ ...a, status: key }, p.seat, idx, hasBlocked);
-    return { ...p, place, isQueueHead: !!queueHead[a.address] };
-  });
-  const inside = placed.filter((p) => !p.trip?.place);
-  const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
-  const talkOf = Object.fromEntries(talks.map((x) => [x.from, x]));
-  for (const p of inside) {
-    const talk = talkOf[p.a.address], to = talk && at[talk.to];
-    if (!to || p.meeting || to === p) continue;
-    p.talk = talk;
-    p.place = [Math.min(to.place[0] + 22, ISO_W - 18), to.place[1] - 2, "stand"];
-  }
-  let atWindow = 0;
-  for (const p of inside) {
-    const e = errands[p.a.address];
-    if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
-    const place = isoErrandSpot(e.kind, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
-    if (!place) continue;
-    p.place = place;
-    p.errand = e;
-  }
-  for (const p of inside) if (entering[p.a.address] != null && !p.meeting) p.place = [ISO_DOOR[0], ISO_DOOR[1], "stand"];
-  const farPlates = placed.filter((p) => p.seat != null && isoSeatAt(p.seat).north && !["typeFront", "slumpFront"].includes(p.place[2]));
-  return { ...frame, L, placed, inside, at, farPlates };
-}
 export const FRUIT_NAMES = { apple: "蘋果", apricot: "杏", pear: "梨", plum: "李", cherry: "櫻桃" };
 
 export function agoText(at, now) {
@@ -400,6 +362,9 @@ export function agoText(at, now) {
   const date = new Date(at), pad = (n) => String(n).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+
+// The talk log's two files as one (see talk-log.mjs), also when the newer was put away between reading them.
+export const joinTalk = (old, now) => ((old ?? "").endsWith(now ?? "") ? old ?? "" : `${old ?? ""}${now}`);
 
 export function parseTalkHistory(text, limit = 30) {
   return String(text ?? "").split("\n").flatMap((line) => {
@@ -441,7 +406,7 @@ export function stepErrands({ agents, errands: previousErrands, rested: previous
         errands[who.address] = { kind, route, since: now, until: now + route.reduce((sum, step) => sum + step.duration, 0) };
       } else {
         errands[who.address] = { kind, with: kind === "chat" ? pick(working).address : null,
-          until: now + WALK.duration + ERRAND_MS.min + rng() * (ERRAND_MS.max - ERRAND_MS.min) };
+          until: now + WALK.longest + ERRAND_MS.min + rng() * (ERRAND_MS.max - ERRAND_MS.min) };
       }
       changed = true;
     }
@@ -449,9 +414,25 @@ export function stepErrands({ agents, errands: previousErrands, rested: previous
   return { changed, errands, rested };
 }
 
+// What differs between the flat rooms and the 2.5D one: where people sit, queue, meet and go.
+const flatPlan = (L) => ({
+  unit: 1, seatAt, door: DOOR, net: flatNet(L),
+  meetSeats: MEET_SEATS.map(([x, y, pose]) => [L.mo.x + x, L.mo.y + y, pose]),
+  spot: (a, seat, n) => spot(a, seat, n, L.lo),
+  errand: (kind, n, target) => { const place = errandSpot(kind, L.lo, n, target); return place && [Math.min(place[0], L.w - 9), place[1], place[2]]; },
+  beside: ([x, y, pose]) => [Math.min(x + 17, L.w - 9), y - (pose === "type" ? 2 : 3), "stand"],
+});
+const isoPlan = (hasBlocked) => ({
+  unit: ISO_CHAR_SCALE, seatAt: isoSeatAt, door: ISO_DOOR, net: ISO_NET, meetSeats: ISO_MEET_SEATS,
+  spot: (a, seat, n) => isoSpot(a, seat, n, hasBlocked),
+  errand: isoErrandSpot,
+  beside: ([x, y]) => [Math.min(x + 22, ISO_W - 18), y - 2, "stand"],
+});
+
 // Compose one floor independently of either renderer. Keep outside agents in `placed` for
-// their vacant desk plates; only `inside` contains actors to draw indoors.
-export function buildSceneFrame({ all, floor = 0, per, cap, seatsMap, ownerMap, meeting = null,
+// their vacant desk plates; only `inside` contains actors to draw indoors. Later rules win:
+// status, then a talk, an errand, and the doorway for someone coming in or going out.
+export function buildSceneFrame({ all, floor = 0, per, cap, seatsMap, ownerMap, meeting = null, iso = false,
   trips = {}, talks = [], errands = {}, entering = {}, stageW, stageH, pref = "auto" }) {
   const base = floor * per;
   const officeOf = Object.fromEntries(all.map((a) => [a.address, Math.floor(seatsMap[a.address] / per)]));
@@ -461,18 +442,22 @@ export function buildSceneFrame({ all, floor = 0, per, cap, seatsMap, ownerMap, 
   for (const [pod, space] of Object.entries(ownerMap)) if (Math.floor(Number(pod) / cap) === floor) owner[Number(pod) - floor * cap] = space;
   const rows = Math.max(1, Math.ceil(Math.max(0, ...Object.keys(owner).map((p) => Number(p) + 1)) / PODS_PER_ROW));
   const chairs = meeting ? meeting.participants.filter((id) => list.some((a) => a.address === id)) : [];
-  const L = pickLayout({ stageW, stageH, rows, meet: chairs.length > 0, pref });
-  const count = { working: 0, blocked: 0, done: 0, tired: 0, idle: 0 };
+  const L = iso
+    ? { iso, wide: false, meet: chairs.length > 0, w: ISO_W, h: ISO_H, lo: { x: 0, y: 0 }, mo: { x: 200, y: 74 }, s: Math.max(0.55, Math.min(stageW / ISO_W, stageH / ISO_H)) }
+    : pickLayout({ stageW, stageH, rows, meet: chairs.length > 0, pref });
+  const G = iso ? isoPlan(list.some((a) => a.status === "blocked")) : flatPlan(L);
+  // Who is where among those with the same status; the queues go by how long someone has waited.
+  const line = {};
+  for (const a of list) if (!chairs.includes(a.address)) (line[a.status in STATUS ? a.status : "idle"] ??= []).push(a);
+  line.blocked?.sort(byWait);
+  line.done?.sort(byWait);
   const placed = list.map((a) => {
     const seat = officeOf[a.address] === floor ? seatsMap[a.address] - base : null;
     const chair = chairs.indexOf(a.address);
-    if (chair >= 0) {
-      const [x, y, pose] = MEET_SEATS[chair];
-      return { a, seat, meeting: true, place: [L.mo.x + x, L.mo.y + y, pose] };
-    }
-    const key = a.status in count ? a.status : "idle";
-    const place = spot({ ...a, status: key }, seat, count[key]++, L.lo), trip = trips[a.address];
-    return { a, seat, trip, place: trip ? [DOOR[0], DOOR[1], "stand"] : place };
+    if (chair >= 0) return { a, seat, meeting: true, place: meetSeat(G.meetSeats, chair) };
+    const status = a.status in STATUS ? a.status : "idle", n = line[status].indexOf(a), trip = trips[a.address];
+    return { a, seat, trip, isQueueHead: n === 0 && (status === "blocked" || status === "done"),
+      place: trip ? [...G.door, "stand"] : G.spot({ ...a, status }, seat, n) };
   });
   const inside = placed.filter((p) => !p.trip?.place);
   const at = Object.fromEntries(inside.map((p) => [p.a.address, p]));
@@ -481,26 +466,189 @@ export function buildSceneFrame({ all, floor = 0, per, cap, seatsMap, ownerMap, 
     const talk = talkOf[p.a.address], to = talk && at[talk.to];
     if (!to || p.meeting || to === p) continue;
     p.talk = talk;
-    p.place = [Math.min(to.place[0] + 17, L.w - 9), to.place[1] - (to.place[2] === "type" ? 2 : 3), "stand"];
+    p.place = G.beside(to.place);
   }
   let atWindow = 0;
   for (const p of inside) {
     const e = errands[p.a.address];
     if (!e || e.kind === "courtyard" || p.meeting || p.talk || p.a.status !== "idle") continue;
-    const place = errandSpot(e.kind, L.lo, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
+    const place = G.errand(e.kind, e.kind === "window" ? atWindow++ : 0, e.with ? at[e.with]?.place : null);
     if (!place) continue;
-    p.place = [Math.min(place[0], L.w - 9), place[1], place[2]];
+    p.place = place;
     p.errand = e;
   }
-  for (const p of inside) if (entering[p.a.address] != null && !p.meeting) p.place = [DOOR[0], DOOR[1], "stand"];
-  const farPlates = placed.filter((p) => p.seat != null && seatAt(p.seat).north && !["typeFront", "slumpFront"].includes(p.place[2]));
+  for (const p of inside) if (entering[p.a.address] != null && !p.meeting) p.place = [...G.door, "stand"];
+  const farPlates = placed.filter((p) => p.seat != null && G.seatAt(p.seat).north && !["typeFront", "slumpFront"].includes(p.place[2]));
   const colors = {}, counts = {};
   for (const a of all) colors[a.space] ??= RUGS[Object.keys(colors).length % RUGS.length];
   for (const a of list) counts[a.space] = (counts[a.space] ?? 0) + 1;
   const legend = [...new Map(list.map((a) => [a.space, a.space_name])).entries()];
   const spaceNames = Object.fromEntries(all.map((a) => [a.space, a.space_name]));
-  return { list, owner, rows, L, placed, inside, farPlates, colors, counts, legend, spaceNames, at, base,
+  return { list, owner, rows, L, placed, inside, farPlates, colors, counts, legend, spaceNames, at, base, net: G.net, unit: G.unit,
     gateOpen: placed.some((p) => p.trip) };
+}
+
+// More people than chairs: the rest stand behind them.
+function meetSeat(seats, i) {
+  const [x, y, pose] = seats[i % seats.length], lap = Math.floor(i / seats.length);
+  return lap ? [x + 9 * lap, y - 6, "stand"] : [x, y, pose];
+}
+
+// ---------- walking ----------
+// People keep to the aisles and an even pace. A net is a floor's waypoints and which of them
+// connect, as the feet go; a walk is its legs from one waypoint to the next. The renderers slide
+// a walker along one leg at a time and wake up when it ends (walkDue).
+export const WALK = { speed: 85, longest: 3200 }; // scene units a second; a long way is hurried to fit
+export const STROLL = { speed: 30, longest: Infinity }; // in the courtyard
+const STEP_OVER = 22; // this near, people just step across
+
+const gap = ([x1, y1], [x2, y2]) => Math.hypot(x2 - x1, y2 - y1);
+const feetOf = ([x, y, pose], unit = 1) => [x, y + (POSE_H[pose] ?? 21) * unit];
+const chain = (...ids) => ids.slice(1).map((id, i) => [ids[i], id]);
+const netOf = (nodes, edges) => ({ nodes, edges });
+
+// The flat rooms: an aisle above and below every row of islands, joined between the islands where
+// the door is; from there round the lounge's furniture and into the space before your desk.
+export function flatNet({ wide, meet, lo, mo }) {
+  const nodes = { door: [100, DOOR[1] + 21] }, edges = [];
+  const rows = Math.round((mo.y - WALL_H - DESK_PAD) / POD_H);
+  for (let r = 0; r <= rows; r++) {
+    const y = r ? WALL_H + r * POD_H - 4 : WALL_H + 2;
+    Object.assign(nodes, { [`w${r}`]: [12, y], [`m${r}`]: [100, y], [`e${r}`]: [188, y] });
+    edges.push(...chain(`w${r}`, `m${r}`, `e${r}`), [r ? `m${r - 1}` : "door", `m${r}`]);
+  }
+  const put = (o, spots) => { for (const [id, [x, y]] of Object.entries(spots)) nodes[id] = [o.x + x, o.y + y]; };
+  let out = `m${rows}`;
+  if (meet) {
+    // In by the glass door, then round the table on the right.
+    put(mo, { mw: [40, 8], mm: [100, 8], me: [176, 8], msw: [40, 58], msm: [100, 58], mse: [176, 58] });
+    edges.push([out, "mm"], ...chain("mw", "mm", "me", "mse", "msm", "msw"));
+    out = "msm";
+  }
+  put(lo, { gate: [100, 12], lamp: [127, 12], sofa: [127, 57], sofaW: [16, 57], table: [127, 86], tableW: [16, 86], desk: [141, 12], deskS: [141, 46], queue: [170, 46], queueS: [170, 118] });
+  edges.push(...chain("gate", "lamp", "sofa", "sofaW"), ...chain("sofa", "table", "tableW", "sofaW"), ...chain("lamp", "desk", "deskS", "queue", "queueS"));
+  if (wide) { nodes.pass = [200, WALL_H + 80]; edges.push(["e1", "pass"], ["pass", "tableW"]); }
+  else edges.push([out, "gate"]);
+  return netOf(nodes, edges);
+}
+
+// The 2.5D room: from the door past the lounge, along the front of both islands or behind them,
+// and round to the front of your desk.
+export const ISO_NET = netOf({
+  door: [338, 121], hall: [300, 126], mid: [262, 134],
+  gap: [244, 124], corner: [222, 110], back1: [203, 98], back2: [180, 98], coffee: [160, 111], back3: [138, 121], back4: [116, 129], back5: [80, 147], back6: [44, 165], sofa: [212, 88],
+  front1: [252, 158], front2: [228, 172], front3: [192, 190], front4: [160, 206], front5: [132, 220], front6: [94, 238],
+  open1: [254, 200], open2: [270, 228], desk: [330, 226],
+}, [
+  ...chain("door", "hall", "mid", "gap", "corner", "back1", "back2", "coffee", "back3", "back4", "back5", "back6"), ["back1", "sofa"],
+  ...chain("mid", "front1", "front2", "front3", "front4", "front5", "front6"), ...chain("front1", "open1", "open2", "desk"),
+]);
+
+function nearestOnNet(net, p) {
+  let best = null;
+  for (const edge of net.edges) {
+    const [a, b] = edge.map((id) => net.nodes[id]), dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    const point = [a[0] + dx * t, a[1] + dy * t], d = gap(p, point);
+    if (!best || d < best.d) best = { edge, point, d };
+  }
+  return best;
+}
+
+// The way from one spot to another: onto the net at the nearest point, the shortest way along it,
+// and off again.
+export function walkPath(net, from, to) {
+  if (!net || gap(from, to) < STEP_OVER) return [from, to];
+  const a = nearestOnNet(net, from), b = nearestOnNet(net, to);
+  let way = [];
+  if (a.edge !== b.edge) {
+    const cost = {}, prev = {}, open = new Set(a.edge);
+    for (const id of a.edge) cost[id] = gap(a.point, net.nodes[id]);
+    while (open.size) {
+      const id = [...open].reduce((x, y) => cost[y] < cost[x] ? y : x);
+      open.delete(id);
+      for (const edge of net.edges) {
+        if (!edge.includes(id)) continue;
+        const next = edge[0] === id ? edge[1] : edge[0], c = cost[id] + gap(net.nodes[id], net.nodes[next]);
+        if (c < (cost[next] ?? Infinity)) { cost[next] = c; prev[next] = id; open.add(next); }
+      }
+    }
+    const total = (id) => (cost[id] ?? Infinity) + gap(net.nodes[id], b.point);
+    const end = total(b.edge[0]) <= total(b.edge[1]) ? b.edge[0] : b.edge[1];
+    if (cost[end] === undefined) return [from, to];
+    for (let id = end; id !== undefined; id = prev[id]) way.unshift(net.nodes[id]);
+  }
+  // Drop waypoints that don't turn.
+  return [from, a.point, ...way, b.point, to].reduce((path, p) => {
+    if (path.length && gap(path.at(-1), p) < 1) return path;
+    if (path.length > 1) {
+      const [o, q] = path.slice(-2), turn = (q[0] - o[0]) * (p[1] - q[1]) - (q[1] - o[1]) * (p[0] - q[0]);
+      const on = (q[0] - o[0]) * (p[0] - q[0]) + (q[1] - o[1]) * (p[1] - q[1]) > 0;
+      if (on && Math.abs(turn) < 1) path.pop();
+    }
+    path.push(p);
+    return path;
+  }, []);
+}
+export const pathLength = (path) => path.slice(1).reduce((sum, p, i) => sum + gap(path[i], p), 0);
+
+export function walkFace(dx, dy, iso = false) {
+  const side = dx < 0 ? "Left" : "Right", level = Math.abs(dx), up = -dy;
+  if (iso) return up > level * 0.25 ? `Up${side}` : -up > level * 5 ? "" : side;
+  return level >= Math.abs(dy) ? side : up > 0 ? "Up" : "";
+}
+
+function planWalk(net, from, to, now, { iso, pace: { speed, longest } }) {
+  const path = walkPath(net, from, to), total = pathLength(path);
+  if (total < 1) return null;
+  const perUnit = Math.min(1000 / speed, longest / total);
+  let at = now;
+  const legs = path.slice(1).map((p, i) => {
+    const o = path[i], ms = gap(o, p) * perUnit, leg = { at, ms, from: o, to: p, face: walkFace(p[0] - o[0], p[1] - o[1], iso) };
+    at += ms;
+    return leg;
+  });
+  return { legs, until: at };
+}
+const legAt = (walk, now) => walk && now < walk.until ? walk.legs.find((leg) => now < leg.at + leg.ms) ?? null : null;
+
+// Sends whoever belongs somewhere else than at the last render on their way. `tracks`: address ->
+// { view, feet, walk }, handed back next time. Someone new in this `view` (another floor, another
+// size) is simply there; someone called back halfway turns round where they are. `still`: no walks.
+export function trackWalks(tracks, people, { view, net = null, unit = 1, iso = false, pace = WALK, now, still = false }) {
+  const next = { ...tracks };
+  for (const { a, place } of people) {
+    const old = tracks[a.address]?.view === view ? tracks[a.address] : null, feet = feetOf(place, unit);
+    const leg = legAt(old?.walk, now);
+    let walk = leg ? old.walk : null;
+    if (old && !still && gap(old.feet, feet) >= 1) {
+      const t = leg ? (now - leg.at) / leg.ms : 0;
+      const from = leg ? [leg.from[0] + (leg.to[0] - leg.from[0]) * t, leg.from[1] + (leg.to[1] - leg.from[1]) * t] : old.feet;
+      walk = planWalk(net, from, feet, now, { iso, pace: { ...pace, speed: pace.speed * unit } });
+    }
+    next[a.address] = { view, feet, walk };
+  }
+  return next;
+}
+
+// Where to slide a walker now: { place: [x, y, pose] at the end of the leg, ms: how long the leg
+// takes }, or null when they have arrived.
+export function walkStep(track, now, unit = 1) {
+  const leg = legAt(track?.walk, now);
+  return leg && { place: [leg.to[0], leg.to[1] - 21 * unit, `walk${leg.face}`], ms: Math.round(leg.ms) };
+}
+// When the next leg ends (Infinity: nobody walks).
+export const walkDue = (tracks, now) => Math.min(Infinity, ...Object.values(tracks).map(({ walk }) => { const leg = legAt(walk, now); return leg ? leg.at + leg.ms : Infinity; }));
+
+// In the 2.5D room the monitors and chair backs are drawn over people at or behind the islands,
+// but not over those who walk or stand in front of them. Your own desk's chair works the same.
+export function isoBehindPods(place) {
+  if (!offDesk(place[2]) || ["wave", "cheer"].includes(place[2])) return true;
+  const [x, y] = feetOf(place, ISO_CHAR_SCALE);
+  return [0, 1].some((pod) => {
+    const r = isoPodRect(pod), [sx, sy] = feetOf([r.x + ISO_SEAT_REL[0].dx, r.y + ISO_SEAT_REL[0].dy, "type"], ISO_CHAR_SCALE);
+    return x > r.x - 6 && x < r.x + r.w && y < sy - (x - sx) / 2 + 3;
+  });
 }
 
 export const STATUS = {
@@ -573,10 +721,11 @@ export function groupRoster(list, colors = {}) {
 export const offDesk = (pose) => !['type', 'typeFront', 'slumpFront', 'slumpBack'].includes(pose);
 export const footText = (a, name) => [...String(name || task(a) || projectGroupOf(a).label)].slice(0, 10).join('');
 
+// Someone walking gets a name tag again on arrival, so tags never slide over each other.
 export function sceneFootLabels(people, { scale, maxX, maxY, lo, names = {}, walking = {} }) {
-  const items=people.filter(p=>offDesk(p.place[2])).map(({a,place,...p})=>{
+  const items=people.filter(p=>offDesk(p.place[2])&&!walking[p.a.address]).map(({a,place,...p})=>{
     const queue=lo && place[0]>=lo.x+141;
-    return {key:a.address,place,poseH:walking[a.address]?21:POSE_H[place[2]]??21,text:footText(a,names[a.address]),scale,
+    return {key:a.address,place,poseH:POSE_H[place[2]]??21,text:footText(a,names[a.address]),scale,
       minX:queue?(lo.x+141)*scale:0,maxX:queue?(lo.x+SCENE_W)*scale:maxX,minY:queue?lo.y*scale:0,
       hasTopSign:!!p.meeting||!!p.talk||!!p.errand||['blocked','done'].includes(a.status)};
   });
@@ -685,9 +834,11 @@ export function menuItems({ status, pinned = false, intern = false }) {
 // The send dialog's title, by the agent's status.
 export const DISPATCH_TITLE = { idle: "派工", done: "交代下一件事", working: "補充交代" };
 
+// Longest in its status first.
+const byWait = (x, y) => (x.since ?? x.seq ?? 0) - (y.since ?? y.seq ?? 0);
 // Who waits at the person's desk next: the longest-waiting blocked agent, else a finished one.
 export function nextInQueue(list) {
-  const by = (s) => list.filter((a) => a.status === s).sort((x, y) => x.seq - y.seq)[0];
+  const by = (s) => list.filter((a) => a.status === s).sort(byWait)[0];
   return by("blocked") ?? by("done") ?? null;
 }
 
@@ -726,7 +877,7 @@ export const ERRAND_MS = { rest: 15000, min: 6000, max: 14000 };
 export function errandSpot(kind, lo, n = 0, target = null) {
   if (kind === "water") return [lo.x + 9, lo.y + 22, "standBack"];
   if (kind === "window") return [WINDOW_X[n % WINDOW_X.length] + Math.floor(n / WINDOW_X.length) * 8, WALL_H - 24, "standBack"];
-  if (kind === "cat") return [lo.x + 92, lo.y + 52, "stand"];
+  if (kind === "cat") return [lo.x + 121, lo.y + 56, "stand"];
   if (kind === "chat" && target) return [target[0] + 15, target[1] - (target[2] === "type" ? 2 : 3), "stand"];
   return null;
 }
@@ -874,23 +1025,30 @@ export function pathPoint(i) {
   return COURT_PATH[i < 2 ? i : 2 + ((i - 2) % (COURT_PATH.length - 2))];
 }
 
-// Give each move time to finish before sending the sprite to the next point.
-const COURT_STEP_MS = WALK.duration + 300;
+export const COURT_NET = netOf(Object.fromEntries(COURT_PATH.map(([x, y], i) => [i, [x, y + 21]])), chain(...COURT_PATH.keys()));
 
+// The stops of a trip: { place, duration }, each lasting as long as strolling there takes.
 export function courtyardRoute(area, index) {
   const stop = courtSpot(area, index);
-  const route = [{ place: null, duration: COURT_STEP_MS }, { place: COURT_DOOR, duration: 400 }];
-  const walkTo = (points) => points.map(([x, y]) => ({ place: [x, y, "stand"], duration: COURT_STEP_MS }));
+  // First through the office to the door, however far that is.
+  const route = [{ place: null, duration: WALK.longest + 200 }, { place: COURT_DOOR, duration: 400 }];
+  const go = (place, rest = 0) => {
+    const way = pathLength(walkPath(COURT_NET, feetOf(route.at(-1).place), feetOf(place)));
+    route.push({ place, duration: Math.round(way / STROLL.speed * 1000) + rest });
+  };
+  const walkTo = (points) => { for (const [x, y] of points) go([x, y, "stand"]); };
   if (stop) {
     // Leave the path at the point nearest the resting spot, then return the same way.
     const distance = ([x, y]) => Math.hypot(x - stop[0], y - stop[1]);
     const nearest = COURT_PATH.reduce((best, point, i) => distance(point) < distance(COURT_PATH[best]) ? i : best, 0);
     const approach = COURT_PATH.slice(0, nearest + 1);
-    route.push(...walkTo(approach.slice(1)), { place: stop, duration: COURT_STEP_MS + ERRAND_MS.min }, ...walkTo(approach.reverse()));
+    walkTo(approach.slice(1));
+    go(stop, ERRAND_MS.min);
+    walkTo(approach.reverse());
   } else {
     // Complete the loop once, then follow the first two waypoints back to the door.
-    const loop = Array.from({ length: COURT_PATH.length }, (_, i) => pathPoint(i + 1));
-    route.push(...walkTo(loop), ...walkTo(COURT_PATH.slice(0, 2).reverse()));
+    walkTo(Array.from({ length: COURT_PATH.length }, (_, i) => pathPoint(i + 1)));
+    walkTo(COURT_PATH.slice(0, 2).reverse());
   }
   route.push({ place: null, duration: 700 });
   return route;
@@ -985,18 +1143,35 @@ export function parsePeekItems(lines) {
   });
 }
 
-// ---- Time-in-status (P4-1): how long each agent has been in its current status ----
+// ---------- status over time ----------
 export const STATUS_TIME = { blockedAlarm: 5 * 60e3, overtime: 30 * 60e3, overtimeHeavy: 60 * 60e3, nap: 10 * 60e3 };
+// The least time a status shows, so nobody turns round halfway across the room.
+export const STATUS_DWELL = 4000;
 
-// Pure: returns a new { address: { status, since } } map. A status change (or first sight)
-// restarts the clock; agents that disappeared are dropped. First sight uses `now`, never a guess.
-export function trackStatusSince(prev, agents, now) {
-  const next = {};
-  for (const a of agents) {
+// Turns reported statuses into the ones to show. Someone who starts or stops waiting for the
+// person changes at once; any other change waits until the shown status has had its time.
+// Each agent also gets `since`, when its status began: the host's own time when it reports one,
+// else when we first saw it. `tracks` goes back in as `prev` next time; `nextAt` is when a change
+// held back now is due (Infinity: none).
+export function settleStatuses(prev, agents, now, dwell = STATUS_DWELL) {
+  const tracks = {};
+  let nextAt = Infinity;
+  const settled = agents.map((a) => {
     const old = prev?.[a.address];
-    next[a.address] = old && old.status === a.status ? old : { status: a.status, since: now };
-  }
-  return next;
+    const urgent = a.status === "blocked" || old?.status === "blocked";
+    if (old && old.status !== a.status && !urgent && now - old.shownAt < dwell) {
+      tracks[a.address] = old;
+      nextAt = Math.min(nextAt, old.shownAt + dwell);
+      return { ...a, status: old.status, since: old.since };
+    }
+    const same = old?.status === a.status;
+    // A host may stamp every report, also of an unchanged status: keep the earliest time.
+    const reported = Number.isFinite(a.since) && a.since <= now ? a.since : now;
+    const track = same ? { ...old, since: Math.min(old.since, reported) } : { status: a.status, since: reported, shownAt: old ? now : -Infinity };
+    tracks[a.address] = track;
+    return { ...a, since: track.since };
+  });
+  return { tracks, agents: settled, nextAt };
 }
 
 // Derived flags for one agent. `alarm` = blocked for over 5 min; `overtime` is 0/1/2 for working
@@ -1016,3 +1191,16 @@ export function waitText(ms) {
   const m = Math.floor(ms / 60e3);
   return m < 60 ? `${m} 分鐘` : `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
 }
+
+// The roster's mark for a status that has lasted long, or null: { kind, text, tip }. It shares a
+// narrow row with a name and a task, so it is short; the tip says it in full.
+export function timeBadge(a, now) {
+  const f = timeFlags(a.status, a.since, now), t = waitText(f.age), m = Math.floor(f.age / 60e3);
+  const short = m < 100 ? `${m} 分` : `${Math.floor(m / 60)} 小時`;
+  if (f.alarm) return { kind: "alarm", text: short, tip: `已等待 ${t}` };
+  if (f.overtime) return { kind: "overtime", text: short, tip: `加班中，已連續工作 ${t}` };
+  if (f.nap) return { kind: "nap", text: "zZz", tip: `打盹中，已閒置 ${t}` };
+  return null;
+}
+// Changes when any mark does, so a clock tick only redraws when there is something new to read.
+export const badgeSignature = (agents, now) => agents.map((a) => timeBadge(a, now)?.text ?? "").join("|");

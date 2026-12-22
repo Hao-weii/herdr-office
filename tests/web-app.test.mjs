@@ -66,7 +66,7 @@ function browser({ EventSource, failStyle = false, failDispatch = false, width =
     localStorage: storage, document: doc, window: { innerWidth: width, innerHeight: 800, addEventListener: (event, handler) => { documentEvents['window-' + event] = handler; } },
     ResizeObserver: class { observe(el) { observed.push(el.id); } }, EventSource,
     setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
-    setTimeout(fn, ms) { timers.push({ fn, ms }); },
+    setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (url === "/api/state") throw new TypeError("poll disabled in fixture");

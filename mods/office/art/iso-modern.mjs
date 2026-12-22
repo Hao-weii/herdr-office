@@ -4,7 +4,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARCHETYPES, POSE_H, RUGS } from "../logic.js";
+import { ARCHETYPES, ISO_WALK_FACES, POSE_H, RUGS } from "../logic.js";
 
 const INK = "#243042";
 const INK_SOFT = "#3b495e";
@@ -362,11 +362,12 @@ function drawIsoChairBase(x, y, back = false) {
   </g>`;
 }
 
+// Low, narrow and pale enough to leave the sitter's shirt in sight and stand out from dark hair and trousers.
 function drawIsoChairBackrest(x, y) {
   return `<g transform="translate(${x},${y})">
-    <path d="M-7.5,6 Q-8.5,-5.5 0,-6.5 Q8.5,-5.5 7.5,6 Q0,8.5 -7.5,6 Z" fill="#233042" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
-    <path d="M-5.2,4 Q-5.5,-3.5 0,-4.5 Q5.5,-3.5 5.2,4 Z" fill="#3b4d63"/>
-    <line x1="0" y1="6.5" x2="0" y2="10" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
+    <path d="M-6.2,7 Q-6.8,2 0,1.4 Q6.8,2 6.2,7 Q0,9 -6.2,7 Z" fill="#5d7189" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M-4.4,5.8 Q-4.7,3.2 0,2.8 Q4.7,3.2 4.4,5.8 Q0,6.9 -4.4,5.8 Z" fill="#8fa3b8"/>
+    <line x1="0" y1="8.8" x2="0" y2="10.5" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
   </g>`;
 }
 
@@ -525,7 +526,7 @@ function drawHeadgear(c, back, yOff = 0, dir = 0) {
       ? (back
           ? `<path d="M14,18 L24,14 Q34,13 44,17 L18,22 Z" fill="${c.hatMain}" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>`
           : `<path d="M18,17 Q33,13 48,18 L54,21.5 Q35,20 17,20 Z" fill="${c.hatMain}" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>`)
-      : `<path d="M42,16 L54,20 Q52,24 44,23 Z" fill="${c.hatHi}" stroke="${INK}" stroke-width="1.6"/>`;
+      : `<path d="${back ? "M22,16 L10,20 Q12,24 20,23 Z" : "M42,16 L54,20 Q52,24 44,23 Z"}" fill="${c.hatHi}" stroke="${INK}" stroke-width="1.6"/>`;
     return `<g transform="translate(${dx},${y})">
       <path d="M18,19 C18,9 24,5 32,5 C40,5 46,9 46,19 Z" fill="${c.hatMain}" stroke="${INK}" stroke-width="1.8"/>
       <path d="M24,11 Q32,8 40,11" fill="none" stroke="${c.hatHi}" stroke-width="2" stroke-linecap="round"/>
@@ -624,7 +625,7 @@ function drawCharacterHead(c, back, pose, yOff = 0, dir = 0) {
   parts.push(drawHeadgear(c, back, yOff - 1, dir));
   if (!back) {
     const ey = cy + 2;
-    const fx = cx + dir * 2.5;
+    const fx = cx + dir * (c.hat === "bob-hair" ? 0.5 : 2.5); // a fringe leaves less room to turn
     if (slump) {
       parts.push(`<line x1="${fx - 7.5}" y1="${ey}" x2="${fx - 2.5}" y2="${ey}" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>`);
       parts.push(`<line x1="${fx + 2.5}" y1="${ey}" x2="${fx + 7.5}" y2="${ey}" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>`);
@@ -658,6 +659,28 @@ function drawCharacterHead(c, back, pose, yOff = 0, dir = 0) {
   return parts.join("");
 }
 
+// Walking at an angle: seen from the front going down-right, or from behind (`up`) going up-left.
+// `wide`: the feet stride apart, else they pass each other.
+function drawStride(c, up, wide) {
+  const ahead = up ? -1 : 1, x = (n) => 32 + ahead * n;
+  const limb = (d, color, width) => `<path d="${d}" fill="none" stroke="${INK}" stroke-width="${width + 3.4}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`;
+  const shoe = (sx, sy) => `<ellipse cx="${sx}" cy="${sy}" rx="6.4" ry="3.2" fill="#f8fafc" stroke="${INK}" stroke-width="1.5"/>`;
+  const [front, rear] = wide ? [[11, up ? 73 : 76], [-10, up ? 77 : 73]] : [[4, 76], [-2, 74]];
+  const leg = ([lx, ly], hip) => limb(`M${x(hip)},58 Q${x((lx + hip) / 2 + 2)},${(58 + ly) / 2} ${x(lx)},${ly - 4}`, c.pants, 7) + shoe(x(lx + 1.5), ly);
+  const arm = (hx, hy, hip, color) => limb(`M${x(hip)},41 Q${x((hx + hip) / 2 - 1)},${(41 + hy) / 2 + 2} ${x(hx)},${hy}`, color, 5.6) + `<circle cx="${x(hx)}" cy="${hy + 1}" r="3.1" fill="${c.skin}" stroke="${INK}" stroke-width="1.4"/>`;
+  const parts = [`<ellipse cx="32" cy="80" rx="15" ry="4.2" fill="rgba(15,23,42,0.2)"/>`];
+  parts.push(leg(rear, -4));
+  parts.push(wide ? arm(15, 50, 9, c.topLo) : arm(12, 53, 9, c.topLo)); // the far arm
+  parts.push(leg(front, 4));
+  parts.push(`<path d="M19,36 Q32,33 45,36 L46,59 Q32,63 18,59 Z" fill="${c.top}" stroke="${INK}" stroke-width="1.9" stroke-linejoin="round"/>`);
+  parts.push(`<path d="M18.6,52 Q32,56 45.4,52 L46,59 Q32,63 18,59 Z" fill="${c.topLo}"/>`);
+  if (!up) parts.push(`<path d="M26,38 Q35,43 42,38" fill="none" stroke="${c.accent}" stroke-width="2.4" stroke-linecap="round"/>`);
+  else if (c.hat === "hoodie-phones") parts.push(`<path d="M22,36 Q32,43 42,36" fill="${c.topLo}" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>`);
+  parts.push(wide ? arm(-15, 52, -10, c.top) : arm(-9, 55, -9, c.top)); // the near arm
+  parts.push(drawCharacterHead(c, up, "stand", 0, ahead));
+  return parts.join("");
+}
+
 function drawCharacterSvg(index, pose) {
   const c = CAST[index % CAST.length];
   const rbDefs = c.hat === "headphones"
@@ -668,6 +691,13 @@ function drawCharacterSvg(index, pose) {
   }
 
   const h = (POSE_H[pose] ?? 21) * 4;
+  const stride = pose.match(/^walk(Up)?(Left|Right)([AB])$/);
+  if (stride) {
+    // Drawn going down-right and up-left; the other two are their mirror images.
+    const [, up, side, frame] = stride, body = drawStride(c, !!up, frame === "A");
+    const flipped = side === (up ? "Right" : "Left");
+    return svgWrap(64, h, `${rbDefs}<title>${ARCHETYPES[index]} · ${pose}</title>${flipped ? `<g transform="translate(64,0) scale(-1,1)">${body}</g>` : body}`, 2);
+  }
   // waveA/waveB/cheer are used for the YOUR DESK focal protagonist sitting in 3/4 back view facing the monitor!
   const deskSeatedWait = pose === "waveA" || pose === "waveB" || pose === "cheer";
   const back = ["back", "standBack", "typeA", "typeB", "slumpBack"].includes(pose) || deskSeatedWait;
@@ -1064,7 +1094,7 @@ export function writeIsoModernAssets(outDir) {
   }
   RUGS.forEach((hex, idx) => writeFileSync(join(isoDir, `rug-${idx}.svg`), drawIsoRug(hex)));
 
-  const poses = ["stand", "walkA", "walkB", "sofa", "back", "standBack", "typeFront", "typeA", "typeB", "slumpFront", "slumpBack", "waveA", "waveB", "cheer", "head"];
+  const poses = ["stand", ...ISO_WALK_FACES.flatMap((face) => [`walk${face}A`, `walk${face}B`]), "sofa", "back", "standBack", "typeFront", "typeA", "typeB", "slumpFront", "slumpBack", "waveA", "waveB", "cheer", "head"];
   const internPoses = ["stand", "waveA", "waveB", "cheer"];
   let count = 0;
   for (let i = 0; i < ARCHETYPES.length; i++) {

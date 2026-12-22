@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runMeeting, speechExcerpt, validActions } from '../mods/office/meeting.mjs';
+import { runMeeting, speechExcerpt, speechOf, validActions } from '../mods/office/meeting.mjs';
 
 test('first round sends independently in parallel, later rounds see preceding speech, actions are filtered', async () => {
   const home = mkdtempSync(join(tmpdir(), 'office-meeting-'));
@@ -22,15 +22,15 @@ test('first round sends independently in parallel, later rounds see preceding sp
         // Finish t2 first, while the transcript order must remain t1, t2.
         if (address === 't1') await new Promise((ok) => setTimeout(ok, 10));
         inFlight--;
-        writeFileSync(join(work, `r1-${address}.md`), `**${address}**\n獨立意見`);
+        writeFileSync(join(work, `r1-${address}.md`), `**${address}**\n獨立意見\n<!-- done -->`);
       } else if (message.includes('第 2/2 輪')) {
         const transcript = readFileSync(join(work, 'transcript.md'), 'utf8');
         assert.match(transcript, /t1.*第 1 輪/s); assert.match(transcript, /t2.*第 1 輪/s);
         if (address === 't2') assert.match(transcript, /t1.*第 2 輪/s);
-        writeFileSync(join(work, `r2-${address}.md`), '交叉回應');
+        writeFileSync(join(work, `r2-${address}.md`), '交叉回應\n<!-- done -->');
       } else {
         writeFileSync(join(work, 'actions.json'), JSON.stringify([{ address: 't2', task: ' 完成驗證 ' }, { address: 'stranger', task: '禁止' }, { address: 't1', task: '' }]));
-        writeFileSync(join(work, 'summary.md'), '會議結論');
+        writeFileSync(join(work, 'summary.md'), '會議結論\n<!-- done -->');
       }
       return '';
     };
@@ -66,6 +66,58 @@ test('missing speech and malformed actions finish cleanly, idle sends get an Ent
     assert.equal(state.status, 'done'); assert.deepEqual(state.actions, []);
     assert.equal(commands.filter((a) => a[0] === 'keys').length, 2);
   } finally { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+});
+
+test('a speech written in several goes is read once it is whole, not at its first line', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'office-meeting-')), file = join(home, 'herdr-office/meetings/half/r1-t1.md');
+  try {
+    let polls = 0, sent = '';
+    const hc = async ([verb, , message]) => {
+      if (verb === 'get') return JSON.stringify({ state: 'live', status: 'working' });
+      if (verb === 'send') {
+        if (message.includes('第 1/1 輪')) sent = message;
+        else writeFileSync(join(home, 'herdr-office/meetings/half/summary.md'), '結論\n<!-- done -->');
+      }
+      return '';
+    };
+    const sleep = async () => {
+      polls++;
+      if (polls === 1) writeFileSync(file, '第一段');
+      if (polls === 30) writeFileSync(file, '第一段\n\n第二段');
+      if (polls === 60) writeFileSync(file, '第一段\n\n第二段\n\n第三段\n\n<!-- done -->\n');
+    };
+    const state = await runMeeting({ id: 'half', topic: '題目', rounds: 1, participants: [{ address: 't1', tool: 'Codex' }] }, { home, tmp: home, hc, sleep });
+    const transcript = readFileSync(join(state.dir, 'transcript.md'), 'utf8');
+    assert.match(sent, /<!-- done -->/);
+    assert.match(transcript, /第一段\n\n第二段\n\n第三段/);
+    assert.doesNotMatch(transcript, /<!--/);
+    assert.equal(state.summary, '結論');
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+});
+
+test('a speech without its closing line counts once it stops growing, or once its writer stops', async () => {
+  for (const [id, stops] of [['still', false], ['stopped', true]]) {
+    const home = mkdtempSync(join(tmpdir(), 'office-meeting-')), work = join(home, 'herdr-office/meetings', id);
+    try {
+      let polls = 0, status = 'working';
+      const hc = async ([verb, , message]) => {
+        if (verb === 'get') return JSON.stringify({ state: 'live', status });
+        if (verb === 'send') writeFileSync(join(work, message.includes('第 1/1 輪') ? 'r1-t1.md' : 'summary.md'), '忘了收尾');
+        return '';
+      };
+      const sleep = async () => { polls++; if (stops && polls === 6) status = 'done'; };
+      const state = await runMeeting({ id, topic: '題目', rounds: 1, participants: [{ address: 't1', tool: 'Codex' }] }, { home, tmp: home, hc, sleep, maxPolls: 200 });
+      assert.match(readFileSync(join(state.dir, 'transcript.md'), 'utf8'), /第 1 輪\n\n忘了收尾/);
+      assert.ok(stops ? polls < 40 : polls >= 40, `${id}: ${polls}`);
+    } finally { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+  }
+});
+
+test('the closing line is taken off, in whatever spacing it was written', () => {
+  assert.deepEqual(speechOf('看法\n<!-- done -->\n'), { text: '看法', ended: true });
+  assert.deepEqual(speechOf('看法 <!--DONE-->'), { text: '看法', ended: true });
+  assert.deepEqual(speechOf('先寫 <!-- done --> 再補充'), { text: '先寫 <!-- done --> 再補充', ended: false });
+  assert.deepEqual(speechOf(undefined), { text: '', ended: false });
 });
 
 test('excerpt is clean, single line and 44 Unicode characters; invalid actions are excluded', () => {

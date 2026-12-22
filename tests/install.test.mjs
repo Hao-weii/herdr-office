@@ -145,7 +145,8 @@ test('install.ps1 dry run, isolated Windows installation and repeat installation
   writeFileSync(join(bin, 'herdr-app.cmd'), '@echo off\r\nexit /b 0\r\n');
   const env = { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: app, PATH: `${bin};${process.env.PATH}` };
   const run = (...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('install.ps1'), ...args],
-    { env, encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    // PowerShell leaves its cache in the current folder when the made-up home has nowhere for it.
+    { env, cwd: home, encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
   const snapshot = (dir) => readdirSync(dir).sort().flatMap((name) => {
     const path = join(dir, name), s = lstatSync(path);
     return s.isSymbolicLink() ? [[path, 'junction', resolve(readlinkSync(path))]] : s.isDirectory() ? snapshot(path) : [[path, readFileSync(path).toString('base64')]];

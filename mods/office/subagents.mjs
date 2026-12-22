@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { toolOf } from './logic.js';
+import { createFileCache } from './file-cache.mjs';
 const norm = (s) => String(s ?? '').replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
 export const encodeClaudeCwd = (cwd) => String(cwd).replace(/[^A-Za-z0-9]/g, '-');
 export function jsonRows(text) {
@@ -51,6 +52,12 @@ export function agyPending(rows) {
   }
   return [...pending.values()];
 }
+function agyConversation(rows) {
+  const meta = rows.find((r) => r.cwd || r.payload?.cwd);
+  const workspace = rows.filter((r) => r.type === 'GENERIC' && r.content?.includes('Created the following subagent:'))
+    .map((r) => r.content.match(/"workspaceUris"\s*:\s*\[\s*"([^"]+)"/)?.[1]).find(Boolean);
+  return { cwd: meta?.cwd ?? meta?.payload?.cwd ?? (workspace ? fileURLToPath(workspace) : null), pending: agyPending(rows) };
+}
 export function codexChild(rows) {
   const meta = rows.find((r) => r.type === 'session_meta')?.payload;
   if (!meta || !(meta.source?.subagent || meta.source === 'subagent')) return null;
@@ -60,7 +67,7 @@ export function codexChild(rows) {
     kind: 'codex', type: meta.agent_role ?? 'subagent', text: meta.agent_nickname ?? '', status: 'working' };
 }
 async function files(dir) { try { return await readdir(dir); } catch { return []; } }
-async function json(path, fallback) { try { return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')); } catch { return fallback; } }
+const readJson = async (path) => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
 // Read the head for metadata, tail for lifecycle events, and cap I/O on long conversations.
 async function rows(path) {
   const f = await open(path, 'r');
@@ -72,9 +79,12 @@ async function rows(path) {
     return [...jsonRows(head.toString().split('\n').slice(0, -1).join('\n')), ...jsonRows(tail.toString().split('\n').slice(1).join('\n'))];
   } finally { await f.close(); }
 }
-export async function discoverSubagents({ agents, home = homedir(), sessionMap = {}, now = Date.now(), activeMs = 20 * 60000 }) {
+// Pass the same `cache` each time to only read the logs that changed.
+export async function discoverSubagents({ agents, home = homedir(), sessionMap = {}, now = Date.now(), activeMs = 20 * 60000, cache = createFileCache() }) {
   const out = {}, active = agents.filter((a) => ['working', 'blocked'].includes(a.status));
-  const recent = async (path) => { try { return now - (await stat(path)).mtimeMs < activeMs; } catch { return false; } };
+  // The file's stat when it was written lately, else null.
+  const recent = async (path) => { try { const st = await stat(path); return now - st.mtimeMs < activeMs ? st : null; } catch { return null; } };
+  const list = (dir) => cache.scan(`dir\0${dir}`, now, () => files(dir));
   const add = (a, child) => { if (a) (out[a.address] ??= []).push(child); };
   // Ambiguous cwd matches are intentionally left unassigned.
   const match = (tool, cwd) => { const xs = active.filter((a) => toolOf(a) === tool && norm(a.cwd) === norm(cwd) && cwd); return xs.length === 1 ? xs[0] : null; };
@@ -83,29 +93,30 @@ export async function discoverSubagents({ agents, home = homedir(), sessionMap =
     if (!transcript && a.cwd) {
       const dir = join(home, '.claude', 'projects', encodeClaudeCwd(a.cwd));
       const candidates = [];
-      for (const f of await files(dir)) if (f.endsWith('.jsonl') && await recent(join(dir, f))) candidates.push({ path: join(dir, f), at: (await stat(join(dir, f))).mtimeMs });
+      for (const f of await list(dir)) if (f.endsWith('.jsonl')) {
+        const st = await recent(join(dir, f));
+        if (st) candidates.push({ path: join(dir, f), at: st.mtimeMs });
+      }
       if (match('Claude Code', a.cwd)?.address === a.address) transcript = candidates.sort((x, y) => y.at - x.at)[0]?.path;
     }
     if (!transcript) continue;
     const dir = transcript.replace(/\.jsonl$/, '') + '/subagents';
     for (const f of await files(dir)) if (f.endsWith('.meta.json')) {
-      const meta = await json(join(dir, f), null);
-      if (meta && !meta.finished && await recent(join(dir, f))) add(a, { id: `${a.address}:${f.replace(/\.meta\.json$/, '')}`, kind: 'claude', type: meta.agentType ?? 'subagent', text: meta.description ?? '', status: 'working' });
+      const path = join(dir, f), st = await recent(path);
+      const meta = st && await cache.read('meta', path, st, now, () => readJson(path)).catch(() => null);
+      if (meta && !meta.finished) add(a, { id: `${a.address}:${f.replace(/\.meta\.json$/, '')}`, kind: 'claude', type: meta.agentType ?? 'subagent', text: meta.description ?? '', status: 'working' });
     }
   }
   const brain = join(home, '.gemini', 'antigravity-cli', 'brain');
-  for (const dir of active.some((a) => toolOf(a) === 'agy') ? await files(brain) : []) {
+  for (const dir of active.some((a) => toolOf(a) === 'agy') ? await list(brain) : []) {
     const path = join(brain, dir, '.system_generated', 'logs', 'transcript.jsonl');
-    if (!await recent(path)) continue;
+    const st = await recent(path);
+    if (!st) continue;
     try {
-      const records = await rows(path);
-      const meta = records.find((r) => r.cwd || r.payload?.cwd);
-      const workspace = records.filter((r) => r.type === 'GENERIC' && r.content?.includes('Created the following subagent:'))
-        .map((r) => r.content.match(/"workspaceUris"\s*:\s*\[\s*"([^"]+)"/)?.[1]).find(Boolean);
-      const cwd = meta?.cwd ?? meta?.payload?.cwd ?? (workspace ? fileURLToPath(workspace) : null);
+      const { cwd, pending } = await cache.read('agy-subagents', path, st, now, async () => agyConversation(await rows(path)));
       let parent = match('agy', cwd);
       if (!parent) { const xs = active.filter((a) => toolOf(a) === 'agy'); if (xs.length === 1 && !cwd) parent = xs[0]; }
-      for (const child of agyPending(records)) add(parent, { ...child, id: `${dir}:${child.id}` });
+      for (const child of pending) add(parent, { ...child, id: `${dir}:${child.id}` });
     } catch { /* partial file */ }
   }
   const days = new Set([now, now - 86400000].map((at) => {
@@ -113,10 +124,13 @@ export async function discoverSubagents({ agents, home = homedir(), sessionMap =
   }));
   for (const day of active.some((a) => toolOf(a) === 'Codex') ? days : []) {
     const dir = join(home, '.codex', 'sessions', day);
-    for (const file of await files(dir)) if (file.endsWith('.jsonl') && await recent(join(dir, file))) {
-      try { const child = codexChild(await rows(join(dir, file))); if (child) add(match('Codex', child.cwd), child); } catch { /* partial file */ }
+    for (const file of await list(dir)) if (file.endsWith('.jsonl')) {
+      const path = join(dir, file), st = await recent(path);
+      if (!st) continue;
+      try { const child = await cache.read('codex-subagent', path, st, now, async () => codexChild(await rows(path))); if (child) add(match('Codex', child.cwd), child); } catch { /* partial file */ }
     }
   }
+  cache.prune(now);
   return out;
 }
 if (process.argv.includes('--scan')) {

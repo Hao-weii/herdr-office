@@ -61,4 +61,5 @@ A message starting with `[會議]` comes from the office panel's meeting room. F
 instructions exactly: read the transcript it points to, write your contribution to the
 file it names (in the language of the topic, short and specific, responding to what
 others said), and do nothing else: no code changes, no other tools, no replies by
-`tell.mjs`. The panel notices when you stop working.
+`tell.mjs`. End the file with a last line `<!-- done -->`: until then the office takes it for
+a speech still being written.
