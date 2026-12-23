@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { deliver, resolveHc } from "../skills/herdr-team/scripts/tell.mjs";
 
 test("deliver nudges Enter when an idle TUI folds a paste and swallows hc send's Enter", () => {
@@ -70,4 +75,20 @@ test("resolveHc falls back to Herdr's Windows install location when PATH is stri
   const winBin = "C:\\Users\\oright\\AppData\\Local\\Programs\\herdr-core\\hc.exe";
   const found = resolveHc({ PATH: "C:\\Windows\\System32", LOCALAPPDATA: "C:\\Users\\oright\\AppData\\Local" }, "win32", (p) => p === winBin);
   assert.equal(found, winBin);
+});
+
+// install.ps1 / install.sh link the skill folder into each tool, so agents run the script through a link.
+test("tell.mjs runs when started through a linked skill folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-team-link-"));
+  const link = join(dir, "herdr-team");
+  try {
+    symlinkSync(fileURLToPath(new URL("../skills/herdr-team", import.meta.url)), link, "junction");
+    // A target without a message fails before Herdr is contacted, so nothing is sent.
+    const run = spawnSync(process.execPath, [join(link, "scripts", "tell.mjs"), "codex"], { encoding: "utf8" });
+    assert.match(run.stderr, /nothing to say/);
+    assert.equal(run.status, 1);
+  } finally {
+    rmSync(link, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

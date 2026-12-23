@@ -10,8 +10,8 @@
 // knows where to reply.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
-import { join, posix, resolve, win32 } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
+import { join, posix, win32 } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -116,7 +116,14 @@ export async function log(entry, appHome = APP_HOME) {
   } catch { /* the message itself matters more than the log */ }
 }
 
-const isMain = !!process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+// Each tool reaches this skill through a link, so argv[1] can be the link while import.meta.url is the
+// real file. Compare real paths, or the script would exit silently without sending anything.
+function startedDirectly() {
+  const real = (path) => realpathSync(path).toLowerCase();
+  try { return real(process.argv[1]) === real(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+const isMain = startedDirectly();
 if (isMain) {
   const [cmd, ...rest] = process.argv.slice(2);
   try {
